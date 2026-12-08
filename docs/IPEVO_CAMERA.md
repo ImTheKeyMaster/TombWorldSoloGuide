@@ -5,7 +5,30 @@ The wireless iZiggi-HD exposes Live-View through its web interface, normally
 for CDVW-011P firmware has not been verified with physical hardware. Do not
 assume the settings page is a JPEG endpoint.
 
-## First-time connection
+## Direct connection (try this first; no computer required)
+
+1. Mount the camera facing straight down, with the entire 30 × 22 inch board,
+   including all four markers, in view. Use even lighting and fixed focus.
+2. Open the game on your iPhone before switching Wi-Fi, especially if the
+   camera access point has no internet connection. Enable Experimental mode.
+3. Join the iZiggi-HD Wi-Fi or the same trusted network as the camera.
+   Open the camera's Live-View in Safari (default address: `http://10.10.10.1/`).
+4. In Recon's **Camera Connection**, enter the actual JPEG snapshot or MJPEG
+   stream URL. Tap **Connect Directly**. The device's settings/web page itself
+   is not an image endpoint. The URL is saved on this browser.
+5. Allow local-network access if Safari asks. Recon requests fresh frames,
+   checks that they decode, then waits for a stable board. A working Live-View
+   in its own tab is not proof that the game can read its image pixels.
+
+The exact image endpoint and cross-origin behavior of CDVW-011P have not been
+verified on physical hardware. If the device doesn't expose a readable JPEG/MJPEG
+URL, Safari blocks the HTTP request from GitHub Pages, or camera authentication
+requires a private session, use **Use Camera Bridge** for now. Direct requests
+do not send camera credentials; never put usernames/passwords or tokens in the
+saved feed URL. The diagnostic distinguishes unreachable/blocked connections,
+HTTP errors, non-image responses and invalid image data.
+
+## Optional computer bridge
 
 1. Mount the camera above the whole 30 × 22 inch playing surface. Keep all four
    corners visible, use even lighting and a fixed camera position.
@@ -39,13 +62,19 @@ may be unavailable on insecure LAN HTTP.
 
 ## Corner markers (optional)
 
-Print `Assets/camera-corner-markers.svg` in color at actual size, cut the four
-individual squares, and place their **centers** exactly at the physical board
-corners. The long 30-inch edge runs from magenta (top left) to cyan (top right).
-Yellow is bottom right; blue is bottom left. The squares are 30 mm across.
-Use matte paper and ensure the full squares are visible, including the portions
-outside the board. Colors must be distinct from the terrain. The marker order
-defines the normalized board orientation even if the camera is rotated.
+Print `Assets/camera-corner-markers.svg` in black and white at actual size.
+These are AprilTag 16h5 IDs 0, 1, 2 and 3 (top left, top right, bottom right,
+bottom left, respectively). Each black square is 30 mm across with a 5 mm
+white quiet zone on all four sides (40 mm total). Cut the squares without
+removing the white margin. Place each tag's **center** exactly at its physical
+board corner. The 30-inch edge runs from ID 0 to ID 1. Use matte paper and
+keep all four entire tags visible, including portions outside the board.
+The code IDs, not the camera rotation, define the board orientation.
+For a 3D-printed version, use flat black and white areas with the same geometry.
+Larger proportional tags can help when the camera resolution is limited.
+The lightweight decoder accepts only exact matches for the four required IDs
+and rejects duplicates. Pattern source:
+https://github.com/AprilRobotics/apriltag/blob/master/tag16h5.c
 If markers are missing or ambiguous, the adjustable crop remains available.
 Mission alignment and hatchway review are still required initially.
 

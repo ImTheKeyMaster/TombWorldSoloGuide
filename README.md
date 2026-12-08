@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.1.50
+# Tomb World Battle Guide v10.1.51
+
+## v10.1.51
+
+- Experimental Recon: direct wireless JPEG/MJPEG feed configuration and diagnostics, optional local bridge fallback, black-and-white AprilTag 16h5 corner calibration, and higher-resolution capture for glyph recognition. See [camera setup](docs/IPEVO_CAMERA.md). Direct iZiggi-HD firmware compatibility requires hardware verification.
 
 ## v10.1.50
 

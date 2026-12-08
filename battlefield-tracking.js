@@ -366,37 +366,72 @@ function calibrationCore(){
     if((w/h<.87&&width>height)||(w/h>1.15&&height>width))return null;
     return q;
   }
-  // Four distinct matte color squares centered at the actual board corners.
-  // Require a single compact component of each color and a plausible convex
-  // quadrilateral; ambiguous terrain colors must fall back to manual alignment.
+  // AprilTag tag16h5 IDs 0..3 (clockwise board order). Decode the 4x4 payload
+  // inside a black border and a white quiet zone; reject duplicate IDs.
+  const codes=[0x231b,0x2ea5,0x346a,0x45b9];
   function markers(data,w,h){
-    const labels=new Uint8Array(w*h),seen=new Uint8Array(w*h),found=[[],[],[],[]];
-    for(let i=0;i<labels.length;i++){
-      const r=data[4*i],g=data[4*i+1],b=data[4*i+2];
-      labels[i]=r>145&&b>125&&g<Math.min(r,b)*.55?1:
-        g>135&&b>135&&r<Math.min(g,b)*.55?2:
-        r>155&&g>145&&b<Math.min(r,g)*.55?3:
-        b>155&&r<b*.55&&g<b*.65?4:0;
+    if(w<80||h<80||data.length!==w*h*4)return null;
+    const gray=new Uint8Array(w*h),seen=new Uint8Array(w*h),found=[[],[],[],[]];
+    for(let i=0;i<gray.length;i++)gray[i]=.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];
+    const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+    const length=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    function hull(points){
+      points.sort((a,b)=>a.x-b.x||a.y-b.y);
+      const half=ps=>{const h=[];for(const p of ps){while(h.length>=2&&cross(h[h.length-2],h[h.length-1],p)<=0)h.pop();h.push(p);}return h;};
+      const a=half(points),b=half([...points].reverse());return [...a.slice(0,-1),...b.slice(0,-1)];
     }
-    for(let i=0;i<labels.length;i++){
-      const color=labels[i];if(!color||seen[i])continue;
-      const queue=[i];seen[i]=1;let sx=0,sy=0,minX=w,minY=h,maxX=0,maxY=0;
-      for(let j=0;j<queue.length;j++){
-        const k=queue[j],x=k%w,y=Math.floor(k/w);sx+=x;sy+=y;
-        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
-        for(const n of [x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1])
-          if(n>=0&&!seen[n]&&labels[n]===color){seen[n]=1;queue.push(n);}
+    function decode(q){
+      // Hull coordinates are pixel centers. Sampling cell centers avoids edge aliasing.
+      const sample=(u,v)=>{const p=project(q,u,v);if(!p||p.x<0||p.y<0||p.x>=w-1||p.y>=h-1)return null;return gray[Math.round(p.y)*w+Math.round(p.x)];};
+      const border=[],quiet=[],inside=[];
+      for(let y=-1;y<=6;y++)for(let x=-1;x<=6;x++){
+        const value=sample((x+.5)/6,(y+.5)/6);
+        if(value===null)return null;
+        if(x<0||y<0||x===6||y===6)quiet.push(value);
+        else if(x===0||y===0||x===5||y===5)border.push(value);
+        else inside.push(value);
       }
-      const bw=maxX-minX+1,bh=maxY-minY+1,n=queue.length,x=sx/n,y=sy/n;
-      if(bw>=5&&bh>=5&&bw/bh>.45&&bw/bh<2.2&&Math.max(bw,bh)<Math.min(w,h)*.12&&n/(bw*bh)>.5)
-        found[color-1].push({x,y,n});
+      const black=median(border),white=median(quiet);
+      if(white-black<65)return null;
+      const threshold=(white+black)/2;
+      if(border.some(v=>v>threshold)||quiet.filter(v=>v<threshold).length>2)return null;
+      let bits=inside.map(v=>v>threshold?1:0),matches=[];
+      for(let r=0;r<4;r++){
+        const number=bits.reduce((v,b)=>(v<<1)|b,0),id=codes.indexOf(number);
+        if(id>=0)matches.push(id);
+        bits=bits.map((_,i)=>bits[(3-i%4)*4+Math.floor(i/4)]);
+      }
+      return matches.length===1?matches[0]:null;
+    }
+    // The white quiet zone separates each dark tag from surrounding terrain.
+    const maxSize=Math.min(w,h)*.14;
+    for(let i=0;i<gray.length;i++){
+      if(seen[i]||gray[i]>=125)continue;
+      const queue=[i],rows=new Map();seen[i]=1;let minX=w,maxX=0,minY=h,maxY=0;
+      for(let j=0;j<queue.length;j++){
+        const k=queue[j],x=k%w,y=Math.floor(k/w);
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        const row=rows.get(y);if(row){row[0]=Math.min(row[0],x);row[1]=Math.max(row[1],x);}else rows.set(y,[x,x]);
+        for(const n of [x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1])
+          if(n>=0&&!seen[n]&&gray[n]<125){seen[n]=1;queue.push(n);}
+      }
+      const bw=maxX-minX+1,bh=maxY-minY+1;
+      if(bw<12||bh<12||Math.max(bw,bh)>maxSize||bw/bh<.5||bw/bh>2||queue.length<bw*bh*.3)continue;
+      const points=[];for(const [y,[l,r]] of rows)points.push({x:l,y},{x:r,y});
+      const q=hull(points);
+      while(q.length>4){
+        let best=0,area=Infinity;
+        for(let j=0;j<q.length;j++){const a=Math.abs(cross(q[(j+q.length-1)%q.length],q[j],q[(j+1)%q.length]));if(a<area){area=a;best=j;}}
+        q.splice(best,1);
+      }
+      if(q.length!==4||q.some((p,j)=>length(p,q[(j+1)%4])<10))continue;
+      const id=decode(q);
+      if(id!==null){const center=project(q,.5,.5);if(center)found[id].push(center);}
     }
     if(found.some(a=>a.length!==1))return null;
-    const q=found.map(a=>a[0]),len=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-    const width=(len(q[0],q[1])+len(q[2],q[3]))/2,height=(len(q[1],q[2])+len(q[3],q[0]))/2;
-    const cross=(a,b,c)=>(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
-    if(q.some((p,i)=>cross(p,q[(i+1)%4],q[(i+2)%4])<=0)||width<Math.min(w,h)*.55||height<Math.min(w,h)*.45||width/height<.75||width/height>2.3||Math.max(...q.map(p=>p.n))>4*Math.min(...q.map(p=>p.n)))return null;
-    return q.map(({x,y})=>({x,y}));
+    const q=found.map(a=>a[0]),width=(length(q[0],q[1])+length(q[2],q[3]))/2,height=(length(q[1],q[2])+length(q[3],q[0]))/2;
+    if(q.some((p,i)=>cross(p,q[(i+1)%4],q[(i+2)%4])<=0)||width<Math.min(w,h)*.55||height<Math.min(w,h)*.45||width/height<.75||width/height>2.3)return null;
+    return q;
   }
   function project(q,u,v){
     const [a,b,c,d]=q,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;
@@ -667,6 +702,7 @@ function trackingUI(){
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh');
+    const connection=window.TombWorldCamera.settings(get('.rt-camera'),()=>void captureCamera());
     const progress=get('.rt-ap-progress'),active=models.find(m=>m.key===config.actorKey);
     if(active&&!config.setup){
       progress.hidden=false;
@@ -826,7 +862,7 @@ function trackingUI(){
       }else crop=calibration.fit(frame.width,frame.height);
       stage='crop';
       if(markers&&attemptAutomatic===true){
-        cameraState.textContent='Camera connected · 4 corner markers detected';
+        cameraState.textContent='Camera connected · 4 AprilTags detected';
         if(confirmCrop(!config.setup&&Boolean(s.frame)))return;
         // If the prior board cannot be matched, require fresh alignment/identity review.
       }
@@ -897,17 +933,7 @@ function trackingUI(){
       }
       stage='plan';update();
     }
-    async function cameraFrame(signal){
-      const response=await fetch('./api/camera/frame',{cache:'no-store',signal});
-      if(!response.ok||!/^image\//i.test(response.headers.get('content-type')||''))throw Error('Camera feed unavailable');
-      const url=URL.createObjectURL(await response.blob());
-      try{
-        const im=new Image();await new Promise((res,rej)=>{im.onload=res;im.onerror=rej;im.src=url;});
-        const factor=Math.min(1,600/Math.max(im.naturalWidth,im.naturalHeight));
-        const next=document.createElement('canvas');next.width=Math.max(1,Math.round(im.naturalWidth*factor));next.height=Math.max(1,Math.round(im.naturalHeight*factor));
-        next.getContext('2d').drawImage(im,0,0,next.width,next.height);return next;
-      }finally{URL.revokeObjectURL(url);}
-    }
+    function cameraFrame(signal){return window.TombWorldCamera.frame(signal);}
     function settled(a,b){
       if(!a||a.width!==b.width||a.height!==b.height)return false;
       const x=a.getContext('2d').getImageData(0,0,a.width,a.height).data,y=b.getContext('2d').getImageData(0,0,b.width,b.height).data;
@@ -939,7 +965,8 @@ function trackingUI(){
         resetCalibration(true);
       }catch(e){
         if(ticket===seq&&live()){
-          cameraState.textContent=e.message==='Board still moving'?'Board still moving · Refresh when clear':'Camera unavailable · Open the local Camera Bridge and check the feed';
+          cameraState.textContent=e.message==='Board still moving'?'Board still moving · Refresh when clear':signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
+          if(e.message!=='Board still moving')connection.open=true;
           tell('Refresh the camera to try again, or use the manual guide.');
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}

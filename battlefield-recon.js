@@ -114,20 +114,17 @@ function reconUI(){
       status.textContent='Connecting to overhead camera…';
       busy=true;scan.disabled=true;refresh.disabled=true;workspace.hidden=true;
       const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),8000);
-      let url,loaded=false;
+      let loaded=false;
       try{
-        const response=await fetch('./api/camera/frame',{cache:'no-store',signal:abort.signal});
-        if(!response.ok||!/^image\//i.test(response.headers.get('content-type')||''))throw Error('Camera unavailable');
-        url=URL.createObjectURL(await response.blob());
-        const image=new Image();
-        await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
+        const image=await window.TombWorldCamera.frame(abort.signal);
         if(token!==sequence||!host.isConnected||!enabled()||!details.open)return;
-        const factor=Math.min(1,1200/Math.max(image.naturalWidth,image.naturalHeight));
-        canvas.width=Math.max(1,Math.round(image.naturalWidth*factor));canvas.height=Math.max(1,Math.round(image.naturalHeight*factor));
+        const factor=Math.min(1,1200/Math.max(image.width,image.height));
+        canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));
         photo=image;loaded=true;candidates=[];showCandidates=true;workspace.hidden=false;reset();
-      }catch(error){if(token===sequence)status.textContent='Camera unavailable. Check the local Camera Bridge or continue manually.';}
-      finally{clearTimeout(timeout);if(url)URL.revokeObjectURL(url);if(token===sequence){busy=false;scan.disabled=false;refresh.disabled=false;if(loaded&&host.isConnected&&details.open&&enabled())scanPhoto();}}
+      }catch(error){if(token===sequence){status.textContent=abort.signal.aborted?'Camera timed out.':error.message;connection.open=true;}}
+      finally{clearTimeout(timeout);if(token===sequence){busy=false;scan.disabled=false;refresh.disabled=false;if(loaded&&host.isConnected&&details.open&&enabled())scanPhoto();}}
     }
+    const connection=window.TombWorldCamera.settings(get('.recon-upload'),()=>void load());
     refresh.addEventListener('click',()=>void load());
     function scanPhoto(){
       if(!photo||busy)return;
