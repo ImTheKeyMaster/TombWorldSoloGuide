@@ -81,9 +81,9 @@ function reconUI(){
     const second=kind==='move'?'destination':'target';
     const details=document.createElement('details');
     details.className='recon-panel';
-    details.innerHTML='<summary><span class="recon-emblem" aria-hidden="true">◎</span><span>Battlefield Recon<small>Optional photo assist · Experimental</small></span></summary><div class="recon-body"><p class="recon-context"></p><div class="recon-upload"><label class="btn secondary">Take Photo<input type="file" accept="image/*" capture="environment" aria-label="Take battlefield photo"></label><label class="btn ghost">Choose Photo<input type="file" accept="image/*" aria-label="Choose battlefield photo"></label></div><p class="recon-status" role="status" aria-live="polite">Capture the current board from above, filling the frame.</p><div class="recon-workspace" hidden><div class="recon-frame"><canvas aria-label="Battlefield photograph with optional model candidates and marked action"></canvas></div><div class="recon-tools"><button type="button" class="btn secondary" data-recon="scan">Find possible bases</button><button type="button" class="btn ghost" data-recon="reset">Clear marks</button></div><p class="recon-legend"><span>● Acting NPO</span><span class="recon-other"></span></p><p class="recon-note">Photo only. Verify movement, visibility, cover and target eligibility on the table. No game state is changed.</p></div></div>';
+    details.innerHTML='<summary><span class="recon-emblem" aria-hidden="true">◎</span><span>Battlefield Recon<small>Optional camera assist · Experimental</small></span></summary><div class="recon-body"><p class="recon-context"></p><div class="recon-upload"><button type="button" class="btn secondary" data-recon="camera">Refresh Camera</button></div><p class="recon-status" role="status" aria-live="polite">Open to capture the overhead camera.</p><div class="recon-workspace" hidden><div class="recon-frame"><canvas aria-label="Battlefield photograph with optional model candidates and marked action"></canvas></div><div class="recon-tools"><button type="button" class="btn secondary" data-recon="scan">Find possible bases</button><button type="button" class="btn ghost" data-recon="reset">Clear marks</button></div><p class="recon-legend"><span>● Acting NPO</span><span class="recon-other"></span></p><p class="recon-note">Camera assist only. Verify movement, visibility, cover and target eligibility on the table. No game state is changed.</p></div></div>';
     host.append(details);
-    const get=s=>details.querySelector(s),canvas=get('canvas'),ctx=canvas.getContext('2d'),status=get('.recon-status'),workspace=get('.recon-workspace'),scan=get('[data-recon="scan"]');
+    const get=s=>details.querySelector(s),canvas=get('canvas'),ctx=canvas.getContext('2d'),status=get('.recon-status'),workspace=get('.recon-workspace'),scan=get('[data-recon="scan"]'),refresh=get('[data-recon="camera"]');
     get('.recon-context').textContent=host.dataset.reconActor+' · '+host.dataset.reconAction;
     get('.recon-other').textContent=kind==='move'?'◌ Destination':'● Target';
     get('.recon-other').classList.toggle('recon-target',kind!=='move');
@@ -109,24 +109,26 @@ function reconUI(){
       if(other)circle(other,radius,kind==='move'?'#76f5a8':'#ff7f83',kind==='move');
     }
     function reset(){actor=null;other=null;draw();status.textContent='Tap the acting NPO, then its '+second+'.';}
-    async function load(file){
+    async function load(){
       const token=++sequence;
-      if(!file)return;
-      status.textContent='Reading photo…';
-      busy=true;scan.disabled=true;
+      status.textContent='Connecting to overhead camera…';
+      busy=true;scan.disabled=true;refresh.disabled=true;workspace.hidden=true;
+      const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),8000);
       let url,loaded=false;
       try{
-        url=URL.createObjectURL(file);
+        const response=await fetch('./api/camera/frame',{cache:'no-store',signal:abort.signal});
+        if(!response.ok||!/^image\//i.test(response.headers.get('content-type')||''))throw Error('Camera unavailable');
+        url=URL.createObjectURL(await response.blob());
         const image=new Image();
         await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url;});
-        if(token!==sequence||!host.isConnected||!enabled())return;
+        if(token!==sequence||!host.isConnected||!enabled()||!details.open)return;
         const factor=Math.min(1,1200/Math.max(image.naturalWidth,image.naturalHeight));
         canvas.width=Math.max(1,Math.round(image.naturalWidth*factor));canvas.height=Math.max(1,Math.round(image.naturalHeight*factor));
         photo=image;loaded=true;candidates=[];showCandidates=true;workspace.hidden=false;reset();
-      }catch(error){if(token===sequence)status.textContent='Could not read that photo. Try a JPEG or another image.';}
-      finally{if(url)URL.revokeObjectURL(url);if(token===sequence){busy=false;scan.disabled=false;if(loaded&&host.isConnected&&details.open&&enabled())scanPhoto();}}
+      }catch(error){if(token===sequence)status.textContent='Camera unavailable. Check the local Camera Bridge or continue manually.';}
+      finally{clearTimeout(timeout);if(url)URL.revokeObjectURL(url);if(token===sequence){busy=false;scan.disabled=false;refresh.disabled=false;if(loaded&&host.isConnected&&details.open&&enabled())scanPhoto();}}
     }
-    details.querySelectorAll('input').forEach(input=>input.addEventListener('change',()=>{const file=input.files?.[0];input.value='';if(file)void load(file);}));
+    refresh.addEventListener('click',()=>void load());
     function scanPhoto(){
       if(!photo||busy)return;
       try{
@@ -153,7 +155,7 @@ function reconUI(){
       else{other=null;actor=p;status.textContent='Tap the '+second+'.';}
       draw();
     });
-    details.addEventListener('toggle',()=>{if(!details.open){sequence++;busy=false;scan.disabled=false;photo=null;actor=null;other=null;candidates=[];canvas.width=1;canvas.height=1;workspace.hidden=true;status.textContent='Capture the current board from above, filling the frame.';}});
+    details.addEventListener('toggle',()=>{if(!details.open){sequence++;busy=false;scan.disabled=false;photo=null;actor=null;other=null;candidates=[];canvas.width=1;canvas.height=1;workspace.hidden=true;status.textContent='Open to capture the overhead camera.';refresh.disabled=false;}else void load();});
   };
   function refresh(){
     if(!enabled()){

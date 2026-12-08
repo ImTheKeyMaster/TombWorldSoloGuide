@@ -1,5 +1,6 @@
 """Isolated browser smoke test for real photo input and feature gating."""
 from pathlib import Path
+import base64
 import struct
 import zlib
 from playwright.sync_api import sync_playwright
@@ -27,11 +28,12 @@ with sync_playwright() as p:
         page.set_content('<html data-experimental="off"><body><div data-recon-kind="move" data-recon-actor="Necron Warrior" data-recon-action="Reposition"></div><button id="normal">Movement Complete</button></body></html>')
         page.add_style_tag(path=str(ROOT/"styles.css"))
         page.add_style_tag(path=str(ROOT/"battlefield-recon.css"))
+        page.evaluate("""data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0));window.fetch=async()=>new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}""",base64.b64encode(fixture_png()).decode())
         page.add_script_tag(path=str(ROOT/"battlefield-recon.js"))
         assert page.locator(".recon-panel").count() == 0
         page.evaluate("document.documentElement.dataset.experimental='on'")
         page.locator(".recon-panel summary").click()
-        page.locator("input[aria-label='Choose battlefield photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":fixture_png()})
+        assert page.locator("input[type=file]").count()==0
         page.wait_for_function("!document.querySelector('.recon-workspace').hidden && !document.querySelector('[data-recon=scan]').disabled")
         canvas = page.locator("canvas")
         bounds = canvas.bounding_box()
@@ -43,8 +45,9 @@ with sync_playwright() as p:
         assert "Marked" in page.locator(".recon-status").inner_text()
         page.get_by_text("Clear marks",exact=True).click()
         assert "Tap the acting NPO" in page.locator(".recon-status").inner_text()
-        page.locator("input[aria-label='Choose battlefield photo']").set_input_files({"name":"bad.png","mimeType":"image/png","buffer":b"invalid"})
-        page.wait_for_function("document.querySelector('.recon-status').textContent.includes('Could not read')")
+        page.evaluate("cameraFrame=new Uint8Array([1,2,3])")
+        page.get_by_text("Refresh Camera",exact=True).click()
+        page.wait_for_function("document.querySelector('.recon-status').textContent.includes('Camera unavailable')")
         page.locator(".recon-panel summary").click()
         page.wait_for_function("document.querySelector('.recon-workspace').hidden")
         page.evaluate("document.documentElement.dataset.experimental='off'")
