@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.1.49
+# Tomb World Battle Guide v10.1.50
+
+## v10.1.50
+
+- Experimental Recon: automatic overhead-camera capture through a local Camera Bridge, stability checks, optional color corner-marker calibration, and fresh frame matching at each scan. Manual guide and Standard play remain unchanged. See [camera setup](docs/IPEVO_CAMERA.md).
 
 ## v10.1.49
 

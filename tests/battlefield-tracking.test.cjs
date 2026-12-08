@@ -157,3 +157,18 @@ for(const tap of [{x:50,y:50},{x:63,y:49},{x:64,y:49}]){
 for(const tap of [{x:63,y:55},{x:66,y:49},{x:68,y:49}])a.equal(sn.snap(overhang,100,100,tap,11),null);
 a.equal(sn.snap(overhang,100,100,{x:63,y:49},11,()=>true),null);
 console.log('Connected miniature silhouette taps and adjacent floor rejection passed.');
+
+// Marker color order, not image orientation, determines true board corners.
+{
+  const {markers}=require('../battlefield-tracking.js').calibration;
+  const w=600,h=500,rgba=new Uint8ClampedArray(w*h*4);
+  const points=[[45,50],[550,65],[535,425],[55,440]];
+  const colors=[[237,0,217],[0,219,232],[245,228,0],[22,48,240]];
+  points.forEach(([x,y],i)=>{for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
+    rgba.set([...colors[i],255],((y+dy)*w+x+dx)*4);
+  }});
+  a.deepEqual(markers(rgba,w,h),points.map(([x,y])=>({x,y})));
+  // Reject a second plausible corner of the same color.
+  for(let y=250;y<270;y++)for(let x=250;x<270;x++)rgba.set([...colors[0],255],(y*w+x)*4);
+  a.equal(markers(rgba,w,h),null);
+}

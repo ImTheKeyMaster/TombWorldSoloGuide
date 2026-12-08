@@ -2,6 +2,8 @@ name: Battlefield Recon regression checks
 on:
   pull_request:
     paths:
+      - tools/camera-bridge/**
+      - tests/test_camera_bridge.py
       - battlefield-tracking.js
       - battlefield-tracking.css
       - tests/battlefield-tracking.test.cjs
@@ -35,6 +37,7 @@ jobs:
           node --check battlefield-tracking.js
           node tests/battlefield-tracking.test.cjs
           node tests/recon-setup-recovery.test.cjs
+          python tests/test_camera_bridge.py
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
