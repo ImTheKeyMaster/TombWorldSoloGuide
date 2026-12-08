@@ -1,5 +1,6 @@
 """Synthetic-photo workflow through calibration, identity, terrain, decision and tracking."""
 from pathlib import Path
+import base64
 import struct
 import zlib
 from playwright.sync_api import sync_playwright
@@ -25,10 +26,13 @@ with sync_playwright() as p:
     page.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:page.add_style_tag(path=str(ROOT/f))
     page.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+    # Simulate the same-origin camera bridge. No upload input is used.
+    page.evaluate("""data => {window.cameraFrame=Uint8Array.from(atob(data), c=>c.charCodeAt(0));window.captureCount=0;window.fetch=async url=>{if(url!=='./api/camera/frame')throw Error('Unexpected request');captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""",base64.b64encode(image()).decode())
     page.evaluate("() => {window.overlayLabels=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){overlayLabels.push(String(text));return original.call(this,text,...args)};}")
     page.evaluate("""window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:p=>{window.accepted=p}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)""")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
+    assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert page.evaluate("captureCount>=3")
     canvas=page.locator("canvas")
     def tap(x,y):
         b=canvas.bounding_box()
@@ -42,7 +46,7 @@ with sync_playwright() as p:
     page.mouse.move(b["x"]+b["width"]*.08,b["y"]+b["height"]*.20,steps=5)
     page.mouse.up()
     # Reload the same fixture to restore the initial crop after exercising drag.
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
+    page.locator('.rt-refresh').click()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     page.get_by_text("Confirm Board Area",exact=True).click()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
@@ -71,7 +75,6 @@ with sync_playwright() as p:
     assert '1 AP remaining after' in page.locator('.rt-recommendation').inner_text()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     # Repeat photo: skip crop and review, show the action and target.
     page.get_by_text("Resolve Shoot",exact=True).wait_for()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
@@ -90,7 +93,6 @@ with sync_playwright() as p:
     page.get_by_text("Use Manual Guide",exact=True).click()
     assert page.evaluate("window.manual")
     page.evaluate("reconConfig={...reconConfig,token:{},turn:0,setup:true,complete:()=>{window.setupDone=true}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     assert page.get_by_text('Current tabletop order',exact=True).count()==0
@@ -100,7 +102,6 @@ with sync_playwright() as p:
     assert page.evaluate("window.setupDone===true")
     # A real mission ID loads a geometry overlay rather than manual marking controls.
     page.evaluate("reconConfig={...reconConfig,token:{},missionNumber:'01'};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Mission Layout',exact=True).wait_for()
     assert page.get_by_text('Mark Wall',exact=True).count()==0
@@ -144,7 +145,6 @@ with sync_playwright() as p:
     assert page.locator('select[aria-label="Operative to identify"]').count()==1
     # A blocked assessment must explain its cause and allow direct roster correction.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actionOrder:()=>['Overcharge']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     page.get_by_text("Confirm Operative Positions",exact=True).click()
@@ -156,7 +156,6 @@ with sync_playwright() as p:
     assert page.locator('select[aria-label="Operative to identify"]').count()==1
     # A skipped higher-priority Charge must not require a separate checkbox.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actorKey:null,actionOrder:(m,c,planned=[])=>[...(m.ap===2?['Charge']:[]),'Reposition','Dash'].filter(x=>!planned.includes(x.toLowerCase())),models:reconConfig.models.map(m=>m.side==='npo'?{...m,canShoot:false,focus:'fight',move:2,ap:2}:m)};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     page.get_by_text("Confirm Operative Positions",exact=True).click()
@@ -174,19 +173,18 @@ with sync_playwright() as p:
     assert page.evaluate("window.accepted.movementConfirmed") is True
     assert page.evaluate("window.accepted.id")=="reposition"
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="dash"
-    # Same photograph, confirmed position, only the remaining action.
+    # Automatically acquire a fresh frame for the remaining action.
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',reusePrevious:true,completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
-    assert 'same photograph' in page.locator('.rt-status').inner_text()
+    assert 'tracked' in page.locator('.rt-camera-state').inner_text()
     assert '1 AP available' in page.locator('.rt-recommendation').inner_text()
     assert 'Final AP' in page.locator('.rt-recommendation').inner_text()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
-    assert page.evaluate("overlayLabels.includes('1 CONFIRMED NPO')")
+    assert page.evaluate("overlayLabels.includes('1 ACTING NPO')")
     page.get_by_text("Move Complete",exact=True).click()
     assert page.evaluate("window.accepted.id")=="dash"
     # Move then Shoot: both routes/target appear in the original photo.
     page.evaluate("overlayLabels=[];reconConfig={...reconConfig,token:{},actorKey:null,reusePrevious:false,startingAp:null,completedActionIds:[],completedActions:[],models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:2,move:4,canShoot:true,range:4,focus:'shoot'}:m),actionOrder:(m,c,done=[])=>['Shoot','Reposition'].filter(x=>!done.includes(x.toLowerCase()))};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
-    page.locator("input[aria-label='Choose tactical photo']").set_input_files({"name":"board.png","mimeType":"image/png","buffer":image()})
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     page.get_by_text("Confirm Operative Positions",exact=True).click()

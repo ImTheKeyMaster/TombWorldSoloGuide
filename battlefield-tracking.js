@@ -366,6 +366,38 @@ function calibrationCore(){
     if((w/h<.87&&width>height)||(w/h>1.15&&height>width))return null;
     return q;
   }
+  // Four distinct matte color squares centered at the actual board corners.
+  // Require a single compact component of each color and a plausible convex
+  // quadrilateral; ambiguous terrain colors must fall back to manual alignment.
+  function markers(data,w,h){
+    const labels=new Uint8Array(w*h),seen=new Uint8Array(w*h),found=[[],[],[],[]];
+    for(let i=0;i<labels.length;i++){
+      const r=data[4*i],g=data[4*i+1],b=data[4*i+2];
+      labels[i]=r>145&&b>125&&g<Math.min(r,b)*.55?1:
+        g>135&&b>135&&r<Math.min(g,b)*.55?2:
+        r>155&&g>145&&b<Math.min(r,g)*.55?3:
+        b>155&&r<b*.55&&g<b*.65?4:0;
+    }
+    for(let i=0;i<labels.length;i++){
+      const color=labels[i];if(!color||seen[i])continue;
+      const queue=[i];seen[i]=1;let sx=0,sy=0,minX=w,minY=h,maxX=0,maxY=0;
+      for(let j=0;j<queue.length;j++){
+        const k=queue[j],x=k%w,y=Math.floor(k/w);sx+=x;sy+=y;
+        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+        for(const n of [x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1])
+          if(n>=0&&!seen[n]&&labels[n]===color){seen[n]=1;queue.push(n);}
+      }
+      const bw=maxX-minX+1,bh=maxY-minY+1,n=queue.length,x=sx/n,y=sy/n;
+      if(bw>=5&&bh>=5&&bw/bh>.45&&bw/bh<2.2&&Math.max(bw,bh)<Math.min(w,h)*.12&&n/(bw*bh)>.5)
+        found[color-1].push({x,y,n});
+    }
+    if(found.some(a=>a.length!==1))return null;
+    const q=found.map(a=>a[0]),len=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    const width=(len(q[0],q[1])+len(q[2],q[3]))/2,height=(len(q[1],q[2])+len(q[3],q[0]))/2;
+    const cross=(a,b,c)=>(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+    if(q.some((p,i)=>cross(p,q[(i+1)%4],q[(i+2)%4])<=0)||width<Math.min(w,h)*.55||height<Math.min(w,h)*.45||width/height<.75||width/height>2.3||Math.max(...q.map(p=>p.n))>4*Math.min(...q.map(p=>p.n)))return null;
+    return q.map(({x,y})=>({x,y}));
+  }
   function project(q,u,v){
     const [a,b,c,d]=q,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;
     if(Math.abs(det)<1e-6)return null;
@@ -384,7 +416,7 @@ function calibrationCore(){
     }
     return out;
   }
-  return {fit,drag,detect,project,warp};
+  return {fit,drag,detect,markers,project,warp};
 }
 function mapCore(){
   // Digitized from Assets/Maps/mission-01..06.png, not the legacy schematic JSON.
@@ -631,9 +663,10 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
-    host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="recon-upload"><label class="btn secondary">Take Photo<input type="file" accept="image/*" capture="environment" aria-label="Take tactical photo"></label><label class="btn ghost">Choose Photo<input type="file" accept="image/*" aria-label="Choose tactical photo"></label></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
+    host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
+    const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh');
     const progress=get('.rt-ap-progress'),active=models.find(m=>m.key===config.actorKey);
     if(active&&!config.setup){
       progress.hidden=false;
@@ -711,8 +744,8 @@ function trackingUI(){
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       if(stage==='crop'){
         tell(autoRectified?'Board detected and straightened. Drag the frame or corner handles to fit the playable area.':'Align the frame with the playable board. Drag the frame or corner handles to adjust.');
-        controls.append(button('Confirm Board Area',confirmCrop,'primary'),button('Rotate Photo 90°',rotatePhoto,'ghost'));
-        if(autoRectified)controls.append(button('Use Original Photo',()=>{frame=raw;autoRectified=false;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        controls.append(button('Confirm Board Area',confirmCrop,'primary'),button('Rotate Camera View 90°',rotatePhoto,'ghost'));
+        if(autoRectified)controls.append(button('Use Original Camera View',()=>{frame=raw;autoRectified=false;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
@@ -727,7 +760,7 @@ function trackingUI(){
         if(mapLayout){
           tell('Drag inside the frame to move the layout. Drag a corner to resize it. Tap hatchways to toggle open or closed, then confirm the layout.');
           const note=document.createElement('p');note.className='rt-metadata';note.textContent='Amber: walls, terrain and closed hatchways. Green squares: open hatchways.';controls.append(note);
-          controls.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;mapFit={sx:1,sy:1,dx:0,dy:0};openDoors=[];refreshMap();update();},'ghost'),button('Auto-align Mission Layout',()=>{openDoors=[];refreshMap(true);update();},'ghost'),button(reused?'Take New Photo':'Recalibrate Photo',reused?()=>get('input[aria-label="Take tactical photo"]').click():resetCalibration,'ghost'));
+          controls.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;mapFit={sx:1,sy:1,dx:0,dy:0};openDoors=[];refreshMap();update();},'ghost'),button('Auto-align Mission Layout',()=>{openDoors=[];refreshMap(true);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():resetCalibration,'ghost'));
         }else{
           tell('No verified mission layout is available. Use the manual guide or mark blocking terrain.');
           const group=document.createElement('div');group.className='rt-actions';
@@ -752,7 +785,7 @@ function trackingUI(){
           for(const reason of diagnostics){const p=document.createElement('p');const model=models.find(m=>m.key===reason.actor);p.textContent=(model?model.name+': ':'')+reason.message;reasons.append(p);}
           controls.append(reasons);
           if(!reused)controls.append(button('Review Operative Positions',()=>{selected='';stage='identify';update();}));
-          else controls.append(button('Position differs? Take New Photo',()=>get('input[aria-label="Take tactical photo"]').click(),'ghost'));
+          else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
         }
         else{
           const a=models.find(m=>m.key===plan.actor),target=models.find(m=>m.key===plan.target);
@@ -773,8 +806,8 @@ function trackingUI(){
           }
           const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
           if(!reused)controls.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'));
-          if(!reused)controls.append(button('Recalibrate Photo',resetCalibration,'ghost'));
-          else controls.append(button('Position differs? Take New Photo',()=>get('input[aria-label="Take tactical photo"]').click(),'ghost'));
+          if(!reused)controls.append(button('Recalibrate Camera',resetCalibration,'ghost'));
+          else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
         }
       }
       repaint();
@@ -782,9 +815,9 @@ function trackingUI(){
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
       positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;plan=null;dragging=null;frame=raw;autoRectified=false;
-      const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,q=calibration.detect(data,raw.width,raw.height);
+      const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers||calibration.detect(data,raw.width,raw.height);
       if(q){
-        const horizontal=Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
+        const horizontal=Boolean(markers)||Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
         const w=horizontal?600:440,h=horizontal?440:600,pad=24;
         const corrected=document.createElement('canvas');corrected.width=w+2*pad;corrected.height=h+2*pad;
         const c=corrected.getContext('2d'),im=c.createImageData(corrected.width,corrected.height);
@@ -792,6 +825,11 @@ function trackingUI(){
         frame=corrected;crop={x:pad,y:pad,w,h};autoRectified=true;
       }else crop=calibration.fit(frame.width,frame.height);
       stage='crop';
+      if(markers&&attemptAutomatic===true){
+        cameraState.textContent='Camera connected · 4 corner markers detected';
+        if(confirmCrop(!config.setup&&Boolean(s.frame)))return;
+        // If the prior board cannot be matched, require fresh alignment/identity review.
+      }
       // Reuse the last confirmed crop only when framing mode and orientation match.
       if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
         const c=s.capture.rect;crop={x:c.x*frame.width,y:c.y*frame.height,w:c.w*frame.width,h:c.h*frame.height};
@@ -826,6 +864,8 @@ function trackingUI(){
           const matches=core.track(s.positions,data,out.width,out.height,board,models,changed);
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           const missing=models.filter(m=>!positions[m.key]);
+          const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
+          cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Review uncertain models':'');
           if(!missing.length&&mapped&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
           stage=!mapped?'terrain':missing.length?'identify':'terrain';update();
@@ -857,22 +897,56 @@ function trackingUI(){
       }
       stage='plan';update();
     }
-    async function load(file){
-      const ticket=++seq;if(!file)return;
-      tell('Reading battlefield photograph…');let url;
+    async function cameraFrame(signal){
+      const response=await fetch('./api/camera/frame',{cache:'no-store',signal});
+      if(!response.ok||!/^image\//i.test(response.headers.get('content-type')||''))throw Error('Camera feed unavailable');
+      const url=URL.createObjectURL(await response.blob());
       try{
-        url=URL.createObjectURL(file);const im=new Image();await new Promise((res,rej)=>{im.onload=res;im.onerror=rej;im.src=url;});
-        if(ticket!==seq||!live())return;
+        const im=new Image();await new Promise((res,rej)=>{im.onload=res;im.onerror=rej;im.src=url;});
         const factor=Math.min(1,600/Math.max(im.naturalWidth,im.naturalHeight));
         const next=document.createElement('canvas');next.width=Math.max(1,Math.round(im.naturalWidth*factor));next.height=Math.max(1,Math.round(im.naturalHeight*factor));
-        next.getContext('2d').drawImage(im,0,0,next.width,next.height);raw=next;work.hidden=false;reused=false;continuation=null;
-        resetCalibration(true);
-      }catch(e){if(ticket===seq&&live())tell('Could not read photo. Try a JPEG or another image.');}
-      finally{if(url)URL.revokeObjectURL(url);}
+        next.getContext('2d').drawImage(im,0,0,next.width,next.height);return next;
+      }finally{URL.revokeObjectURL(url);}
     }
-    host.querySelectorAll('input[type=file]').forEach(i=>i.onchange=()=>{const f=i.files?.[0];i.value='';if(f)void load(f);});
+    function settled(a,b){
+      if(!a||a.width!==b.width||a.height!==b.height)return false;
+      const x=a.getContext('2d').getImageData(0,0,a.width,a.height).data,y=b.getContext('2d').getImageData(0,0,b.width,b.height).data;
+      let changes=0,total=0,sum=0;
+      for(let i=0;i<x.length;i+=28){const d=(Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]))/3;sum+=d;if(d>25)changes++;total++;}
+      return sum/total<5&&changes/total<.012;
+    }
+    let controller=null;
+    async function captureCamera(){
+      if(!live())return;
+      const ticket=++seq;controller?.abort();controller=new AbortController();
+      const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),18000);
+      refresh.disabled=true;cameraState.textContent='Waiting for the battlefield to settle…';tell('Keep hands and dice clear of the board.');
+      // Do not allow confirmation against a stale frame while acquiring a fresh one.
+      work.hidden=true;
+      try{
+        let previous=null,stable=null,consecutive=0;
+        for(let i=0;i<12&&live()&&ticket===seq;i++){
+          const next=await cameraFrame(signal);
+          if(!live()||ticket!==seq)return;
+          if(settled(previous,next)){if(++consecutive>=2){stable=next;break;}}else consecutive=0;
+          previous=next;
+          await new Promise(resolve=>setTimeout(resolve,500));
+        }
+        if(!live()||ticket!==seq)return;
+        if(!stable)throw Error('Board still moving');
+        raw=stable;work.hidden=false;reused=false;continuation=null;
+        cameraState.textContent='Camera connected · Stable frame captured';
+        resetCalibration(true);
+      }catch(e){
+        if(ticket===seq&&live()){
+          cameraState.textContent=e.message==='Board still moving'?'Board still moving · Refresh when clear':'Camera unavailable · Open the local Camera Bridge and check the feed';
+          tell('Refresh the camera to try again, or use the manual guide.');
+        }
+      }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
+    }
+    refresh.onclick=()=>void captureCamera();
     get('.rt-manual').textContent=config.setup?'Skip Recon Setup':'Use Manual Guide';
-    get('.rt-manual').onclick=()=>{seq++;preview=null;continuation=null;config.manual();};
+    get('.rt-manual').onclick=()=>{seq++;controller?.abort();preview=null;continuation=null;config.manual();};
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
     canvas.addEventListener('pointerdown',e=>{
       suppressMapClick=false;
@@ -926,17 +1000,9 @@ function trackingUI(){
       else if(stage==='wall'){if(!wallStart){wallStart=p;update();}else{if(core.dist(wallStart,p)<4)return;walls.push([wallStart,p]);mapped=false;wallStart=null;stage='terrain';update();}}
       else if(stage==='objective'){objectives.push(p);stage='terrain';update();}
     };
-    const saved=continuation;
-    // Only reuse within the same activation, after the app confirms that
-    // the previous action actually committed. Never reuse for a new NPO.
-    if(config.reusePrevious&&active&&saved&&saved.token===config.token&&saved.turn===config.turn&&saved.actor===active.key&&config.completedActionIds?.at(-1)===saved.action&&saved.mapped&&models.every(m=>saved.positions[m.key])){
-      reused=true;frame=saved.frame;board={...saved.board};positions=Object.fromEntries(models.map(m=>[m.key,{...saved.positions[m.key]}]));
-      walls=saved.walls.map(w=>w.map(p=>({...p})));objectives=saved.objectives.map(p=>({...p}));
-      rotation=saved.rotation;mapFit=saved.mapFit;openDoors=[...saved.openDoors];refreshMap();mapped=true;
-      work.hidden=false;assess();return;
-    }
-    if(s.frame)tell(active?'Capture a photograph or use the manual guide to assess this operative’s remaining AP.':'Capture a fresh photograph from the same overhead position for a tactical recommendation.');
-    else tell('Photograph the deployed board from directly overhead. Identify each miniature once.');
+    // Every new scan acquires a current stable camera frame. The existing
+    // identity templates are matched against it before making recommendations.
+    void captureCamera();
   }
   function renderPreview(host){
     if(!preview||!host||host.dataset.rtMounted)return;

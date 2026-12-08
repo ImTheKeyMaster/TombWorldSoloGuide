@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160mm" height="50mm" viewBox="0 0 160 50">
+  <rect width="160" height="50" fill="white"/>
+  <g stroke="#111" stroke-width=".5">
+    <rect x="5" y="5" width="30" height="30" fill="#ed00d9"/>
+    <rect x="45" y="5" width="30" height="30" fill="#00dbe8"/>
+    <rect x="85" y="5" width="30" height="30" fill="#f5e400"/>
+    <rect x="125" y="5" width="30" height="30" fill="#1630f0"/>
+  </g>
+  <g font-family="sans-serif" font-size="3.2" text-anchor="middle" fill="#111">
+    <text x="20" y="40">TOP LEFT</text><text x="60" y="40">TOP RIGHT</text>
+    <text x="100" y="40">BOTTOM RIGHT</text><text x="140" y="40">BOTTOM LEFT</text>
+    <text x="80" y="47">Print at actual size. Align each square center with the board corner.</text>
+  </g>
+</svg>
