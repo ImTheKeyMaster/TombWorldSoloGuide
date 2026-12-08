@@ -25,6 +25,7 @@ with sync_playwright() as p:
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:page.add_style_tag(path=str(ROOT/f))
+    page.add_script_tag(path=str(ROOT/"camera-feed.js"))
     page.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
     # Simulate the same-origin camera bridge. No upload input is used.
     page.evaluate("""data => {window.cameraFrame=Uint8Array.from(atob(data), c=>c.charCodeAt(0));window.captureCount=0;window.fetch=async url=>{if(url!=='./api/camera/frame')throw Error('Unexpected request');captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""",base64.b64encode(image()).decode())
@@ -33,6 +34,19 @@ with sync_playwright() as p:
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert page.evaluate("captureCount>=3")
+    # Direct mode uses the same stable-frame path and can return to the bridge.
+    page.evaluate("""window.fetch=async url=>{window.lastFeed=url;captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}""")
+    page.get_by_text('Camera Connection',exact=True).click()
+    page.locator('.rt-camera-settings input').fill('http://10.10.10.1/snapshot.jpg')
+    page.get_by_text('Connect Directly',exact=True).click()
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert page.evaluate("lastFeed==='http://10.10.10.1/snapshot.jpg'")
+    page.get_by_text('Camera Connection',exact=True).click()
+    page.get_by_text('Use Camera Bridge',exact=True).click()
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert page.evaluate("lastFeed==='./api/camera/frame'")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+
     canvas=page.locator("canvas")
     def tap(x,y):
         b=canvas.bounding_box()

@@ -4,6 +4,8 @@ on:
     paths:
       - tools/camera-bridge/**
       - tests/test_camera_bridge.py
+      - camera-feed.js
+      - tests/camera-feed.test.cjs
       - battlefield-tracking.js
       - battlefield-tracking.css
       - tests/battlefield-tracking.test.cjs
@@ -30,6 +32,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          node --check camera-feed.js
+          node tests/camera-feed.test.cjs
           node --check battlefield-recon.js
           node --check app.js
           node --check service-worker.js

@@ -1,10 +1,10 @@
 /* Experimental Battlefield Recon. No impact outside opt-in solo action screens. */
 .recon-panel{margin:14px 0;border:1px solid var(--line);border-radius:14px;background:#07160f;overflow:hidden;text-align:left}
-.recon-panel summary{display:flex;align-items:center;gap:10px;padding:12px;cursor:pointer;list-style:none;font-weight:850;color:var(--green);min-height:48px}
-.recon-panel summary::-webkit-details-marker{display:none}
-.recon-panel summary::after{content:'+';margin-left:auto;font-size:1.25rem}
-.recon-panel[open] summary::after{content:'−'}
-.recon-panel summary small{display:block;font-weight:600;font-size:.72rem;color:var(--muted);margin-top:3px}
+.recon-panel > summary{display:flex;align-items:center;gap:10px;padding:12px;cursor:pointer;list-style:none;font-weight:850;color:var(--green);min-height:48px}
+.recon-panel > summary::-webkit-details-marker{display:none}
+.recon-panel > summary::after{content:'+';margin-left:auto;font-size:1.25rem}
+.recon-panel[open] > summary::after{content:'−'}
+.recon-panel > summary small{display:block;font-weight:600;font-size:.72rem;color:var(--muted);margin-top:3px}
 .recon-emblem{font-size:1.7rem;line-height:1;color:var(--green)}
 .recon-body{padding:0 12px 12px;min-width:0}
 .recon-panel .recon-context{margin:0 0 10px;color:var(--text);font-size:.86rem;font-weight:750}
@@ -19,3 +19,12 @@
 .recon-legend .recon-target{color:var(--danger)}
 .recon-workspace[hidden]{display:none!important}
 html:not([data-experimental="on"]) [data-recon-kind]{display:none!important}
+
+/* Shared camera settings, including the optional manual assist. */
+.rt-camera-settings{grid-column:1/-1;min-width:0;color:var(--muted);font-size:.85rem}
+.rt-camera-settings summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--green)}
+.rt-camera-settings p{margin:6px 0;overflow-wrap:anywhere}
+.rt-camera-settings label{display:grid;gap:5px}
+.rt-camera-settings input[type=url]{position:static;opacity:1;width:100%;min-width:0;min-height:46px;box-sizing:border-box;background:#07140f;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:1rem;cursor:text}
+.rt-camera-settings .btn{width:100%;margin-top:6px;min-height:44px}
+.rt-camera-settings a{color:var(--green);overflow-wrap:anywhere}

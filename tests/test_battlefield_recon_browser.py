@@ -29,10 +29,11 @@ with sync_playwright() as p:
         page.add_style_tag(path=str(ROOT/"styles.css"))
         page.add_style_tag(path=str(ROOT/"battlefield-recon.css"))
         page.evaluate("""data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0));window.fetch=async()=>new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}""",base64.b64encode(fixture_png()).decode())
+        page.add_script_tag(path=str(ROOT/"camera-feed.js"))
         page.add_script_tag(path=str(ROOT/"battlefield-recon.js"))
         assert page.locator(".recon-panel").count() == 0
         page.evaluate("document.documentElement.dataset.experimental='on'")
-        page.locator(".recon-panel summary").click()
+        page.locator(".recon-panel > summary").click()
         assert page.locator("input[type=file]").count()==0
         page.wait_for_function("!document.querySelector('.recon-workspace').hidden && !document.querySelector('[data-recon=scan]').disabled")
         canvas = page.locator("canvas")
@@ -47,8 +48,8 @@ with sync_playwright() as p:
         assert "Tap the acting NPO" in page.locator(".recon-status").inner_text()
         page.evaluate("cameraFrame=new Uint8Array([1,2,3])")
         page.get_by_text("Refresh Camera",exact=True).click()
-        page.wait_for_function("document.querySelector('.recon-status').textContent.includes('Camera unavailable')")
-        page.locator(".recon-panel summary").click()
+        page.wait_for_function("document.querySelector('.recon-status').textContent.includes('could not be decoded')")
+        page.locator(".recon-panel > summary").click()
         page.wait_for_function("document.querySelector('.recon-workspace').hidden")
         page.evaluate("document.documentElement.dataset.experimental='off'")
         page.wait_for_function("!document.querySelector('.recon-panel')")

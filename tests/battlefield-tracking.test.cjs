@@ -158,17 +158,25 @@ for(const tap of [{x:63,y:55},{x:66,y:49},{x:68,y:49}])a.equal(sn.snap(overhang,
 a.equal(sn.snap(overhang,100,100,{x:63,y:49},11,()=>true),null);
 console.log('Connected miniature silhouette taps and adjacent floor rejection passed.');
 
-// Marker color order, not image orientation, determines true board corners.
+// AprilTag IDs establish orientation, including independently rotated tags.
 {
   const {markers}=require('../battlefield-tracking.js').calibration;
-  const w=600,h=500,rgba=new Uint8ClampedArray(w*h*4);
-  const points=[[45,50],[550,65],[535,425],[55,440]];
-  const colors=[[237,0,217],[0,219,232],[245,228,0],[22,48,240]];
-  points.forEach(([x,y],i)=>{for(let dy=-9;dy<=9;dy++)for(let dx=-9;dx<=9;dx++){
-    rgba.set([...colors[i],255],((y+dy)*w+x+dx)*4);
-  }});
-  a.deepEqual(markers(rgba,w,h),points.map(([x,y])=>({x,y})));
-  // Reject a second plausible corner of the same color.
-  for(let y=250;y<270;y++)for(let x=250;x<270;x++)rgba.set([...colors[0],255],(y*w+x)*4);
-  a.equal(markers(rgba,w,h),null);
+  const w=800,h=650,rgba=new Uint8ClampedArray(w*h*4).fill(45);
+  const points=[[65,55],[735,75],[715,555],[75,575]],codes=[0x231b,0x2ea5,0x346a,0x45b9];
+  function paint(cx,cy,id,angle=0){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    for(let y=cy-45;y<=cy+45;y++)for(let x=cx-45;x<=cx+45;x++){
+      const u=Math.floor(((x-cx)*c+(y-cy)*s)/6+4),v=Math.floor((-(x-cx)*s+(y-cy)*c)/6+4);
+      if(u<0||u>7||v<0||v>7)continue;
+      const white=u===0||v===0||u===7||v===7||(u>=2&&u<=5&&v>=2&&v<=5&&(codes[id]>>(15-((v-2)*4+u-2)))&1);
+      rgba.set([white?230:15,white?230:15,white?230:15,255],(y*w+x)*4);
+    }
+  }
+  points.forEach(([x,y],i)=>paint(x,y,i,i*Math.PI/2+.12));
+  const result=markers(rgba,w,h);
+  a(result,'all four tags detected');
+  result.forEach((p,i)=>a(Math.hypot(p.x-points[i][0],p.y-points[i][1])<2));
+  paint(400,320,0);
+  a.equal(markers(rgba,w,h),null,'duplicate ID must be rejected');
 }
+console.log('AprilTag detection and ambiguity rejection passed.');
