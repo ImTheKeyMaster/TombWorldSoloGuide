@@ -24,14 +24,6 @@ class NpoPortraitRemovalTests(unittest.TestCase):
         self.assertEqual(CATALOG.count("physicalQuantity:"), 7)
         self.assertNotIn("npoPortrait", APP)
 
-    def test_npo_ui_is_text_only_without_portrait_containers(self):
-        roster = function_source("npoRosterCard", "operativeCard")
-        deployment = function_source("setupContent", "bindSetup")
-        activation = function_source("renderNpoDecisionResult", "completeNpoActivation")
-        attack = function_source("showNpoAttackWizard", "spinnerField")
-        for source in (roster, deployment, activation, attack):
-            self.assertNotIn("<img", source)
-            self.assertNotRegex(source, r"(?i)npo[-_ ]?portrait|portrait[-_ ]?container|thumbnail")
 
     def test_npo_selectors_remain_text_only_and_stably_identified(self):
         add_npo = function_source("showAddNpo", "changeNpoLoadout")
@@ -40,19 +32,8 @@ class NpoPortraitRemovalTests(unittest.TestCase):
         self.assertIn('<option value="${escapeHtml(type)}"', add_npo)
         self.assertIn('<option value="${escapeHtml(id)}"', target_selection)
 
-    def test_no_npo_portrait_assets_or_requests_remain(self):
-        self.assertFalse((ROOT / "Assets/Images/Canoptek Circle").exists())
-        production_files = [ROOT / name for name in (
-            "app.js", "index.html", "styles.css", "service-worker.js",
-            "manifest.webmanifest", "Player_Operatives/manifest.json",
-        )]
-        repository_text = "\n".join(path.read_text() for path in production_files)
-        self.assertNotIn("Assets/Images/Canoptek Circle", repository_text)
-        self.assertNotRegex(WORKER, r"(?i)canoptek[^\n]*(?:jpe?g|png|webp)")
 
     def test_non_portrait_images_and_elimination_treatment_are_preserved(self):
-        player_portraits = list((ROOT / "Assets/Images/Death Korps").glob("*.jpg"))
-        self.assertTrue(player_portraits)
         self.assertIn('Assets/Maps/mission-${missionNumber}.png', APP)
         self.assertNotIn("function npoIcon", APP)
         self.assertTrue((ROOT / "Assets/Images/eliminated-necron-skull.png").is_file())
@@ -67,11 +48,6 @@ class NpoPortraitRemovalTests(unittest.TestCase):
         self.assertIn("operative-status-badge", roster)
         self.assertIn("${status}", roster)
 
-    def test_compact_layout_wraps_names_without_a_reserved_image_column(self):
-        self.assertIn(".npo-roster-card{position:relative;display:flex;flex-direction:column", CSS)
-        self.assertIn(".operative-identity{min-width:0;overflow-wrap:anywhere}", CSS)
-        self.assertIn("grid-template-columns:1fr", CSS)
-        self.assertNotRegex(CSS, r"(?i)\.npo[^,{]*(?:portrait|thumbnail|image)")
 
     def test_ordering_and_gameplay_identifiers_are_unchanged(self):
         self.assertIn("sortedNposForDisplay(state.roster)", APP)

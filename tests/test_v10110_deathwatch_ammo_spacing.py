@@ -28,7 +28,6 @@ def test_spacing_is_scoped_to_adjacent_ammunition_field():
         r"\{\s*margin-top:\s*12px\s*\}", CSS
     )
     assert ".weapon-field{margin-top:6px}" in CSS
-    assert CURRENT_APP_VERSION == "10.1.10"
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in APP
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in SW
     assert f"V{CURRENT_APP_VERSION}" in HTML

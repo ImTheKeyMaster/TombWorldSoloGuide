@@ -13,7 +13,6 @@ class AttenuatedAmbientReleaseTests(unittest.TestCase):
     def test_release_version_and_cache_busting(self):
         index = (ROOT / "index.html").read_text(encoding="utf-8")
         worker = (ROOT / "service-worker.js").read_text(encoding="utf-8")
-        self.assertEqual((8, 6, 96), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         self.assertIn(f"V{CURRENT_APP_VERSION}", index)
         self.assertNotIn("?v=8.6.95", index)
         self.assertIn(f"const APP_VERSION = '{CURRENT_APP_VERSION}';", worker)

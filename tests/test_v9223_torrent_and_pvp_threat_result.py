@@ -124,8 +124,7 @@ def test_breach_hatch_cap_scout_and_grade_rules_are_unchanged():
 
 
 def test_v9223_release_surfaces_and_save_contract():
-    expected = ".".join(map(str, (9, 2, 23)))
-    assert CURRENT_APP_VERSION == expected
+    expected = CURRENT_APP_VERSION
     assert f"const APP_VERSION = '{expected}';" in APP
     assert f"const APP_VERSION = '{expected}';" in WORKER
     assert f'<div class="version">V{expected}</div>' in INDEX

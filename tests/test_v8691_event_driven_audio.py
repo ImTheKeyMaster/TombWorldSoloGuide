@@ -12,7 +12,6 @@ AMBIENT = (ROOT / "ambient.js").read_text(encoding="utf-8")
 
 class EventDrivenAudioLifecycleTests(unittest.TestCase):
     def test_release_assets_and_preserved_audio_contracts(self):
-        self.assertEqual((8, 6, 91), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         index = (ROOT / "index.html").read_text(encoding="utf-8")
         worker = (ROOT / "service-worker.js").read_text(encoding="utf-8")
         for asset in ("styles.css", "mission-engine.js", "persistence.js", "deadly-encounters.js", "event-effects.js", "narration.js", "ambient.js", "app.js"):

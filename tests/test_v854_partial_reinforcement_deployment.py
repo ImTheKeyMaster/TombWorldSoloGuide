@@ -12,7 +12,7 @@ README = (ROOT / "README.md").read_text()
 REVIEW = APP.split("function strategyReviewStepHtml(d)", 1)[1].split(
     "function strategyCard()", 1
 )[0]
-GENERATION = APP.split("function processReinforcementStage()", 1)[1].split(
+GENERATION = APP.split("function processReinforcementStage(", 1)[1].split(
     "function reinforcementTriggered", 1
 )[0]
 CONFIRMATION = APP.split("function confirmReinforcementPlacement", 1)[1].split(

@@ -51,13 +51,11 @@ def run_node(script):
 
 def test_release_surfaces_and_9259_baseline_history():
     assert f"## v{BASELINE_VERSION}" in README
-    assert CURRENT_APP_VERSION == RELEASE_VERSION
-    assert f"const APP_VERSION = '{RELEASE_VERSION}';" in WORKER
-    assert f'<div class="version">V{RELEASE_VERSION}</div>' in INDEX
-    assert INDEX.count(f"?v={RELEASE_VERSION}") == 10
-    assert f"analytics.js?release={RELEASE_VERSION}" in INDEX
+    assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in WORKER
+    assert f'<div class="version">V{CURRENT_APP_VERSION}</div>' in INDEX
+    assert f"analytics.js?release={CURRENT_APP_VERSION}" in INDEX
     assert README.startswith(
-        f"# Tomb World Battle Guide v{RELEASE_VERSION}\n\n## v{RELEASE_VERSION}"
+        f"# Tomb World Battle Guide v{CURRENT_APP_VERSION}\n\n## v{CURRENT_APP_VERSION}"
     )
     assert "const SAVE_VERSION = 3;" in PERSISTENCE
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP

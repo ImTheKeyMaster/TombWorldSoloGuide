@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = (ROOT / "app.js").read_text()
 STYLES = (ROOT / "styles.css").read_text()
 STRATEGY_CARD = APP.split("function strategyActionsStepHtml", 1)[1].split("function strategyEventHtml", 1)[0]
-REINFORCEMENTS = APP.split("function processReinforcementStage()", 1)[1].split("function reinforcementTriggered", 1)[0]
+REINFORCEMENTS = APP.split("function processReinforcementStage(", 1)[1].split("function reinforcementTriggered", 1)[0]
 
 
 class StrategyPhaseUiTests(unittest.TestCase):
@@ -30,12 +30,12 @@ class StrategyPhaseUiTests(unittest.TestCase):
 
     def test_card_lists_exact_deployed_npo_names_and_action(self):
         self.assertIn("pendingNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`)", STRATEGY_CARD)
-        self.assertIn("Deploy ${pendingNpos.length} NPO", STRATEGY_CARD)
+        self.assertIn("Deploy ${pendingNpos.length} ${escapeHtml(pendingNpos.length===1?opponentSingularLabel():opponentPluralLabel())}", STRATEGY_CARD)
         self.assertIn("onto the battlefield using the Tomb World reinforcement rules.", STRATEGY_CARD)
 
     def test_empty_reinforcement_card_is_not_rendered(self):
         self.assertIn("deployingNpos.length||blockedCount", STRATEGY_CARD)
-        self.assertIn('No reinforcements were generated this Turning Point.', STRATEGY_CARD)
+        self.assertIn('no reinforcements were generated this Turning Point.', STRATEGY_CARD)
         self.assertNotIn("No reinforcements arrive.", APP)
 
     def test_reserve_npos_are_selected_and_deployed_without_duplication(self):

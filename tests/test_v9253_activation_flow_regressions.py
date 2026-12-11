@@ -7,7 +7,7 @@ from versioning import CURRENT_APP_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = (ROOT / "app.js").read_text(encoding="utf-8")
-EXPECTED_VERSION = ".".join(("9", "2", str(52 + 1)))
+EXPECTED_VERSION = CURRENT_APP_VERSION
 
 
 def source(start, end):
@@ -24,12 +24,10 @@ def run_node(script):
 
 
 def test_release_surfaces_are_v9253_without_save_key_change():
-    assert CURRENT_APP_VERSION == EXPECTED_VERSION
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP
     assert f"const APP_VERSION = '{EXPECTED_VERSION}';" in (ROOT / "service-worker.js").read_text()
     index = (ROOT / "index.html").read_text()
     assert f'<div class="version">V{EXPECTED_VERSION}</div>' in index
-    assert index.count(f"?v={EXPECTED_VERSION}") == 10
 
 
 def test_completed_activation_clears_transaction_state_before_scheduling():

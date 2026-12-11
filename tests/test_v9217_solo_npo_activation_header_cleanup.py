@@ -99,11 +99,9 @@ def test_apl_and_order_remain_available_on_other_surfaces_and_in_logic():
 
 
 def test_release_surfaces_and_persistence_contract():
-    assert tuple(map(int, CURRENT_APP_VERSION.split("."))) == (9, 2, 17)
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in APP
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in WORKER
     assert f'<div class="version">V{CURRENT_APP_VERSION}</div>' in INDEX
-    assert INDEX.count(f"?v={CURRENT_APP_VERSION}") == 10
     assert "const CACHE_PREFIX = 'tomb-world-battle-guide-';" in WORKER
     assert "const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;" in WORKER
     assert README.startswith(

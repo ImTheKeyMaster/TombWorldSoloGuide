@@ -10,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class IOSAmbientForegroundRecoveryTests(unittest.TestCase):
     def test_release_version_and_save_schema(self):
-        self.assertEqual((8, 6, 91), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         self.assertIn("const SAVE_VERSION = 3;", (ROOT / "persistence.js").read_text(encoding="utf-8"))
 
     def test_foreground_recovery_states_failures_and_guards(self):

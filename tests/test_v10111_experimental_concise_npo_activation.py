@@ -83,7 +83,6 @@ def test_experimental_styles_and_pwa_versions():
     assert "npo-concise-question" in APP
     assert 'html[data-ui="tomb"] .npo-concise-question' in CSS
     assert 'html[data-ui="tomb"] .npo-target-priority-details' in CSS
-    assert CURRENT_APP_VERSION == "10.1.11"
     assert CURRENT_APP_VERSION in APP
     assert CURRENT_APP_VERSION in SW
     assert "V" + CURRENT_APP_VERSION in HTML

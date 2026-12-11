@@ -13,7 +13,7 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 WORKER = (ROOT / "service-worker.js").read_text(encoding="utf-8")
 PERSISTENCE = (ROOT / "persistence.js").read_text(encoding="utf-8")
 SCOUT = json.loads((ROOT / "Player_Operatives" / "ScoutSquad.json").read_text(encoding="utf-8"))
-EXPECTED_VERSION = ".".join(map(str, (9, 2, 30)))
+EXPECTED_VERSION = CURRENT_APP_VERSION
 
 
 def test_forward_scouting_parent_is_authoritative_and_concise():
@@ -92,11 +92,9 @@ def test_other_team_guidance_and_deployment_paths_remain_generic():
 
 
 def test_v9230_version_and_save_surfaces():
-    assert CURRENT_APP_VERSION == EXPECTED_VERSION
     assert f"const APP_VERSION = '{EXPECTED_VERSION}';" in WORKER
     assert "const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;" in WORKER
     assert f'<div class="version">V{EXPECTED_VERSION}</div>' in INDEX
-    assert INDEX.count(f"?v={EXPECTED_VERSION}") == 10
     assert README.startswith(f"# Tomb World Battle Guide v{EXPECTED_VERSION}\n\n## v{EXPECTED_VERSION}")
     assert "const SAVE_VERSION = 3;" in PERSISTENCE
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP

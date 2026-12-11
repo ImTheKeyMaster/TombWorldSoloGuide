@@ -58,9 +58,3 @@ def test_history_is_scrollable_and_latest_is_revealed_on_modal_render():
     assert ".fight-exchange-group.is-latest" in CSS
     assert "if(exchangeHistory)exchangeHistory.scrollTop=exchangeHistory.scrollHeight;" in APP
     assert "if(document.documentElement.dataset.ui==='tomb'&&experimentalFeaturesEnabled()&&!isPvpMode())" in APP
-
-
-def test_version_consistency():
-    assert CURRENT_APP_VERSION == "10.0.202"
-    assert "V10.0.202" in (ROOT / "index.html").read_text(encoding="utf-8")
-    assert "const APP_VERSION = '10.0.202';" in (ROOT / "service-worker.js").read_text(encoding="utf-8")

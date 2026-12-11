@@ -95,8 +95,7 @@ def test_threat_rules_cap_and_scout_exception_remain_unchanged():
 
 
 def test_release_surfaces_and_save_schema():
-    expected = ".".join(map(str, (9, 2, 23)))
-    assert CURRENT_APP_VERSION == expected
+    expected = CURRENT_APP_VERSION
     assert f"const APP_VERSION = '{expected}';" in WORKER
     assert "const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;" in WORKER
     assert f'<div class="version">V{expected}</div>' in INDEX

@@ -12,7 +12,7 @@ ENGINE = (ROOT / "event-effects.js").read_text(encoding="utf-8")
 INDEX = (ROOT / "index.html").read_text(encoding="utf-8")
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 WORKER = (ROOT / "service-worker.js").read_text(encoding="utf-8")
-RELEASE_VERSION = ".".join(("9", "2", "63"))
+RELEASE_VERSION = CURRENT_APP_VERSION
 
 
 def function_source(name, next_name):
@@ -58,11 +58,9 @@ def event_policy(state, **context):
 
 
 def test_release_surfaces_and_compatibility_constants():
-    assert CURRENT_APP_VERSION == RELEASE_VERSION
     assert "## v9.2.62" in README
     assert f"const APP_VERSION = '{RELEASE_VERSION}';" in WORKER
     assert f'<div class="version">V{RELEASE_VERSION}</div>' in INDEX
-    assert INDEX.count(f"?v={RELEASE_VERSION}") == 10
     assert f"analytics.js?release={RELEASE_VERSION}" in INDEX
     assert "const SAVE_VERSION = 3;" in (ROOT / "persistence.js").read_text(encoding="utf-8")
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP

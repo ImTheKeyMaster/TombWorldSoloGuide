@@ -18,6 +18,7 @@ on:
       - Player_Operatives/DeathWatch.json
       - tests/test_deathwatch_frag_cannon.py
       - tests/test_deathwatch_frag_cannon_browser.py
+      - tests/test_v8618_battle_result_focusability.py
       - index.html
       - service-worker.js
       - tests/battlefield-recon.test.cjs
@@ -54,3 +55,4 @@ jobs:
           python tests/test_battlefield_tracking_browser.py
           python tests/test_recon_app_launch.py
           python tests/test_deathwatch_frag_cannon_browser.py
+          python tests/test_v8618_battle_result_focusability.py

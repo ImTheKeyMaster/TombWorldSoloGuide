@@ -16,7 +16,6 @@ def run_node(script):
 
 class MasterAudioRecoveryTests(unittest.TestCase):
     def test_release_and_parallel_unlock_contract(self):
-        self.assertEqual((8, 6, 91), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         master = APP[APP.index("async function applySelectedAudioFromGesture") : APP.index("function syncNarrationControls")]
         narration_call = master.index("TombWorldNarration.unlock({force:true})")
         ambient_call = master.index("TombWorldAmbient.unlock()")

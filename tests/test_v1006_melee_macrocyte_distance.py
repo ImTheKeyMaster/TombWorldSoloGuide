@@ -73,12 +73,10 @@ def test_aggressive_defense_pipeline_and_interactions_are_unchanged():
 
 def test_release_surfaces_and_save_schema_are_consistent():
     expected = CURRENT_APP_VERSION
-    assert tuple(map(int, expected.split("."))) == (10, 0, 9)
     assert README.startswith(f"# Tomb World Battle Guide v{expected}\n\n## v{expected}")
     assert f"const APP_VERSION = '{expected}';" in APP
     assert f"const APP_VERSION = '{expected}';" in WORKER
     assert f'<div class="version">V{expected}</div>' in INDEX
     assert f"analytics.js?release={expected}" in INDEX
-    assert INDEX.count(f"?v={expected}") == 11
     assert "const SAVE_VERSION = 3;" in PERSISTENCE
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP

@@ -102,7 +102,6 @@ console.log(JSON.stringify(cases.map(item=>{{state=item;return strategyHasNoDown
             self.assertNotIn(stale_state_mutation, direct)
 
     def test_08_release_is_consistent_and_save_schema_stays_three(self):
-        self.assertEqual((8, 6, 106), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         self.assertIn(f"const APP_VERSION = '{CURRENT_APP_VERSION}';", WORKER)
         self.assertIn(f"<div class=\"version\">V{CURRENT_APP_VERSION}</div>", INDEX)
         self.assertTrue(README.startswith(f"# Tomb World Battle Guide v{CURRENT_APP_VERSION}"))

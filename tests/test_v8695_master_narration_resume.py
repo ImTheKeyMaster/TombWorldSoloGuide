@@ -16,7 +16,6 @@ class MasterNarrationResumeTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_release_schema_and_audio_architecture(self):
-        self.assertEqual((8, 6, 95), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         self.assertIn("const SAVE_VERSION = 3;", (ROOT / "persistence.js").read_text())
         ambient = (ROOT / "ambient.js").read_text()
         self.assertIn("new global.Audio()", ambient)

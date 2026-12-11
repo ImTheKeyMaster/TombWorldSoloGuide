@@ -13,7 +13,6 @@ INDEX = (ROOT / "index.html").read_text(encoding="utf-8")
 
 class DesktopSidebarScrollbarRegressionTests(unittest.TestCase):
     def test_release_version_and_save_schema(self):
-        self.assertEqual((8, 6, 105), tuple(map(int, CURRENT_APP_VERSION.split("."))))
         self.assertIn(f"const APP_VERSION = '{CURRENT_APP_VERSION}';", (ROOT / "service-worker.js").read_text())
         self.assertIn(f'<div class="version">V{CURRENT_APP_VERSION}</div>', INDEX)
         self.assertIn("const SAVE_VERSION = 3;", (ROOT / "persistence.js").read_text())

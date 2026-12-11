@@ -48,7 +48,3 @@ def test_between_ui_has_no_maximum_and_names_the_next_turning_point():
     assert "Start Turning Point ${state.turningPoint+1}" in card
     assert 'id="startTp"' in card
     assert "BATTLE COMPLETE" not in card
-
-
-def test_version_is_current_release():
-    assert tuple(map(int, CURRENT_APP_VERSION.split("."))) == (9, 2, 54)

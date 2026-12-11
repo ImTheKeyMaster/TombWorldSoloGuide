@@ -18,7 +18,18 @@ class VersioningTests(unittest.TestCase):
         self.assertIn(f"const APP_VERSION = '{CURRENT_APP_VERSION}';", worker)
         self.assertIn(f'<div class="version">V{CURRENT_APP_VERSION}</div>', index)
         for asset in (
+            "Assets/icon-180.png",
+            "Assets/icon-192.png",
             "app.js",
+            "audio-capabilities.js",
+            "battlefield-recon.css",
+            "battlefield-recon.js",
+            "battlefield-tracking.css",
+            "battlefield-tracking.js",
+            "camera-feed.js",
+            "dice-sfx.js",
+            "fight-portrait-scale.js",
+            "narration-transcript.js",
             "ambient.js",
             "deadly-encounters.js",
             "event-effects.js",
@@ -28,6 +39,7 @@ class VersioningTests(unittest.TestCase):
             "styles.css",
         ):
             self.assertIn(f"{asset}?v={CURRENT_APP_VERSION}", index)
+        self.assertIn(f"analytics.js?release={CURRENT_APP_VERSION}", index)
         self.assertIn(f"const CACHE_NAME = `${{CACHE_PREFIX}}${{APP_VERSION}}`;", worker)
         self.assertTrue(readme.startswith(f"# Tomb World Battle Guide v{CURRENT_APP_VERSION}"))
 

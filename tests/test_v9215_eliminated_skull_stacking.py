@@ -103,7 +103,6 @@ def test_compact_dashboard_tracker_status_and_fight_remain_skull_free():
 
 
 def test_all_release_surfaces_are_v9215_and_save_schema_is_unchanged():
-    assert tuple(map(int, CURRENT_APP_VERSION.split("."))) == (9, 2, 15)
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in APP
     assert f"const APP_VERSION = '{CURRENT_APP_VERSION}';" in WORKER
     assert "const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;" in WORKER
