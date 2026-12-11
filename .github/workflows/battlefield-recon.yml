@@ -15,6 +15,9 @@ on:
       - battlefield-recon.js
       - battlefield-recon.css
       - app.js
+      - Player_Operatives/DeathWatch.json
+      - tests/test_deathwatch_frag_cannon.py
+      - tests/test_deathwatch_frag_cannon_browser.py
       - index.html
       - service-worker.js
       - tests/battlefield-recon.test.cjs
@@ -42,6 +45,7 @@ jobs:
           node tests/battlefield-tracking.test.cjs
           node tests/recon-setup-recovery.test.cjs
           python tests/test_camera_bridge.py
+          python tests/test_deathwatch_frag_cannon.py
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
@@ -49,3 +53,4 @@ jobs:
           python tests/test_battlefield_recon_browser.py
           python tests/test_battlefield_tracking_browser.py
           python tests/test_recon_app_launch.py
+          python tests/test_deathwatch_frag_cannon_browser.py

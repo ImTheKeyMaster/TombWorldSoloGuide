@@ -40,6 +40,7 @@ assert(deathwatchAmmoBenefitHtml('Devastating 1', {name:'Bolt pistol',rules:['De
 assert.equal(deathwatchAmmoBenefitHtml('Blast 1"',{name:'Flame weapon',rules:['Torrent 2"']}),'');
 assert.equal(deathwatchAmmoBenefitHtml('Severe',{name:'Melta bomb',rules:[]}), '');
 assert.equal(deathwatchAmmoBenefitHtml('',legalWeapon),'');
+for(const rule of labels)assert.equal(deathwatchAmmoLegal(null,rule),false);
 assert.equal(deathwatchAmmoBenefitHtml('Fake',legalWeapon),'');
 assert(DEATHWATCH_AMMO_BENEFITS['Devastating 1'].includes('immediate damage'));
 assert(DEATHWATCH_AMMO_BENEFITS['Lethal 5+'].includes('5 or 6'));

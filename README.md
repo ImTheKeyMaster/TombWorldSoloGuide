@@ -1,4 +1,10 @@
-# Tomb World Battle Guide v10.1.51
+# Tomb World Battle Guide v10.2.0
+
+## v10.2.0
+
+- Deathwatch: the Bombard’s frag cannon shell adds Rending and keeps Piercing 1, per the December 2026 Kill Team rules update. Shrapnel is unchanged.
+- Fixed the Deathwatch shooting wizard so Special Issue Ammunition stays unavailable until a weapon is selected, instead of throwing an error when the wizard opens.
+- Resuming a saved attack no longer applies Rending a second time.
 
 ## v10.1.51
 

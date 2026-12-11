@@ -529,7 +529,8 @@
           "hit": 3,
           "damage": "5/7",
           "rules": [
-            "Piercing 1"
+            "Piercing 1",
+            "Rending"
           ]
         },
         {

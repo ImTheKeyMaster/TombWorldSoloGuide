@@ -3,7 +3,7 @@
 
   const STORAGE_KEY = 'tombWorldBattleGuide.v1';
   const EXPERIMENTAL_FEATURES_KEY = 'tombWorldSolo.experimentalFeatures.v1';
-  const APP_VERSION = '10.1.51';
+  const APP_VERSION = '10.2.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -7180,7 +7180,7 @@ function showPlayerActivation(){
     return transactions[key]||(transactions[key]={id:key,used:false,turningPoint:state.turningPoint});
   }
   function deathwatchAmmoLegal(weapon,rule){
-    if(!rule||!DEATHWATCH_SPECIAL_AMMO.includes(rule)||/melta bomb|frag grenade|krak grenade/i.test(weapon?.name||''))return false;
+    if(!weapon||!rule||!DEATHWATCH_SPECIAL_AMMO.includes(rule)||/melta bomb|frag grenade|krak grenade/i.test(weapon.name||''))return false;
     return rule!=='Blast 1"'||!(weapon.rules||[]).some(value=>/\bTorrent\b/i.test(value));
   }
   function deathwatchAugmentProfile(weapon,profile,context){
@@ -7383,7 +7383,9 @@ function showPlayerActivation(){
 
   function applyRendingToAttackDice(dice,profile){
     const updatedDice=(dice||[]).map(die=>({...die}));
-    if(!weaponHasRule(profile,'rending')||!updatedDice.some(die=>die.retained&&die.kind==='crit'))return {dice:updatedDice,applied:false,convertedIndex:-1};
+    // A resumed combat draft may already contain the converted die.
+    if(!weaponHasRule(profile,'rending')||updatedDice.some(die=>die.rendingConverted)
+      ||!updatedDice.some(die=>die.retained&&die.kind==='crit'))return {dice:updatedDice,applied:false,convertedIndex:-1};
     const convertedIndex=updatedDice.findIndex(die=>die.retained&&die.kind==='hit');
     if(convertedIndex<0)return {dice:updatedDice,applied:false,convertedIndex:-1};
     updatedDice[convertedIndex]={...updatedDice[convertedIndex],kind:'crit',originalKind:'hit',rendingConverted:true};

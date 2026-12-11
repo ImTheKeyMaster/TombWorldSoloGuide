@@ -26,7 +26,7 @@ class ShootingAttackProfileCardTests(unittest.TestCase):
     def test_shooting_card_uses_the_selected_authoritative_weapon_profile(self):
         resolution = self.source("function showPlayerCombatResolution", "function previewPendingPlayerAttack")
         self.assertIn("const weapon=locked?.weapon||weapons[weaponIndex]", resolution)
-        self.assertIn("const profile=locked?.profile||playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex})", resolution)
+        self.assertIn("const profile=locked?.profile||playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage})", resolution)
         self.assertIn("attackLabel:attackType==='shoot'?combatAttackLabel(profile):''", resolution)
         self.assertNotRegex(resolution, r"attackLabel:.*`4 dice · 3\+`")
         self.assertIn("defenseLabel:`${Math.max(0,3-profile.ap)} dice · ${target.save}+`", resolution)
@@ -38,10 +38,11 @@ class ShootingAttackProfileCardTests(unittest.TestCase):
         self.assertIn("selectedPlayerWeaponIndex(weaponSelect.value,weapons)", wizard)
         self.assertIn('<option value="">Select a weapon...</option>', wizard)
         self.assertIn("runAutomaticCombatRolls({container:screen.dice,profile", resolution)
-        self.assertIn("rolledAttackDiceForProfile(profile)", automatic_rolls)
-        dice_roller = self.source("function rolledCombatDice", "function retainedDiceTotals")
-        self.assertIn("Array.from({length:Math.max(0,count)}", dice_roller)
-        self.assertIn("value>=threshold", dice_roller)
+        self.assertIn("await requestAttackDiceForProfile(profile,", automatic_rolls)
+        request = self.source("function requestAttackDiceForProfile", "function requestDefenseDice")
+        self.assertIn("Number(profile?.dice||0)", request)
+        self.assertIn("classifyCombatDice(values,profile.hit,profile.critThreshold)", request)
+        self.assertIn("applyAttackSuccessConversions(rerolled,profile)", request)
 
     def test_mobile_grid_preserves_attack_then_defense_without_horizontal_overflow(self):
         self.assertIn(".compact-combat-profile.has-attack-profile{grid-template-columns:repeat(6,minmax(0,1fr))}", self.css)
