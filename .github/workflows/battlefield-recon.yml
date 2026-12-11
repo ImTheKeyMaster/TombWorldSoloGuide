@@ -19,6 +19,11 @@ on:
       - tests/test_deathwatch_frag_cannon.py
       - tests/test_deathwatch_frag_cannon_browser.py
       - tests/test_v8618_battle_result_focusability.py
+      - tests/test_pwa_saved_game_offline.py
+      - tests/test_v100142_offline_bootstrap.py
+      - tests/test_v100204_pwa_offline_cold_start.py
+      - tests/test_pwa_reference_pdf_exclusion.py
+      - tests/test_v10_service_worker_range_requests.py
       - index.html
       - service-worker.js
       - tests/battlefield-recon.test.cjs
@@ -48,7 +53,7 @@ jobs:
           python tests/test_camera_bridge.py
           python tests/test_deathwatch_frag_cannon.py
       - run: |
-          python -m pip install playwright
+          python -m pip install playwright pytest
           python -m playwright install --with-deps chromium
       - run: |
           python tests/test_battlefield_recon_browser.py
@@ -56,3 +61,5 @@ jobs:
           python tests/test_recon_app_launch.py
           python tests/test_deathwatch_frag_cannon_browser.py
           python tests/test_v8618_battle_result_focusability.py
+          python tests/test_pwa_saved_game_offline.py
+          python -m pytest -q tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py

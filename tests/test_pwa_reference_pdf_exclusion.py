@@ -49,9 +49,14 @@ const cache={
   async put(){metrics.puts++;}
 };
 const context={
-  URL,Request,Response,Headers,console,
+  URL,Request,Response,Headers,AbortController,setTimeout,clearTimeout,console,
   caches:{open:async()=>{metrics.opens++;return cache;},keys:async()=>[],delete:async()=>true},
-  fetch:async()=>{metrics.fetches++;return {ok:true,status:200,type:'basic',clone(){return this;}};},
+  fetch:async()=>{
+    metrics.fetches++;
+    const response=new Response('network asset',{status:200});
+    Object.defineProperty(response,'type',{value:'basic'});
+    return response;
+  },
   self:{location:{origin:'https://example.test'},clients:{claim:async()=>{}},
     addEventListener:(type,callback)=>listeners[type]=callback,skipWaiting:()=>{}}
 };

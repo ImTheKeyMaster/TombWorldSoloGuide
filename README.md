@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.0
+# Tomb World Battle Guide v10.2.1
+
+## v10.2.1
+
+- Repair missing offline startup files when the app successfully fetches them online, so the next offline launch can recover the saved game.
 
 ## v10.2.0
 

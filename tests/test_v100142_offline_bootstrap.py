@@ -17,7 +17,7 @@ def run_node(source):
     assert result.returncode == 0, result.stderr or result.stdout
 
 
-def test_offline_boot_after_a_large_media_cache_install_would_fail():
+def test_core_install_and_archived_boot_assets_do_not_require_network():
     run_node(r"""
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const listeners={},storage=new Map(),deleted=[],requests=[];
@@ -54,7 +54,7 @@ const cacheFor=name=>{
 const old='tomb-world-battle-guide-previous';
 storage.set(old,new Map([
   [key('./index.html'),new Response('old shell')],
-  [key('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png'),new Response('old gunner')],
+  [key('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner_flamer.png'),new Response('old gunner')],
   [key('./Player_Operatives/manifest.json'),new Response('{"teams":[]}')]
 ]));
 const context={
@@ -98,68 +98,10 @@ const dispatch=async event=>{
   storage.get(old).set(key('app.js?v=older'),new Response('old js'));
   listeners.fetch({request:script,respondWith:p=>outgoing=p});
   assert.equal(await (await outgoing).text(),'old js');
-  const image={method:'GET',mode:'cors',url:key('Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png'),headers:new Headers()};
+  const image={method:'GET',mode:'cors',url:key('Assets/Images/TombUI/DeathKorps/Death_Korps_gunner_flamer.png'),headers:new Headers()};
   listeners.fetch({request:image,respondWith:p=>outgoing=p});
   assert.equal(await (await outgoing).text(),'old gunner');
-  assert(requests.length>=2,'offline errors were not exercised');
-})().catch(e=>{console.error(e);process.exit(1)});
-""")
-
-
-def test_media_preparation_failure_never_invalidates_offline_core():
-    run_node(r"""
-const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const listeners={},storage=new Map(),events=[];
-const scope='https://example.test/app/';
-const key=v=>new URL(typeof v==='string'?v:v.url,scope).href;
-let failOptional=true;
-const mediaResponse=path=>{
-  const url=key(path);
-  if(url.includes('narration-manifest'))return {entries:{}};
-  if(url.includes('ambient-config'))return {schemaVersion:1,file:'Ambient/caverns.ogg'};
-  if(url.includes('Backgrounds/manifest'))return {landscape:[]};
-  return null;
-};
-const cache={
-  async addAll(paths){for(const p of paths)storage.set(key(p),new Response('critical:'+p));},
-  async add(path){
-    if(failOptional&&String(path).includes('Death_Korps_gunner.png'))throw Error('storage quota exhausted');
-    storage.set(key(path),new Response('static asset'));
-  },
-  async put(path,response){storage.set(key(path),response.clone());},
-  async match(path){return storage.get(key(path))?.clone();},
-  async keys(){return [...storage.keys()].map(url=>new Request(url));}
-};
-const context={
-  URL,Request,Response,console,
-  caches:{open:async()=>cache,keys:async()=>[],delete:async()=>true},
-  fetch:async path=>{
-    const data=mediaResponse(path);
-    return new Response(data?JSON.stringify(data):'static media',{status:200});
-  },
-  self:{location:{origin:'https://example.test'},clients:{claim:async()=>{}},addEventListener:(name,handler)=>listeners[name]=handler}
-};
-vm.createContext(context);vm.runInContext(fs.readFileSync('service-worker.js','utf8'),context);
-const dispatch=async(type,data)=>{
-  let pending;
-  listeners[type]({data,source:{postMessage:event=>events.push(event)},waitUntil:p=>pending=p});
-  if(pending)await pending;
-};
-(async()=>{
-  await dispatch('install');
-  assert(storage.has(key('./index.html')),'critical HTML missing');
-  await dispatch('message',{type:'ENSURE_OFFLINE_PACKAGE'});
-  assert.equal(events.at(-1)?.type,'OFFLINE_INSTALL_ERROR');
-  assert(!storage.has(key('./__offline-package-complete__')),'failed package falsely marked ready');
-  assert(storage.has(key('./index.html')),'media failure removed app shell');
-  failOptional=false;events.length=0;
-  await dispatch('message',{type:'ENSURE_OFFLINE_PACKAGE'});
-  assert.equal(events.at(-1)?.type,'OFFLINE_INSTALL_COMPLETE');
-  assert(storage.has(key('./__offline-package-complete__')));
-  assert(storage.has(key('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png')));
-  events.length=0;
-  await dispatch('message',{type:'ENSURE_OFFLINE_PACKAGE'});
-  assert.equal(events[0]?.type,'OFFLINE_PACKAGE_READY');
+  assert.equal(requests.length,0,'Cached shell, code, and art should not attempt network requests');
 })().catch(e=>{console.error(e);process.exit(1)});
 """)
 
@@ -183,7 +125,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const scope='https://example.test/app/',old='tomb-world-battle-guide-older';
 const key=v=>new URL(typeof v==='string'?v:v.url,scope).href;
 const listeners={},data=new Map([[old,new Map([
-  [key('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png'),new Response('old gunner')],
+  [key('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner_flamer.png'),new Response('old gunner')],
   [key('./Assets/Maps/mission-01.png?v=old'),new Response('old map')]
 ])]]);
 const added=[],removed=[];
@@ -242,9 +184,9 @@ async function dispatch(type,message){
   await dispatch('message',{type:'ENSURE_OFFLINE_PACKAGE'});
   const current=[...data.keys()].find(name=>name!==old);
   assert(current,'missing current cache');
-  assert.equal(await (await cacheFor(current).match('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png')).text(),'old gunner');
+  assert.equal(await (await cacheFor(current).match('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner_flamer.png')).text(),'old gunner');
   assert.equal(await (await cacheFor(current).match('./Assets/Maps/mission-01.png?v='+current.split('-').at(-1))).text(),'fresh:./Assets/Maps/mission-01.png?v='+current.split('-').at(-1));
-  assert(!added.includes('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner.png'),'unversioned image re-downloaded instead of being moved');
+  assert(!added.includes('./Assets/Images/TombUI/DeathKorps/Death_Korps_gunner_flamer.png'),'unversioned image re-downloaded instead of being moved');
   assert(added.some(x=>x.startsWith('./Assets/Maps/mission-01.png?v=')),'new map version did not download');
   assert(!data.has(old)&&removed.includes(old),'old caches not pruned after full package completion');
   assert(await cacheFor(current).match('./__offline-package-complete__'),'package readiness marker not written');

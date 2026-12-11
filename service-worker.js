@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '10.2.0';
+const APP_VERSION = '10.2.1';
 const CACHE_PREFIX = 'tomb-world-battle-guide-';
 const LEGACY_CACHE_PREFIXES = ['tomb-world-solo-guide-'];
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
@@ -301,11 +301,16 @@ async function fetchWithStartupTimeout(request,timeoutMs=4500) {
   const timeout=setTimeout(()=>controller.abort(),timeoutMs);
   try{
     const response=await fetch(request,{signal:controller.signal});
-    if(!response.ok)return response;
+    if(!response.ok)return {response,cacheable:false};
     // A weak cellular connection can deliver headers but hang on the body.
     // Keep the abort deadline active until the whole asset has arrived.
     const body=await response.blob();
-    return new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers});
+    // The buffered Response has type "default". Use the original network
+    // response to decide if the recovered startup file can be cached.
+    return {
+      response:new Response(body,{status:response.status,statusText:response.statusText,headers:response.headers}),
+      cacheable:canCache(response)
+    };
   }finally{clearTimeout(timeout);}
 }
 const OFFLINE_STARTUP_HTML=`<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -328,9 +333,9 @@ async function offlineFirstNavigation(request) {
     ||await archivedCacheMatch(request)||await archivedCacheMatch(APP_SHELL);
   if(cached)return cached;
   try{
-    const response=await fetchWithStartupTimeout(request);
+    const {response,cacheable}=await fetchWithStartupTimeout(request);
     if(!response.ok)return offlineStartupResponse();
-    await cacheResponse(cache,request,response);
+    await cacheResponse(cache,request,response,cacheable);
     return response;
   }catch(error){
     console.warn('[Offline startup] App shell not cached and network unavailable.',error);
@@ -344,9 +349,9 @@ async function offlineFirstCodeAndData(request) {
   const cached=await cache.match(request)||await archivedCacheMatchExact(request);
   if(cached)return cached;
   try{
-    const response=await fetchWithStartupTimeout(request);
+    const {response,cacheable}=await fetchWithStartupTimeout(request);
     if(!response.ok)return response;
-    await cacheResponse(cache,request,response);
+    await cacheResponse(cache,request,response,cacheable);
     return response;
   }catch(error){
     console.warn('[Offline startup] A required script or data file was unavailable.',request.url,error);
@@ -354,8 +359,8 @@ async function offlineFirstCodeAndData(request) {
   }
 }
 
-async function cacheResponse(cache, request, response) {
-  if (request.headers.has('range') || !canCache(response)) return;
+async function cacheResponse(cache, request, response, cacheable=canCache(response)) {
+  if (request.headers.has('range') || !cacheable) return;
   try {
     await cache.put(request, response.clone());
   } catch(error) {
