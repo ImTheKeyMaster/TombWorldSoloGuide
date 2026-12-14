@@ -158,25 +158,53 @@ for(const tap of [{x:63,y:55},{x:66,y:49},{x:68,y:49}])a.equal(sn.snap(overhang,
 a.equal(sn.snap(overhang,100,100,{x:63,y:49},11,()=>true),null);
 console.log('Connected miniature silhouette taps and adjacent floor rejection passed.');
 
-// AprilTag IDs establish orientation, including independently rotated tags.
+// Marker order is arbitrary; geometry and tag IDs establish a stable orientation.
 {
   const {markers}=require('../battlefield-tracking.js').calibration;
   const w=800,h=650,rgba=new Uint8ClampedArray(w*h*4).fill(45);
   const points=[[65,55],[735,75],[715,555],[75,575]],codes=[0x231b,0x2ea5,0x346a,0x45b9];
-  function paint(cx,cy,id,angle=0){
+  function paint(cx,cy,id,angle=0,scaleX=1){
     const c=Math.cos(angle),s=Math.sin(angle);
     for(let y=cy-45;y<=cy+45;y++)for(let x=cx-45;x<=cx+45;x++){
-      const u=Math.floor(((x-cx)*c+(y-cy)*s)/6+4),v=Math.floor((-(x-cx)*s+(y-cy)*c)/6+4);
+      const u=Math.floor(((x-cx)/scaleX*c+(y-cy)*s)/6+4),v=Math.floor((-(x-cx)/scaleX*s+(y-cy)*c)/6+4);
       if(u<0||u>7||v<0||v>7)continue;
       const white=u===0||v===0||u===7||v===7||(u>=2&&u<=5&&v>=2&&v<=5&&(codes[id]>>(15-((v-2)*4+u-2)))&1);
       rgba.set([white?230:15,white?230:15,white?230:15,255],(y*w+x)*4);
     }
   }
-  points.forEach(([x,y],i)=>paint(x,y,i,i*Math.PI/2+.12));
-  const result=markers(rgba,w,h);
-  a(result,'all four tags detected');
-  result.forEach((p,i)=>a(Math.hypot(p.x-points[i][0],p.y-points[i][1])<2));
+  function check(points,ids,scaleX=1){
+    rgba.fill(45);
+    points.forEach(([x,y],i)=>paint(x,y,ids[i],i*Math.PI/2+.12,scaleX));
+    const result=markers(rgba,w,h);
+    a(result,'all four tags detected: '+ids);
+    const start=ids[0]<ids[2]?0:2,expected=Array.from({length:4},(_,i)=>(start+i)%4);
+    a.deepEqual(result.map(p=>p.id),expected.map(i=>ids[i]));
+    result.forEach((p,i)=>a(Math.hypot(p.x-points[expected[i]][0],p.y-points[expected[i]][1])<2));
+    return result;
+  }
+  function permutations(ids){return ids.length===1?[ids]:ids.flatMap((id,i)=>permutations(ids.filter((_,j)=>i!==j)).map(t=>[id,...t]));}
+  for(const ids of permutations([0,1,2,3]))check(points,ids);
+  // A camera rotation must not change the normalized physical corner sequence.
+  const original=check(points,[2,0,1,3]);
+  const rotated=new Uint8ClampedArray(rgba.length);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)
+    rotated.set(rgba.subarray((y*w+x)*4,(y*w+x)*4+4),(x*h+h-1-y)*4);
+  const after=markers(rotated,h,w);
+  a(after,'rotated camera image recognized');
+  a.deepEqual(after.map(p=>p.id),original.map(p=>p.id));
+  after.forEach((p,i)=>a(Math.hypot(p.x-(h-1-original[i].y),p.y-original[i].x)<2));
+  // Foreshortened long edges are visibly shorter in the image. Square tag
+  // geometry still identifies the physical long edges correctly.
+  check(points.map(([x,y])=>[Math.round(400+(x-400)*.65),y]),[3,1,0,2],.65);
+  check(points,[0,1,2,3]);
   paint(400,320,0);
   a.equal(markers(rgba,w,h),null,'duplicate ID must be rejected');
+  check(points,[0,1,2,3]);
+  // Remove one tag and ensure the decoder never guesses a missing corner.
+  for(let y=10;y<100;y++)rgba.fill(45,(y*w+20)*4,(y*w+110)*4);
+  a.equal(markers(rgba,w,h),null,'missing ID must be rejected');
+  rgba.fill(45);
+  [[150,75],[650,75],[650,575],[150,575]].forEach(([x,y],i)=>paint(x,y,i));
+  a.equal(markers(rgba,w,h),null,'square board has ambiguous aspect');
 }
-console.log('AprilTag detection and ambiguity rejection passed.');
+console.log('All 24 AprilTag permutations, independent rotations, rotated camera, foreshortening and ambiguity rejection passed.');

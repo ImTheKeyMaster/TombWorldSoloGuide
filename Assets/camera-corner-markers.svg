@@ -10,7 +10,7 @@
     <rect x="10" y="25" width="5" height="5" fill="white"/>
     <rect x="20" y="25" width="5" height="5" fill="white"/>
     <rect x="25" y="25" width="5" height="5" fill="white"/>
-    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 0 · TOP LEFT</text>
+    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 0</text>
   </g>
   <g transform="translate(48 4)">
     <rect width="40" height="40" fill="white"/>
@@ -23,7 +23,7 @@
     <rect x="20" y="20" width="5" height="5" fill="white"/>
     <rect x="15" y="25" width="5" height="5" fill="white"/>
     <rect x="25" y="25" width="5" height="5" fill="white"/>
-    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 1 · TOP RIGHT</text>
+    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 1</text>
   </g>
   <g transform="translate(92 4)">
     <rect width="40" height="40" fill="white"/>
@@ -35,7 +35,7 @@
     <rect x="20" y="20" width="5" height="5" fill="white"/>
     <rect x="10" y="25" width="5" height="5" fill="white"/>
     <rect x="20" y="25" width="5" height="5" fill="white"/>
-    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 2 · BOTTOM RIGHT</text>
+    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 2</text>
   </g>
   <g transform="translate(136 4)">
     <rect width="40" height="40" fill="white"/>
@@ -48,10 +48,10 @@
     <rect x="25" y="20" width="5" height="5" fill="white"/>
     <rect x="10" y="25" width="5" height="5" fill="white"/>
     <rect x="25" y="25" width="5" height="5" fill="white"/>
-    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 3 · BOTTOM LEFT</text>
+    <text x="20" y="45" font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">ID 3</text>
   </g>
   <g font-family="sans-serif" font-size="3.1" text-anchor="middle" fill="black">
     <text x="88" y="55">AprilTag 16h5 · 30 mm black border · keep 5 mm white margin on every side</text>
-    <text x="88" y="60">Print at actual size. Center each tag exactly on its board corner.</text>
+    <text x="88" y="60">Print at actual size. Center each tag on any board corner.</text>
   </g>
 </svg>

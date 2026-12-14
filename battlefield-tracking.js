@@ -366,7 +366,7 @@ function calibrationCore(){
     if((w/h<.87&&width>height)||(w/h>1.15&&height>width))return null;
     return q;
   }
-  // AprilTag tag16h5 IDs 0..3 (clockwise board order). Decode the 4x4 payload
+  // AprilTag tag16h5 IDs 0..3 in any corner order. Decode the 4x4 payload
   // inside a black border and a white quiet zone; reject duplicate IDs.
   const codes=[0x231b,0x2ea5,0x346a,0x45b9];
   function markers(data,w,h){
@@ -426,12 +426,45 @@ function calibrationCore(){
       }
       if(q.length!==4||q.some((p,j)=>length(p,q[(j+1)%4])<10))continue;
       const id=decode(q);
-      if(id!==null){const center=project(q,.5,.5);if(center)found[id].push(center);}
+      if(id!==null){const center=project(q,.5,.5);if(center)found[id].push({...center,id,quad:q});}
     }
     if(found.some(a=>a.length!==1))return null;
-    const q=found.map(a=>a[0]),width=(length(q[0],q[1])+length(q[2],q[3]))/2,height=(length(q[1],q[2])+length(q[3],q[0]))/2;
-    if(q.some((p,i)=>cross(p,q[(i+1)%4],q[(i+2)%4])<=0)||width<Math.min(w,h)*.55||height<Math.min(w,h)*.45||width/height<.75||width/height>2.3)return null;
-    return q;
+    const corners=found.map(a=>a[0]),mid={x:corners.reduce((v,p)=>v+p.x,0)/4,y:corners.reduce((v,p)=>v+p.y,0)/4};
+    // Image y increases downwards, so increasing angle is clockwise.
+    const q=corners.sort((a,b)=>Math.atan2(a.y-mid.y,a.x-mid.x)-Math.atan2(b.y-mid.y,b.x-mid.x));
+    const lengths=q.map((p,i)=>length(p,q[(i+1)%4])),span=Math.min(w,h);
+    if(q.some((p,i)=>cross(p,q[(i+1)%4],q[(i+2)%4])<=0)||Math.min((lengths[0]+lengths[2])/2,(lengths[1]+lengths[3])/2)<span*.45||
+       Math.max((lengths[0]+lengths[2])/2,(lengths[1]+lengths[3])/2)<span*.55)return null;
+    // The board's projected edges can be misleading under tilt. Map each
+    // equal-sided tag through the local inverse board transform. The ratio of
+    // its normalized axis extents gives the physical board aspect, independent
+    // of each tag's own rotation and the camera's perspective.
+    const ratios=[];
+    for(let i=0;i<4;i++){
+      const u=i===1||i===2?1:0,v=i>=2?1:0,step=.001;
+      const p=q[i],x=project(q,u+step,v),y=project(q,u,v+step);
+      if(!x||!y)return null;
+      const ax=(x.x-p.x)/step,ay=(x.y-p.y)/step,bx=(y.x-p.x)/step,by=(y.y-p.y)/step,det=ax*by-ay*bx;
+      if(!Number.isFinite(det)||Math.abs(det)<1e-6)return null;
+      let uu=0,vv=0;
+      for(let j=0;j<4;j++){
+        const a=p.quad[j],b=p.quad[(j+1)%4],dx=b.x-a.x,dy=b.y-a.y;
+        const du=(dx*by-dy*bx)/det,dv=(ax*dy-ay*dx)/det;
+        uu+=du*du;vv+=dv*dv;
+      }
+      ratios.push(Math.sqrt(vv/uu));
+    }
+    ratios.sort((a,b)=>a-b);
+    const aspect=(ratios[1]+ratios[2])/2,wide=aspect>1;
+    // Reject near-square, inconsistent or implausible geometry rather than
+    // silently guessing which edge is 30 inches.
+    const expected=wide?30/22:22/30;
+    if(!Number.isFinite(aspect)||aspect/expected<.84||aspect/expected>1.19||
+       ratios.some(r=>!Number.isFinite(r)||r/aspect<.75||r/aspect>1.33))return null;
+    // Two clockwise origins have the long edge first. Choose the lower tag ID
+    // deterministically, so a moved/rotated camera cannot flip the board.
+    const starts=wide?[0,2]:[1,3],start=q[starts[0]].id<q[starts[1]].id?starts[0]:starts[1];
+    return Array.from({length:4},(_,i)=>{const {x,y,id}=q[(start+i)%4];return {x,y,id};});
   }
   function project(q,u,v){
     const [a,b,c,d]=q,dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x,dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y,det=dx1*dy2-dx2*dy1;
@@ -697,7 +730,7 @@ function trackingUI(){
     if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),meta:{},mapRotation:0,mapFit:null,openDoors:[],capture:null};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
-    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
+    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
     host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
@@ -781,7 +814,7 @@ function trackingUI(){
       if(stage==='crop'){
         tell(autoRectified?'Board detected and straightened. Drag the frame or corner handles to fit the playable area.':'Align the frame with the playable board. Drag the frame or corner handles to adjust.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'),button('Rotate Camera View 90°',rotatePhoto,'ghost'));
-        if(autoRectified)controls.append(button('Use Original Camera View',()=>{frame=raw;autoRectified=false;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        if(autoRectified)controls.append(button('Use Original Camera View',()=>{frame=raw;autoRectified=false;markerOrder=null;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
@@ -850,8 +883,9 @@ function trackingUI(){
     }
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
-      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;plan=null;dragging=null;frame=raw;autoRectified=false;
+      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;plan=null;dragging=null;frame=raw;autoRectified=false;markerOrder=null;
       const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers||calibration.detect(data,raw.width,raw.height);
+      if(markers)markerOrder=markers.map(p=>p.id).join(',');
       if(q){
         const horizontal=Boolean(markers)||Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
         const w=horizontal?600:440,h=horizontal?440:600,pad=24;
@@ -862,33 +896,36 @@ function trackingUI(){
       }else crop=calibration.fit(frame.width,frame.height);
       stage='crop';
       if(markers&&attemptAutomatic===true){
-        cameraState.textContent='Camera connected · 4 AprilTags detected';
+        cameraState.textContent='Camera connected · 4 AprilTags detected · 30 × 22 in board';
         if(confirmCrop(!config.setup&&Boolean(s.frame)))return;
         // If the prior board cannot be matched, require fresh alignment/identity review.
       }
       // Reuse the last confirmed crop only when framing mode and orientation match.
-      if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
+      if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&(s.capture.markerOrder||null)===markerOrder&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
         const c=s.capture.rect;crop={x:c.x*frame.width,y:c.y*frame.height,w:c.w*frame.width,h:c.h*frame.height};
         if(confirmCrop(true))return;
       }
       update();
+      if(s.capture?.markerOrder&&s.capture.markerOrder!==markerOrder)tell('Corner markers are missing or their layout changed. Confirm the board and review the terrain and models.');
     }
     function rotatePhoto(){
       if(!frame)return;
       const rotated=document.createElement('canvas');rotated.width=frame.height;rotated.height=frame.width;
       const c=rotated.getContext('2d');c.translate(rotated.width,0);c.rotate(Math.PI/2);c.drawImage(frame,0,0);
-      crop={x:frame.height-crop.y-crop.h,y:crop.x,w:crop.h,h:crop.w};frame=rotated;update();
+      crop={x:frame.height-crop.y-crop.h,y:crop.x,w:crop.h,h:crop.w};frame=rotated;
+      if(markerOrder){const ids=markerOrder.split(',');markerOrder=[ids[3],...ids.slice(0,3)].join(',');}
+      update();
     }
     function confirmCrop(automatic=false){
       if(!live()||!crop)return false;
       automatic=automatic===true;
       const previousFrame=frame,previousCrop={...crop};
-      capture={rectified:autoRectified,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
+      capture={rectified:autoRectified,markerOrder,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
       const out=document.createElement('canvas'),landscape=crop.w>crop.h;
       out.width=landscape?600:440;out.height=landscape?440:600;
       out.getContext('2d').drawImage(frame,crop.x,crop.y,crop.w,crop.h,0,0,out.width,out.height);
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
-      if(s.frame&&s.board&&s.frame.width===out.width&&s.frame.height===out.height){
+      if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit):null;
         const comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
