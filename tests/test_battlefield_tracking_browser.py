@@ -210,6 +210,42 @@ with sync_playwright() as p:
     page.get_by_text("Confirm Activation",exact=True).click()
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="shoot"
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
+    # Arbitrarily placed tags bypass the crop, even when the camera rotates.
+    # An intentional tag swap after setup must instead require a new review.
+    page.evaluate("""() => {
+        window.tagFixture=(ids,angle=0)=>{
+            const src=document.createElement('canvas');src.width=800;src.height=650;
+            const ctx=src.getContext('2d');ctx.fillStyle='#303030';ctx.fillRect(0,0,800,650);
+            ctx.fillStyle='#a0a0a0';ctx.fillRect(125,105,170,110);
+            const codes=[0x231b,0x2ea5,0x346a,0x45b9];
+            [[65,55],[735,55],[735,545],[65,545]].forEach(([x,y],i)=>{
+                for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+                    const white=r===0||r===7||c===0||c===7||(r>=2&&r<=5&&c>=2&&c<=5&&(codes[ids[i]]>>(15-((r-2)*4+c-2)))&1);
+                    ctx.fillStyle=white?'#fff':'#000';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
+                }
+            });
+            const dest=document.createElement('canvas');dest.width=angle?650:800;dest.height=angle?800:650;
+            const d=dest.getContext('2d');if(angle){d.translate(650,0);d.rotate(Math.PI/2);}d.drawImage(src,0,0);
+            window.cameraFrame=Uint8Array.from(atob(dest.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+        };
+        tagFixture([2,0,1,3]);reconConfig={...reconConfig,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""")
+    page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
+    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    assert '4 AprilTags detected' in page.locator('.rt-camera-state').inner_text()
+    assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.locator('.rt-check input').check()
+    page.get_by_text('Finish Recon Setup',exact=True).click()
+    assert page.evaluate("window.tagsConfirmed")
+    page.evaluate("tagFixture([2,0,1,3],90);reconConfig={...reconConfig,setup:false};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
+    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    page.evaluate("tagFixture([0,2,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert 'layout changed' in page.locator('.rt-status').inner_text()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors
     browser.close()
 print("Tactical scan browser workflow passed.")

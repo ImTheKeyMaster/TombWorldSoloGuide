@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.1
+# Tomb World Battle Guide v10.2.2
+
+## v10.2.2
+
+- Experimental Recon: AprilTags can be placed in any corner order or rotation. The board aspect is inferred using the square tag geometry, and the tag layout keeps orientation stable between captures. Previously printed tags remain compatible.
 
 ## v10.2.1
 

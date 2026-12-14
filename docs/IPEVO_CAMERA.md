@@ -63,13 +63,15 @@ may be unavailable on insecure LAN HTTP.
 ## Corner markers (optional)
 
 Print `Assets/camera-corner-markers.svg` in black and white at actual size.
-These are AprilTag 16h5 IDs 0, 1, 2 and 3 (top left, top right, bottom right,
-bottom left, respectively). Each black square is 30 mm across with a 5 mm
+These are AprilTag 16h5 IDs 0, 1, 2 and 3. Each black square is 30 mm across with a 5 mm
 white quiet zone on all four sides (40 mm total). Cut the squares without
 removing the white margin. Place each tag's **center** exactly at its physical
-board corner. The 30-inch edge runs from ID 0 to ID 1. Use matte paper and
-keep all four entire tags visible, including portions outside the board.
-The code IDs, not the camera rotation, define the board orientation.
+board corner, in any order or rotation. Use matte paper and keep all four
+entire tags visible, including portions outside the board. Recon infers the
+30-inch and 22-inch edges from the board and the square tag geometry, then
+chooses a consistent orientation using the IDs. Keep markers at their original
+corners during play; changed or missing tags require alignment review. Existing
+printed markers are compatible.
 For a 3D-printed version, use flat black and white areas with the same geometry.
 Larger proportional tags can help when the camera resolution is limited.
 The lightweight decoder accepts only exact matches for the four required IDs
