@@ -2,6 +2,8 @@
 const assert=require('node:assert/strict');
 const {directURL,setSource,getSource,streamImage}=require('../camera-feed.js');
 assert.equal(directURL('http://10.10.10.1/live.jpg'),'http://10.10.10.1/live.jpg');
+assert.equal(directURL('http://10.10.10.1/'),'http://10.10.10.1:8080/?action=snapshot&n=21');
+assert.equal(directURL('http://10.10.10.1/index.cgi?video_setting'),'http://10.10.10.1:8080/?action=snapshot&n=21');
 for(const url of ['javascript:alert(1)','http://user:secret@10.10.10.1/image','http://10.10.10.1/#fragment','invalid'])assert.throws(()=>directURL(url));
 setSource('http://10.10.10.1/stream');assert.equal(getSource(),'http://10.10.10.1/stream');setSource('');assert.equal(getSource(),'');
 (async()=>{

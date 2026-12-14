@@ -3,12 +3,15 @@
 (function(){
   const key='tomb-world-camera-feed';
   const bridge='./api/camera/frame';
+  const iZiggiSnapshot='http://10.10.10.1:8080/?action=snapshot&n=21';
   let source='';
-  try{source=localStorage.getItem(key)||'';}catch{}
+  try{const saved=localStorage.getItem(key);if(saved)source=directURL(saved);}catch{}
   function directURL(value){
     const url=new URL(value);
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.hash)
       throw Error('Enter an HTTP(S) image or MJPEG URL without credentials or a fragment.');
+    // The verified iZiggi administration pages are not image feeds.
+    if(url.origin==='http://10.10.10.1'&&((url.pathname==='/'&&!url.search)||(url.pathname==='/index.cgi'&&url.search==='?video_setting')))return iZiggiSnapshot;
     return url.href;
   }
   function setSource(value){
@@ -41,9 +44,9 @@
     try{response=await fetch(source||bridge,{cache:'no-store',signal,mode:'cors',credentials:direct?'omit':'same-origin'});}
     catch(e){
       if(signal?.aborted)throw e;
-      throw Error(direct?'Direct feed blocked or unreachable. Check Wi-Fi, the image URL and browser local-network/CORS permissions.':'Camera Bridge unavailable. Configure a direct feed or open the local bridge.');
+      throw Error(direct?'Direct feed blocked or unreachable. If the snapshot works in Safari, the hosted app may be blocked by HTTP or cross-origin security restrictions. Use the local Camera Bridge if direct access fails.':'Camera Bridge unavailable. Configure a direct feed or open the local bridge.');
     }
-    if(!response.ok)throw Error('Camera returned HTTP '+response.status+'. Check the feed URL and authentication.');
+    if(!response.ok)throw Error(!direct&&response.status===404?'Camera Bridge is not running at this app address. Try the iZiggi snapshot or open the app through a local Camera Bridge.':'Camera returned HTTP '+response.status+'. Check the feed URL and authentication.');
     const type=response.headers.get('content-type')||'';
     const blob=/^multipart\/x-mixed-replace/i.test(type)?await streamImage(response):/^image\/(jpeg|jpg|png|webp|bmp)(;|$)/i.test(type)?await response.blob():null;
     if(!blob)throw Error('Not an image feed. Use the JPEG or MJPEG URL, not the camera settings page.');
@@ -59,14 +62,30 @@
   }
   function settings(host,apply){
     const details=document.createElement('details');details.className='rt-camera-settings';
-    details.innerHTML='<summary>Camera Connection</summary><p>Connect to IPEVO Wi-Fi or its local network. Open <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">camera Live-View</a> to check the camera. Enter the actual JPEG/MJPEG feed URL, not its settings page.</p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://10.10.10.1/…"></label><button type="button" class="btn secondary">Connect Directly</button><button type="button" class="btn ghost">Use Camera Bridge</button><p role="status" class="rt-camera-config-status"></p><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a>';
+    details.innerHTML='<summary>Camera Connection</summary><p>Join iZiggi Wi-Fi or its local network. <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">Camera settings</a> · <a href="http://10.10.10.1:8080/?action=snapshot&amp;n=21" target="_blank" rel="noopener noreferrer">Test iZiggi snapshot</a></p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" class="btn secondary">Connect Directly</button><p role="status" aria-live="polite" class="rt-camera-config-status"></p><button type="button" class="btn ghost">Use Camera Bridge</button><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a>';
     const input=details.querySelector('input'),[direct,bridgeButton]=details.querySelectorAll('button'),status=details.querySelector('[role=status]');
-    input.value=source;
-    const show=()=>status.textContent=source?'Source: direct wireless camera':'Source: local Camera Bridge';
-    show();
+    input.value=source||iZiggiSnapshot;
+    details.reportCamera=(message,state='idle')=>{
+      status.textContent=message;
+      status.dataset.state=state;
+      direct.disabled=state==='busy'&&Boolean(source);
+      bridgeButton.disabled=state==='busy'&&!source;
+      direct.textContent=state==='busy'&&source?'Connecting…':'Connect Directly';
+      if(state==='error')details.open=true;
+    };
+    details.reportCamera(source?'Direct camera configured.':'Connect directly using the iZiggi snapshot URL, or choose the local Camera Bridge.');
     if(!source&&location.protocol==='https:')details.open=true;
-    direct.onclick=()=>{try{if(!input.value.trim())throw Error('Enter the camera image feed URL.');setSource(input.value);input.value=source;show();details.open=false;apply();}catch(e){status.textContent=e.message;}};
-    bridgeButton.onclick=()=>{setSource('');input.value='';show();details.open=false;apply();};
+    function connect(value){
+      try{
+        setSource(value);
+        input.value=source||iZiggiSnapshot;
+        details.open=true;
+        details.reportCamera(source?'Connecting to camera…':'Connecting to Camera Bridge…','busy');
+        apply();
+      }catch(e){details.reportCamera(e.message,'error');}
+    }
+    direct.onclick=()=>{if(!input.value.trim()){details.reportCamera('Enter the camera image feed URL.','error');return;}connect(input.value);};
+    bridgeButton.onclick=()=>connect('');
     host.append(details);
     return details;
   }

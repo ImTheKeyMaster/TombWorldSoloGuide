@@ -1,9 +1,9 @@
 # Experimental overhead camera
 
 The wireless iZiggi-HD exposes Live-View through its web interface, normally
-`http://10.10.10.1` when connected to its own Wi-Fi. The direct image/stream URL
-for CDVW-011P firmware has not been verified with physical hardware. Do not
-assume the settings page is a JPEG endpoint.
+`http://10.10.10.1` when connected to its own Wi-Fi. The CDVW-011P snapshot URL was confirmed on physical hardware in Safari:
+`http://10.10.10.1:8080/?action=snapshot&n=21`. The app presets this URL;
+refreshing it in Safari retrieves a fresh snapshot.
 
 ## Direct connection (try this first; no computer required)
 
@@ -20,8 +20,8 @@ assume the settings page is a JPEG endpoint.
    checks that they decode, then waits for a stable board. A working Live-View
    in its own tab is not proof that the game can read its image pixels.
 
-The exact image endpoint and cross-origin behavior of CDVW-011P have not been
-verified on physical hardware. If the device doesn't expose a readable JPEG/MJPEG
+The snapshot endpoint is verified, but cross-origin access from the hosted
+app has not been verified on physical hardware. If the device doesn't expose a readable JPEG/MJPEG
 URL, Safari blocks the HTTP request from GitHub Pages, or camera authentication
 requires a private session, use **Use Camera Bridge** for now. Direct requests
 do not send camera credentials; never put usernames/passwords or tokens in the
