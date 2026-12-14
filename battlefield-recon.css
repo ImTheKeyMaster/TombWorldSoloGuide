@@ -28,3 +28,6 @@ html:not([data-experimental="on"]) [data-recon-kind]{display:none!important}
 .rt-camera-settings input[type=url]{position:static;opacity:1;width:100%;min-width:0;min-height:46px;box-sizing:border-box;background:#07140f;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:1rem;cursor:text}
 .rt-camera-settings .btn{width:100%;margin-top:6px;min-height:44px}
 .rt-camera-settings a{color:var(--green);overflow-wrap:anywhere}
+
+.rt-camera-config-status[data-state=busy],.rt-camera-config-status[data-state=success]{color:var(--green)}
+.rt-camera-config-status[data-state=error]{color:var(--text);border-left:3px solid #f0c66a;padding-left:10px}

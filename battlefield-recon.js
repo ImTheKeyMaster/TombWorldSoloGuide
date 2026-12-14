@@ -111,7 +111,7 @@ function reconUI(){
     function reset(){actor=null;other=null;draw();status.textContent='Tap the acting NPO, then its '+second+'.';}
     async function load(){
       const token=++sequence;
-      status.textContent='Connecting to overhead camera…';
+      status.textContent='Connecting to overhead camera…';connection.reportCamera(status.textContent,'busy');
       busy=true;scan.disabled=true;refresh.disabled=true;workspace.hidden=true;
       const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),8000);
       let loaded=false;
@@ -120,8 +120,8 @@ function reconUI(){
         if(token!==sequence||!host.isConnected||!enabled()||!details.open)return;
         const factor=Math.min(1,1200/Math.max(image.width,image.height));
         canvas.width=Math.max(1,Math.round(image.width*factor));canvas.height=Math.max(1,Math.round(image.height*factor));
-        photo=image;loaded=true;candidates=[];showCandidates=true;workspace.hidden=false;reset();
-      }catch(error){if(token===sequence){status.textContent=abort.signal.aborted?'Camera timed out.':error.message;connection.open=true;}}
+        photo=image;loaded=true;connection.reportCamera('Camera connected. Image captured.','success');candidates=[];showCandidates=true;workspace.hidden=false;reset();
+      }catch(error){if(token===sequence){status.textContent=abort.signal.aborted?'Camera timed out.':error.message;connection.reportCamera(status.textContent,'error');}}
       finally{clearTimeout(timeout);if(token===sequence){busy=false;scan.disabled=false;refresh.disabled=false;if(loaded&&host.isConnected&&details.open&&enabled())scanPhoto();}}
     }
     const connection=window.TombWorldCamera.settings(get('.recon-upload'),()=>void load());
@@ -152,7 +152,7 @@ function reconUI(){
       else{other=null;actor=p;status.textContent='Tap the '+second+'.';}
       draw();
     });
-    details.addEventListener('toggle',()=>{if(!details.open){sequence++;busy=false;scan.disabled=false;photo=null;actor=null;other=null;candidates=[];canvas.width=1;canvas.height=1;workspace.hidden=true;status.textContent='Open to capture the overhead camera.';refresh.disabled=false;}else void load();});
+    details.addEventListener('toggle',()=>{if(!details.open){sequence++;busy=false;scan.disabled=false;photo=null;actor=null;other=null;candidates=[];canvas.width=1;canvas.height=1;workspace.hidden=true;status.textContent='Open to capture the overhead camera.';connection.reportCamera(status.textContent);refresh.disabled=false;}else void load();});
   };
   function refresh(){
     if(!enabled()){

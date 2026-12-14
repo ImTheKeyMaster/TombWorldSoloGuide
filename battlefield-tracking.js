@@ -980,10 +980,10 @@ function trackingUI(){
     }
     let controller=null;
     async function captureCamera(){
-      if(!live())return;
+      if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
       const ticket=++seq;controller?.abort();controller=new AbortController();
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),18000);
-      refresh.disabled=true;cameraState.textContent='Waiting for the battlefield to settle…';tell('Keep hands and dice clear of the board.');
+      refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
       work.hidden=true;
       try{
@@ -991,6 +991,7 @@ function trackingUI(){
         for(let i=0;i<12&&live()&&ticket===seq;i++){
           const next=await cameraFrame(signal);
           if(!live()||ticket!==seq)return;
+          if(i===0){cameraState.textContent='Camera connected · Waiting for the battlefield to settle…';connection.reportCamera('Camera connected. Waiting for a stable image…','busy');}
           if(settled(previous,next)){if(++consecutive>=2){stable=next;break;}}else consecutive=0;
           previous=next;
           await new Promise(resolve=>setTimeout(resolve,500));
@@ -999,11 +1000,12 @@ function trackingUI(){
         if(!stable)throw Error('Board still moving');
         raw=stable;work.hidden=false;reused=false;continuation=null;
         cameraState.textContent='Camera connected · Stable frame captured';
+        connection.reportCamera('Camera connected. Stable image captured.','success');
         resetCalibration(true);
       }catch(e){
         if(ticket===seq&&live()){
           cameraState.textContent=e.message==='Board still moving'?'Board still moving · Refresh when clear':signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
-          if(e.message!=='Board still moving')connection.open=true;
+          connection.reportCamera(cameraState.textContent,'error');
           tell('Refresh the camera to try again, or use the manual guide.');
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}

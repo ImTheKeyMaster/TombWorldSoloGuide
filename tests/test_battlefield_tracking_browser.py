@@ -34,17 +34,28 @@ with sync_playwright() as p:
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert page.evaluate("captureCount>=3")
-    # Direct mode uses the same stable-frame path and can return to the bridge.
-    page.evaluate("""window.fetch=async url=>{window.lastFeed=url;captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}""")
+    # The settings stay open and provide immediate feedback on direct connection,
+    # including a browser-blocked request, followed by a successful retry.
+    page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;throw Error('Failed to fetch')}}""")
     page.get_by_text('Camera Connection',exact=True).click()
-    page.locator('.rt-camera-settings input').fill('http://10.10.10.1/snapshot.jpg')
+    connection=page.locator('.rt-camera-settings')
+    feedback=connection.locator('.rt-camera-config-status')
+    assert connection.locator('input').input_value()=='http://10.10.10.1:8080/?action=snapshot&n=21'
+    connection.locator('input').fill('http://10.10.10.1/')
     page.get_by_text('Connect Directly',exact=True).click()
+    page.wait_for_function("document.querySelector('.rt-camera-config-status').textContent.includes('Direct feed blocked or unreachable.')")
+    assert connection.get_attribute('open') is not None
+    assert page.evaluate("lastFeed==='http://10.10.10.1:8080/?action=snapshot&n=21'")
+    page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;captureCount++;if(!window.feedReleased)await new Promise(r=>window.releaseFeed=r);return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""")
+    page.get_by_text('Connect Directly',exact=True).click()
+    assert feedback.is_visible() and feedback.inner_text()=='Connecting to overhead camera…'
+    page.evaluate("window.feedReleased=true;window.releaseFeed()")
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert page.evaluate("lastFeed==='http://10.10.10.1/snapshot.jpg'")
-    page.get_by_text('Camera Connection',exact=True).click()
+    assert feedback.is_visible() and feedback.inner_text()=='Camera connected. Stable image captured.'
     page.get_by_text('Use Camera Bridge',exact=True).click()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert page.evaluate("lastFeed==='./api/camera/frame'")
+    page.get_by_text('Camera Connection',exact=True).click()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
 
     canvas=page.locator("canvas")
