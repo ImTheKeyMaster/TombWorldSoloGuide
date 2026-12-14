@@ -36,7 +36,7 @@ with sync_playwright() as p:
     assert page.evaluate("captureCount>=3")
     # The settings stay open and provide immediate feedback on direct connection,
     # including a browser-blocked request, followed by a successful retry.
-    page.evaluate("""window.fetch=async url=>{window.lastFeed=url;throw Error('Failed to fetch')}""")
+    page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;throw Error('Failed to fetch')}}""")
     page.get_by_text('Camera Connection',exact=True).click()
     connection=page.locator('.rt-camera-settings')
     feedback=connection.locator('.rt-camera-config-status')
@@ -46,7 +46,7 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('.rt-camera-config-status').textContent.includes('Direct feed blocked or unreachable.')")
     assert connection.get_attribute('open') is not None
     assert page.evaluate("lastFeed==='http://10.10.10.1:8080/?action=snapshot&n=21'")
-    page.evaluate("""window.fetch=async url=>{window.lastFeed=url;captureCount++;if(!window.feedReleased)await new Promise(r=>window.releaseFeed=r);return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}""")
+    page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;captureCount++;if(!window.feedReleased)await new Promise(r=>window.releaseFeed=r);return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""")
     page.get_by_text('Connect Directly',exact=True).click()
     assert feedback.is_visible() and feedback.inner_text()=='Connecting to overhead camera…'
     page.evaluate("window.feedReleased=true;window.releaseFeed()")
