@@ -4,7 +4,10 @@
   const key='tomb-world-camera-feed';
   const bridge='./api/camera/frame';
   const iZiggiSnapshot='http://10.10.10.1:8080/?action=snapshot&n=21';
-  let source='';
+  const nativeMode=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('camera')==='scriptable';
+  const pending=new Map();
+  const sessionId=Date.now().toString(36)+Math.random().toString(36).slice(2);
+  let sequence=0,source='';
   try{const saved=localStorage.getItem(key);if(saved)source=directURL(saved);}catch{}
   function directURL(value){
     const url=new URL(value);
@@ -38,18 +41,52 @@
       throw Error('No complete JPEG in camera stream.');
     }finally{void reader.cancel().catch(()=>{});}
   }
-  async function frame(signal,maxSize=1200){
+  function nativeFrame(signal){
+    return new Promise((resolve,reject)=>{
+      const id=sessionId+'-'+(++sequence);
+      const finish=(error,blob)=>{
+        pending.delete(id);clearTimeout(timeout);signal?.removeEventListener('abort',abort);
+        if(error)reject(error);else resolve(blob);
+      };
+      const abort=()=>finish(Error('Camera capture cancelled.'));
+      const timeout=setTimeout(()=>finish(Error('iPhone Camera Bridge did not respond. Launch the game from Scriptable and retry.')),12000);
+      if(signal?.aborted){abort();return;}
+      signal?.addEventListener('abort',abort,{once:true});
+      pending.set(id,{finish,taken:false});
+    });
+  }
+  function takeNativeRequest(){
+    if(!nativeMode)return null;
+    for(const [id,request] of pending)if(!request.taken){request.taken=true;return id;}
+    return null;
+  }
+  function finishNativeRequest(id,base64,error){
+    const request=pending.get(id);
+    if(!nativeMode||!request?.taken)return false;
+    try{
+      if(error)throw Error('iPhone Camera Bridge: '+String(error));
+      if(typeof base64!=='string'||!base64.startsWith('/9j/')||base64.length>16*1024*1024)throw Error('Invalid or oversized camera JPEG.');
+      const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+      request.finish(null,new Blob([bytes],{type:'image/jpeg'}));
+    }catch(e){request.finish(e);}
+    return true;
+  }
+  async function fetchFrame(signal){
     const direct=Boolean(source);
     let response;
     try{response=await fetch(source||bridge,{cache:'no-store',signal,mode:'cors',credentials:direct?'omit':'same-origin'});}
     catch(e){
       if(signal?.aborted)throw e;
-      throw Error(direct?'Direct feed blocked or unreachable. If the snapshot works in Safari, the hosted app may be blocked by HTTP or cross-origin security restrictions. Use the local Camera Bridge if direct access fails.':'Camera Bridge unavailable. Configure a direct feed or open the local bridge.');
+      throw Error(direct?'Direct feed blocked or unreachable. If the snapshot works in Safari, the hosted app may be blocked by HTTP or cross-origin security restrictions. Use the iPhone Camera Bridge (Scriptable) or local Camera Bridge if direct access fails.':'Camera Bridge unavailable. Configure a direct feed or open the local bridge.');
     }
     if(!response.ok)throw Error(!direct&&response.status===404?'Camera Bridge is not running at this app address. Try the iZiggi snapshot or open the app through a local Camera Bridge.':'Camera returned HTTP '+response.status+'. Check the feed URL and authentication.');
     const type=response.headers.get('content-type')||'';
     const blob=/^multipart\/x-mixed-replace/i.test(type)?await streamImage(response):/^image\/(jpeg|jpg|png|webp|bmp)(;|$)/i.test(type)?await response.blob():null;
     if(!blob)throw Error('Not an image feed. Use the JPEG or MJPEG URL, not the camera settings page.');
+    return blob;
+  }
+  async function frame(signal,maxSize=1200){
+    const blob=nativeMode?await nativeFrame(signal):await fetchFrame(signal);
     const url=URL.createObjectURL(blob);
     try{
       const im=new Image();
@@ -62,7 +99,13 @@
   }
   function settings(host,apply){
     const details=document.createElement('details');details.className='rt-camera-settings';
-    details.innerHTML='<summary>Camera Connection</summary><p>Join iZiggi Wi-Fi or its local network. <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">Camera settings</a> · <a href="http://10.10.10.1:8080/?action=snapshot&amp;n=21" target="_blank" rel="noopener noreferrer">Test iZiggi snapshot</a></p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" class="btn secondary">Connect Directly</button><p role="status" aria-live="polite" class="rt-camera-config-status"></p><button type="button" class="btn ghost">Use Camera Bridge</button><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a>';
+    if(nativeMode){
+      details.innerHTML='<summary>Camera Connection</summary><p>Source: iPhone Camera Bridge (Scriptable)</p><p role="status" aria-live="polite" class="rt-camera-config-status"></p><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a>';
+      const status=details.querySelector('[role=status]');
+      details.reportCamera=(message,state='idle')=>{status.textContent=message;status.dataset.state=state;if(state==='error')details.open=true;};
+      details.reportCamera('Waiting for camera capture.');details.open=true;host.append(details);return details;
+    }
+    details.innerHTML='<summary>Camera Connection</summary><p>Join iZiggi Wi-Fi or its local network. <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">Camera settings</a> · <a href="http://10.10.10.1:8080/?action=snapshot&amp;n=21" target="_blank" rel="noopener noreferrer">Test iZiggi snapshot</a></p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" class="btn secondary">Connect Directly</button><p role="status" aria-live="polite" class="rt-camera-config-status"></p><button type="button" class="btn ghost">Use Camera Bridge</button><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a> · <a href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide/blob/main/docs/IPEVO_CAMERA.md#iphone-camera-bridge-scriptable" target="_blank" rel="noopener noreferrer">iPhone Camera Bridge setup</a>';
     const input=details.querySelector('input'),[direct,bridgeButton]=details.querySelectorAll('button'),status=details.querySelector('[role=status]');
     input.value=source||iZiggiSnapshot;
     details.reportCamera=(message,state='idle')=>{
@@ -89,7 +132,7 @@
     host.append(details);
     return details;
   }
-  const api={frame,settings,setSource,directURL,streamImage,getSource:()=>source};
+  const api={frame,settings,setSource,directURL,streamImage,getSource:()=>source,takeNativeRequest,finishNativeRequest};
   if(typeof window!=='undefined')window.TombWorldCamera=api;
   if(typeof module!=='undefined')module.exports=api;
 })();
