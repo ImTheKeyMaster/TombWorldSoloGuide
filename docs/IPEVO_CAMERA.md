@@ -9,7 +9,7 @@ refreshing it in Safari retrieves a fresh snapshot.
 
 The Windows relay retrieves a JPEG only when requested and delivers it through
 an encrypted WebRTC data channel to the original hosted PWA. Setup only needs
-a private pairing code, with no iPhone certificates, separate app URL or
+the friendly PC relay name (JR-Mini-PC by default) and a private pairing code. Both are remembered for automatic Recon connections and reconnections, with no iPhone certificates, separate app URL or
 Scriptable wrapper. The PC and iPhone must be on the same trusted local network.
 Both need internet access for the public PeerJS signaling broker; camera images
 do not transit the broker. See [Windows installation and setup](../tools/webrtc-relay/README.md).

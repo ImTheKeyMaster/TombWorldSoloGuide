@@ -23,11 +23,18 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 ROOT = Path(__file__).resolve().parent
 BROKER = 'wss://0.peerjs.com/peerjs'
 MAX_FRAME = 12 * 1024 * 1024
+DEFAULT_HOSTNAME = 'JR-Mini-PC'
 DEFAULT_CAMERA = 'http://192.168.1.10:8080/?action=snapshot&n=21'
 PRIVATE = tuple(ipaddress.ip_network(x) for x in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 def log(message):
     print(time.strftime('%H:%M:%S'), message, flush=True)
+
+def normalize_hostname(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', value.strip()):
+        raise ValueError('Enter a relay name with letters, numbers and hyphens (1-63 characters).')
+    return value.strip()
+
 
 def identity(code):
     if not re.fullmatch(r'[a-f0-9]{32}', code):
@@ -145,7 +152,8 @@ class Camera:
         raise RuntimeError('Camera unreachable or identity mismatch. Check power, Wi-Fi, camera IP and MAC in setup.')
 
 class Relay:
-    def __init__(self, code, camera, broker=BROKER):
+    def __init__(self, code, camera, broker=BROKER, hostname=DEFAULT_HOSTNAME):
+        self.hostname = normalize_hostname(hostname)
         self.peer, self.cipher = identity(code)
         self.camera, self.broker = camera, broker
         self.token = secrets.token_hex(16)
@@ -180,6 +188,17 @@ class Relay:
         except Exception:
             return
         self.replays[session] = now
+        # The friendly hostname is inside the authenticated envelope, never the
+        # public broker identifier. Old clients can still authenticate by code.
+        if 'hostname' in offer:
+            try:
+                matches = normalize_hostname(offer['hostname']).lower() == self.hostname.lower()
+            except ValueError:
+                matches = False
+            if not matches:
+                box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'error': 'hostname'})
+                await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'box': box}}))
+                return
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         item = {'pc': pc, 'last': time.monotonic(), 'busy': False}
         self.sessions[session] = item
@@ -216,7 +235,7 @@ class Relay:
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type='offer'))
             await pc.setLocalDescription(await pc.createAnswer())
-            box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'sdp': pc.localDescription.sdp})
+            box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'hostname': self.hostname, 'sdp': pc.localDescription.sdp})
             await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'box': box}}))
         except Exception as exc:
             log(f'Connection setup failed: {type(exc).__name__}')
@@ -270,7 +289,7 @@ class Relay:
                     async for raw in ws:
                         msg = json.loads(raw)
                         if msg.get('type') == 'OPEN':
-                            log('Relay online. Waiting for game requests (camera idle).')
+                            log(f'{self.hostname} online. Waiting for game requests (camera idle).')
                             self.ready.set()
                             delay = 2
                             task = asyncio.create_task(self.maintenance(ws))
@@ -302,6 +321,8 @@ def main():
     config_path = ROOT / 'relay-config.json'
     config = json.loads(config_path.read_text()) if config_path.exists() else {}
     if args.configure or not config:
+        hostname = input(f'Relay PC name [{config.get("hostname", DEFAULT_HOSTNAME)}]: ').strip() or config.get('hostname', DEFAULT_HOSTNAME)
+        config['hostname'] = normalize_hostname(hostname)
         url = input(f'Camera IP, hostname or snapshot URL [{config.get("url", DEFAULT_CAMERA)}]: ').strip() or config.get('url', DEFAULT_CAMERA)
         target(url)
         mac = input(f'Camera MAC (optional, for DHCP rediscovery) [{config.get("mac", "")}]: ').strip() or config.get('mac', '')
@@ -309,7 +330,10 @@ def main():
         config.update(url=url, mac=mac)
     if args.reset_code or not config.get('code'):
         config['code'] = secrets.token_hex(16)
+    config['hostname'] = normalize_hostname(config.get('hostname', DEFAULT_HOSTNAME))
+    identity(config['code'])  # Reject malformed stored credentials, never replace silently.
     config_path.write_text(json.dumps(config, indent=2) + '\n')
+    print('Relay PC name:', config['hostname'], flush=True)
     print('Pairing code (keep private):', '-'.join(config['code'][i:i+4] for i in range(0, 32, 4)), flush=True)
     if args.show_code:
         return
@@ -332,7 +356,7 @@ def main():
             lock.close()
             return
     try:
-        asyncio.run(Relay(config['code'], camera).run())
+        asyncio.run(Relay(config['code'], camera, hostname=config['hostname']).run())
     except KeyboardInterrupt:
         print('Relay stopped.')
     finally:

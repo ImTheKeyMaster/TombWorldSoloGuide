@@ -6,7 +6,7 @@ try {
     if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
         throw 'This installer is designed for Windows 10/11 x64 (Intel or AMD).'
     }
-    Write-Host 'Tomb World Solo WebRTC relay' -ForegroundColor Green
+    Write-Host 'Tomb World Solo WebRTC relay 10.2.6' -ForegroundColor Green
     Write-Host 'Close any old WebRTC relay window before updating. The original game address is unchanged.'
     if (Test-Path (Join-Path $Root 'relay.lock')) {
         try {
@@ -48,6 +48,10 @@ try {
     if (-not (Test-Path (Join-Path $Root 'relay-config.json'))) {
         & $Runner (Join-Path $Root 'relay.py') --configure
         if ($LASTEXITCODE -ne 0) { throw 'Camera configuration unsuccessful. Run INSTALL.cmd again.' }
+    } else {
+        # Migrate old configurations in place without resetting their pairing code or camera.
+        & $Runner (Join-Path $Root 'relay.py') --show-code
+        if ($LASTEXITCODE -ne 0) { throw 'Existing relay configuration could not be read. Check SETUP CAMERA.cmd.' }
     }
     $shell = New-Object -ComObject WScript.Shell
     $desktop = [Environment]::GetFolderPath('Desktop')
@@ -72,7 +76,7 @@ try {
             if ($proc.ExitCode -ne 0) { Write-Warning 'Firewall setup failed; use ALLOW PRIVATE FIREWALL.cmd later.' }
         } catch { Write-Warning 'Firewall setup skipped. If pairing fails, use the firewall helper.' }
     }
-    Write-Host 'Installed. Start the desktop relay and enter its pairing code once in Tomb World Solo.' -ForegroundColor Green
+    Write-Host 'Installed. Start the desktop relay and pair using its PC name and private code once in Tomb World Solo.' -ForegroundColor Green
     Start-Process -FilePath (Join-Path $Root 'START RELAY.cmd') -WorkingDirectory $Root
 } catch {
     Write-Host ('INSTALL ERROR: ' + $_.Exception.Message) -ForegroundColor Red

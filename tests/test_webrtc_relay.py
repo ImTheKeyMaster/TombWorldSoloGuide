@@ -5,6 +5,9 @@ import json
 import os
 import sys
 import threading
+import tempfile
+import contextlib
+import io
 import unittest
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -47,7 +50,9 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patcher.stop)
         clients = {}
         messages = []
+        drop_next_offer = False
         async def broker(ws):
+            nonlocal drop_next_offer
             peer = urllib.parse.parse_qs(urllib.parse.urlsplit(ws.request.path).query)['id'][0]
             clients[peer] = ws
             try:
@@ -57,6 +62,10 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                     if m['type'] == 'HEARTBEAT':
                         continue
                     messages.append(m)
+                    if m['type'] == 'OFFER' and drop_next_offer:
+                        drop_next_offer = False
+                        await ws.send(json.dumps({'type': 'EXPIRE'}))
+                        continue
                     dest = clients.get(m['dst'])
                     if dest:
                         m['src'] = peer
@@ -70,7 +79,7 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         async with websockets.serve(broker, '127.0.0.1', 0) as server:
             url = 'ws://127.0.0.1:' + str(server.sockets[0].getsockname()[1])
             camera = FakeCamera()
-            service = relay.Relay(CODE, camera, url)
+            service = relay.Relay(CODE, camera, url, hostname='JR-Mini-PC')
             task = asyncio.create_task(service.run())
             try:
                 await asyncio.wait_for(service.ready.wait(), 4)
@@ -94,21 +103,75 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(camera.requests, 2)
                         self.assertEqual(sum(m['type']=='OFFER' for m in messages), 1)
                         self.assertTrue(all('sdp' not in m.get('payload', {}) for m in messages))
+                        self.assertNotIn('JR-Mini-PC', json.dumps(messages))
+                        self.assertNotIn(CODE, json.dumps(messages))
+                        # Wrong name, even with the correct secret, cannot open the camera.
+                        before = camera.requests
+                        wrong = await page.evaluate('''async([code,url])=>{
+                          const r=new TombWorldWebRTC.Relay(code,{broker:url,hostname:'Wrong-PC'});
+                          try{await r.frame();return 'unexpected success';}catch(e){return e.message;}finally{r.close();}
+                        }''', [CODE, url])
+                        self.assertIn('PC relay name does not match', wrong)
+                        self.assertEqual(camera.requests, before)
+                        # A known hostname is not authentication. Wrong secret cannot reach the camera.
+                        wrong = await page.evaluate('''async url=>{
+                          const r=new TombWorldWebRTC.Relay('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',{broker:url,hostname:'JR-Mini-PC'});
+                          try{await r.frame();return 'unexpected success';}catch(e){return e.message;}finally{r.close();}
+                        }''', url)
+                        self.assertIn('not found', wrong)
+                        self.assertEqual(camera.requests, before)
+                        # A missing registration is transient: the same request reconnects automatically.
+                        await page.evaluate('testRelay.close()')
+                        offers = sum(m['type']=='OFFER' for m in messages)
+                        drop_next_offer = True
+                        self.assertEqual(bytes(await capture()), camera.payload)
+                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), offers + 2)
+                        # Cancel during retry: no background reconnect/camera capture.
+                        await page.evaluate('testRelay.close()')
+                        offers = sum(m['type']=='OFFER' for m in messages)
+                        before = camera.requests
+                        drop_next_offer = True
+                        await page.evaluate('''()=>{window.abortRetry=new AbortController();window.retryResult=testRelay.frame(abortRetry.signal).then(()=> 'unexpected success',e=>e.message);}''')
+                        for _ in range(100):
+                            if not drop_next_offer:
+                                break
+                            await asyncio.sleep(.05)
+                        self.assertFalse(drop_next_offer)
+                        await page.evaluate('abortRetry.abort()')
+                        self.assertIn('cancelled', await page.evaluate('retryResult'))
+                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), offers + 1)
+                        self.assertEqual(camera.requests, before)
+                        self.assertEqual(bytes(await capture()), camera.payload)
+                        # A connected native peer closes during an active frame request.
+                        original_send = service.send_frame
+                        async def close_mid_request(channel, request, item):
+                            service.send_frame = original_send
+                            session = next(k for k, v in service.sessions.items() if v is item)
+                            await service.close_session(session)
+                        service.send_frame = close_mid_request
+                        offers = sum(m['type']=='OFFER' for m in messages)
+                        self.assertEqual(bytes(await capture()), camera.payload)
+                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), offers + 1)
+
                         camera.fail = True
+                        offers = sum(m['type']=='OFFER' for m in messages)
                         error = await page.evaluate('''async()=>{try {await testRelay.frame();} catch(e){return e.message;}}''')
                         self.assertIn('Camera disconnected', error)
+                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), offers)
                         camera.fail = False
                         await page.evaluate('testRelay.close()')
                         self.assertEqual(bytes(await capture()), camera.payload)
-                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), 2)
+                        self.assertEqual(sum(m['type']=='OFFER' for m in messages), offers + 1)
                         await page.evaluate('testRelay.close()')
                         # Exercise the production camera settings and actual canvas pixel reads.
                         encoded = await page.evaluate('''()=>{const c=document.createElement('canvas');c.width=640;c.height=480;const g=c.getContext('2d');g.fillStyle='red';g.fillRect(0,0,640,480);return c.toDataURL('image/jpeg').split(',')[1];}''')
                         camera.payload=base64.b64decode(encoded)
-                        await page.evaluate('''url=>{const Original=TombWorldWebRTC.Relay;TombWorldWebRTC.Relay=class extends Original{constructor(code){super(code,{broker:url});}};document.body.innerHTML='<div id="host"></div>';}''',url)
+                        await page.evaluate('''url=>{const Original=TombWorldWebRTC.Relay;TombWorldWebRTC.Relay=class extends Original{constructor(code,options={}){super(code,{...options,broker:url});}};document.body.innerHTML='<div id="host"></div>';}''',url)
                         await page.add_style_tag(path=str(ROOT/'battlefield-recon.css'))
                         await page.add_script_tag(path=str(ROOT/'camera-feed.js'))
                         await page.evaluate('''()=>{window.captureResult=null;const el=TombWorldCamera.settings(document.querySelector('#host'),async()=>{const c=await TombWorldCamera.frame();window.captureResult=[c.width,c.height,...c.getContext('2d').getImageData(0,0,1,1).data];});el.open=true;}''')
+                        self.assertEqual(await page.get_by_label('PC relay name').input_value(),'JR-Mini-PC')
+                        await page.get_by_label('PC relay name').fill('jr-mini-pc')
                         await page.locator('input[type=password]').fill(CODE)
                         await page.get_by_role('button', name='Connect WebRTC Relay').click()
                         await page.wait_for_function('captureResult!==null')
@@ -117,6 +180,29 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         self.assertGreater(result[2],240)
                         self.assertLess(result[3],10)
                         self.assertTrue(await page.evaluate("localStorage.getItem('tomb-world-webrtc-active')==='1'"))
+                        self.assertEqual(await page.evaluate("localStorage.getItem('tomb-world-webrtc-hostname')"),'jr-mini-pc')
+                        # Reload: the original PWA storage is retained and Recon can request a frame
+                        # without opening settings or clicking Connect.
+                        await page.reload()
+                        await page.add_script_tag(path=str(ROOT/'camera-webrtc.js'))
+                        await page.evaluate('''url=>{const Original=TombWorldWebRTC.Relay;TombWorldWebRTC.Relay=class extends Original{constructor(code,options={}){super(code,{...options,broker:url});}};document.body.innerHTML='<div id="host"></div>';}''',url)
+                        await page.add_style_tag(path=str(ROOT/'battlefield-recon.css'))
+                        await page.add_script_tag(path=str(ROOT/'camera-feed.js'))
+                        self.assertTrue(await page.evaluate('TombWorldCamera.isWebRTC()'))
+                        self.assertEqual(await page.evaluate('''async()=>{const c=await TombWorldCamera.frame();return [c.width,c.height];}'''),[640,480])
+                        await page.evaluate('''()=>{TombWorldCamera.settings(document.querySelector('#host'),()=>{}).open=true;}''')
+                        self.assertEqual(await page.get_by_label('PC relay name').input_value(),'jr-mini-pc')
+                        self.assertEqual(await page.locator('input[type=password]').input_value(),CODE)
+                        # Migrate the old code-only PWA storage, without re-entering the code.
+                        await page.evaluate("localStorage.removeItem('tomb-world-webrtc-hostname')")
+                        await page.reload()
+                        await page.add_script_tag(path=str(ROOT/'camera-webrtc.js'))
+                        await page.evaluate('''url=>{const Original=TombWorldWebRTC.Relay;TombWorldWebRTC.Relay=class extends Original{constructor(code,options={}){super(code,{...options,broker:url});}};}''',url)
+                        await page.add_script_tag(path=str(ROOT/'camera-feed.js'))
+                        self.assertTrue(await page.evaluate('TombWorldCamera.isWebRTC()'))
+                        self.assertEqual(await page.evaluate("localStorage.getItem('tomb-world-webrtc-hostname')"),'JR-Mini-PC')
+                        self.assertEqual(await page.evaluate('''async()=>{const c=await TombWorldCamera.frame();return [c.width,c.height];}'''),[640,480])
+
                         self.assertTrue(await page.evaluate('document.documentElement.scrollWidth<=innerWidth'))
                         self.assertEqual(errors, [])
                         await page.evaluate("TombWorldCamera.setSource('')")
@@ -176,6 +262,27 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
             for key in list(service.sessions):
                 await service.close_session(key)
 
+    def test_config_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp)/'relay-config.json'
+            old = {'url':relay.DEFAULT_CAMERA,'mac':'001122334455','code':CODE}
+            config_path.write_text(json.dumps(old))
+            with patch.object(relay, 'ROOT', Path(tmp)), patch.object(sys, 'argv', ['relay.py','--show-code']), contextlib.redirect_stdout(io.StringIO()) as out:
+                relay.main()
+                relay.main()
+            upgraded = json.loads(config_path.read_text())
+            self.assertEqual(upgraded, {**old, 'hostname':'JR-Mini-PC'})
+            self.assertIn('Relay PC name: JR-Mini-PC', out.getvalue())
+            with patch.object(relay,'ROOT',Path(tmp)), patch.object(sys,'argv',['relay.py','--configure']), patch('builtins.input',side_effect=['Other-PC','','']), contextlib.redirect_stdout(io.StringIO()):
+                relay.main()
+            self.assertEqual(json.loads(config_path.read_text()),{**old,'hostname':'Other-PC'})
+            with patch.object(relay,'ROOT',Path(tmp)), patch.object(sys,'argv',['relay.py','--reset-code']), contextlib.redirect_stdout(io.StringIO()):
+                relay.main()
+            reset = json.loads(config_path.read_text())
+            self.assertEqual(reset['hostname'],'Other-PC')
+            self.assertNotEqual(reset['code'], CODE)
+            self.assertRegex(reset['code'], r'^[a-f0-9]{32}$')
+
     def test_auth_and_camera_validation(self):
         peer, cipher = relay.identity(CODE)
         box = relay.seal(cipher, 'OFFER', 'sender', peer, {'sdp':'abc'})
@@ -187,6 +294,10 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         for url in ('https://192.168.1.10:8080/', 'http://u:p@192.168.1.10:8080/', 'http://192.168.1.10:80/'):
             with self.assertRaises(ValueError):
                 relay.target(url)
+        for hostname in ('', '-bad', 'bad-', 'bad.name', 'bad name', 'a'*64, None):
+            with self.assertRaises(ValueError):
+                relay.normalize_hostname(hostname)
+        self.assertEqual(relay.normalize_hostname(' JR-Mini-PC '), 'JR-Mini-PC')
         self.assertEqual(relay.target('192.168.1.10').query, 'action=snapshot&n=21')
         with self.assertRaises(ValueError):
             relay.resolve('127.0.0.1')

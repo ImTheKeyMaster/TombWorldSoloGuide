@@ -1,5 +1,5 @@
 'use strict';
-// Shared by both Experimental recon interfaces. No camera credentials are stored.
+// Shared by both Experimental recon interfaces. The relay pairing is stored locally.
 (function(){
   const key='tomb-world-camera-feed';
   const bridge='./api/camera/frame';
@@ -7,20 +7,27 @@
   const nativeMode=typeof window!=='undefined'&&new URLSearchParams(window.location.search).get('camera')==='scriptable';
   const pending=new Map();
   const sessionId=Date.now().toString(36)+Math.random().toString(36).slice(2);
-  let sequence=0,source='',relayCode='',useRelay=false,relay=null;
-  const relayKey='tomb-world-webrtc-code',relayModeKey='tomb-world-webrtc-active';
-  try{relayCode=localStorage.getItem(relayKey)||'';useRelay=Boolean(relayCode&&localStorage.getItem(relayModeKey)==='1');}catch{}
+  let sequence=0,source='',relayCode='',relayHostname=globalThis.TombWorldWebRTC?.defaultHostname||'JR-Mini-PC',useRelay=false,relay=null;
+  const relayKey='tomb-world-webrtc-code',relayModeKey='tomb-world-webrtc-active',relayHostKey='tomb-world-webrtc-hostname';
+  try{
+    relayCode=localStorage.getItem(relayKey)||'';
+    const savedHost=localStorage.getItem(relayHostKey);
+    relayHostname=savedHost||relayHostname;
+    useRelay=Boolean(relayCode&&localStorage.getItem(relayModeKey)==='1');
+    if(relayCode&&!savedHost)localStorage.setItem(relayHostKey,relayHostname);
+  }catch{}
   function stopRelay(){relay?.close();relay=null;}
-  function setRelay(value){
+  function setRelay(value,hostname){
     if(!window.TombWorldWebRTC)throw Error('WebRTC module unavailable. Update the app and retry.');
     const code=window.TombWorldWebRTC.normalize(value);
-    if(code!==relayCode)stopRelay();
-    relayCode=code;useRelay=true;
-    try{localStorage.setItem(relayKey,code);localStorage.setItem(relayModeKey,'1');}catch{}
+    const name=window.TombWorldWebRTC.normalizeHostname(hostname);
+    stopRelay();
+    relayCode=code;relayHostname=name;useRelay=true;
+    try{localStorage.setItem(relayKey,code);localStorage.setItem(relayHostKey,name);localStorage.setItem(relayModeKey,'1');}catch{}
   }
   function relayFrame(signal){
     if(!window.TombWorldWebRTC)throw Error('WebRTC module unavailable. Update the app and retry.');
-    if(!relay)relay=new window.TombWorldWebRTC.Relay(relayCode);
+    if(!relay)relay=new window.TombWorldWebRTC.Relay(relayCode,{hostname:relayHostname});
     return relay.frame(signal);
   }
   if(typeof window!=='undefined'&&window.addEventListener){
@@ -125,8 +132,9 @@
       details.reportCamera=(message,state='idle')=>{status.textContent=message;status.dataset.state=state;if(state==='error')details.open=true;};
       details.reportCamera('Waiting for camera capture.');details.open=true;host.append(details);return details;
     }
-    details.innerHTML='<summary>Camera Connection</summary><label>Windows WebRTC relay pairing code<input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pairing code from your PC"></label><button type="button" class="btn secondary" data-relay>Connect WebRTC Relay</button><p role="status" aria-live="polite" class="rt-camera-config-status"></p><a href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide/blob/main/tools/webrtc-relay/README.md" target="_blank" rel="noopener noreferrer">Windows relay setup</a><p>Join iZiggi Wi-Fi or its local network. <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">Camera settings</a> · <a href="http://10.10.10.1:8080/?action=snapshot&amp;n=21" target="_blank" rel="noopener noreferrer">Test iZiggi snapshot</a></p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" class="btn secondary">Connect Directly</button><button type="button" class="btn ghost">Use Camera Bridge</button><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a> · <a href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide/blob/main/docs/IPEVO_CAMERA.md#iphone-camera-bridge-scriptable" target="_blank" rel="noopener noreferrer">iPhone Camera Bridge setup</a>';
-    const [pair,input]=details.querySelectorAll('input'),[relayButton,direct,bridgeButton]=details.querySelectorAll('button'),status=details.querySelector('[role=status]');
+    details.innerHTML='<summary>Camera Connection</summary><label>PC relay name<input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="63"></label><label>Windows WebRTC relay pairing code<input type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pairing code from your PC"></label><button type="button" class="btn secondary" data-relay>Connect WebRTC Relay</button><p role="status" aria-live="polite" class="rt-camera-config-status"></p><a href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide/blob/main/tools/webrtc-relay/README.md" target="_blank" rel="noopener noreferrer">Windows relay setup</a><p>Join iZiggi Wi-Fi or its local network. <a href="http://10.10.10.1/" target="_blank" rel="noopener noreferrer">Camera settings</a> · <a href="http://10.10.10.1:8080/?action=snapshot&amp;n=21" target="_blank" rel="noopener noreferrer">Test iZiggi snapshot</a></p><label>Direct wireless feed URL<input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button type="button" class="btn secondary">Connect Directly</button><button type="button" class="btn ghost">Use Camera Bridge</button><a href="Assets/camera-corner-markers.svg" target="_blank" rel="noopener noreferrer">Print AprilTag corner markers</a> · <a href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide/blob/main/docs/IPEVO_CAMERA.md#iphone-camera-bridge-scriptable" target="_blank" rel="noopener noreferrer">iPhone Camera Bridge setup</a>';
+    const [hostname,pair,input]=details.querySelectorAll('input'),[relayButton,direct,bridgeButton]=details.querySelectorAll('button'),status=details.querySelector('[role=status]');
+    hostname.value=relayHostname;
     pair.value=relayCode;
     input.value=source||iZiggiSnapshot;
     details.reportCamera=(message,state='idle')=>{
@@ -139,7 +147,7 @@
       direct.textContent=state==='busy'&&!useRelay&&source?'Connecting…':'Connect Directly';
       if(state==='error')details.open=true;
     };
-    details.reportCamera(useRelay?'WebRTC relay paired. Connecting on request.':source?'Direct camera configured.':'Enter the PC relay pairing code, connect directly, or choose the local Camera Bridge.');
+    details.reportCamera(useRelay?relayHostname+' paired. Connecting automatically on request.':source?'Direct camera configured.':'Enter the PC relay pairing code, connect directly, or choose the local Camera Bridge.');
     if(!source&&!useRelay&&location.protocol==='https:')details.open=true;
     function connect(value){
       try{
@@ -152,8 +160,8 @@
     }
     relayButton.onclick=()=>{
       try{
-        setRelay(pair.value);pair.value=relayCode;details.open=true;
-        details.reportCamera('Connecting to Windows WebRTC relay…','busy');apply();
+        setRelay(pair.value,hostname.value);pair.value=relayCode;hostname.value=relayHostname;details.open=true;
+        details.reportCamera('Connecting to '+relayHostname+'…','busy');apply();
       }catch(e){details.reportCamera(e.message,'error');}
     };
     direct.onclick=()=>{if(!input.value.trim()){details.reportCamera('Enter the camera image feed URL.','error');return;}connect(input.value);};
