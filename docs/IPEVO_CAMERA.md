@@ -23,10 +23,33 @@ refreshing it in Safari retrieves a fresh snapshot.
 The snapshot endpoint is verified, but cross-origin access from the hosted
 app has not been verified on physical hardware. If the device doesn't expose a readable JPEG/MJPEG
 URL, Safari blocks the HTTP request from GitHub Pages, or camera authentication
-requires a private session, use **Use Camera Bridge** for now. Direct requests
+requires a private session, try the **iPhone camera bridge (Scriptable)** below, or **Use Camera Bridge** for the local computer option. Direct requests
 do not send camera credentials; never put usernames/passwords or tokens in the
 saved feed URL. The diagnostic distinguishes unreachable/blocked connections,
 HTTP errors, non-image responses and invalid image data.
+
+## iPhone camera bridge (Scriptable)
+
+This mode requires no computer or cloud image relay. Install the free Scriptable
+app, grant Local Network access in iPhone Settings > Privacy & Security > Local
+Network, and connect to the same trusted Wi-Fi as the camera. Create a script
+named **Tomb World Solo**, paste the contents of
+[`tools/scriptable/TombWorldSolo.js`](../tools/scriptable/TombWorldSolo.js), and
+set `CAMERA_IP` to your camera’s local IPv4 address (the example is 192.168.1.10).
+Run that script to open the official hosted game with the native camera bridge.
+Enable Experimental mode as usual. Recon automatically requests snapshots and
+reports progress, errors and stable-image capture. Keep Scriptable open while
+playing. The launcher contacts only the configured camera for snapshots, and
+passes the bytes directly to the official game's embedded web view. It does not
+listen on a network port or upload frames. The camera address can be changed in
+the script if the router assigns a new address.
+
+The game uses the same existing tracking engine and AprilTag calibration. The
+Scriptable web view may use separate browser storage from Safari, so existing
+Safari saves and preferences may not carry over. Standard mode in Safari and
+the local computer bridge remain unchanged. The standalone Scriptable snapshot
+and repeated canvas-delivery tests were confirmed on the iZiggi; the integrated
+launcher still requires device validation.
 
 ## Optional computer bridge
 

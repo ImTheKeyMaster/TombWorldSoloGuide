@@ -258,5 +258,45 @@ with sync_playwright() as p:
     assert 'layout changed' in page.locator('.rt-status').inner_text()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors
+    # Launch in the Scriptable mode with simulated native JPEG delivery.
+    native=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
+    native.on("pageerror",lambda e: errors.append(str(e)))
+    native.route("https://example.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="on"><body><div id="host"></div></body></html>'))
+    native.goto("https://example.test/?camera=scriptable")
+    for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:native.add_style_tag(path=str(ROOT/f))
+    native.add_script_tag(path=str(ROOT/"camera-feed.js"))
+    native.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+    native.evaluate("""()=>{
+        const c=document.createElement('canvas');c.width=300;c.height=300;
+        const ctx=c.getContext('2d');ctx.fillStyle='#303030';ctx.fillRect(0,0,300,300);
+        const jpeg=c.toDataURL('image/jpeg').split(',')[1];
+        window.nativeCount=0;window.fetch=()=>{throw Error('Native bridge must not fetch in browser');};
+        window.nativeTimer=setInterval(()=>{
+            const id=TombWorldCamera.takeNativeRequest();if(!id)return;
+            nativeCount++;TombWorldCamera.finishNativeRequest(id,jpeg,window.nativeFailure);
+        },50);
+        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{}};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""")
+    native.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert native.evaluate('nativeCount>=3')
+    assert native.get_by_text('Source: iPhone Camera Bridge (Scriptable)',exact=True).is_visible()
+    assert native.locator('.rt-camera-config-status').inner_text()=='Camera connected. Stable image captured.'
+    assert native.get_by_text('Connect Directly',exact=True).count()==0
+    native.evaluate("window.nativeFailure='Camera unreachable'")
+    native.locator('.rt-refresh').click()
+    native.wait_for_function("document.querySelector('.rt-camera-config-status').textContent.includes('Camera unreachable')")
+    native.evaluate("window.nativeFailure=null")
+    native.locator('.rt-refresh').click()
+    native.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert native.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    # Aborted native capture must discard late responses, including after a retry.
+    assert native.evaluate("""async()=>{
+        clearInterval(nativeTimer);const controller=new AbortController();
+        const first=TombWorldCamera.frame(controller.signal).catch(e=>e.message);
+        const id=TombWorldCamera.takeNativeRequest();controller.abort();
+        return (await first).includes('cancelled')&&!TombWorldCamera.finishNativeRequest(id,'/9j/',null)&&TombWorldCamera.takeNativeRequest()===null;
+    }""")
+    assert not errors,errors
     browser.close()
 print("Tactical scan browser workflow passed.")

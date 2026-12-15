@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.3
+# Tomb World Battle Guide v10.2.4
+
+## v10.2.4
+
+- Experimental Recon: optional iPhone camera bridge via Scriptable, with on-demand native JPEG capture, readable canvas pixels, connection feedback, and cancellation. No computer required.
 
 ## v10.2.3
 

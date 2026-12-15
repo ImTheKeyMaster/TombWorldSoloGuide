@@ -1,5 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
+const vm=require('node:vm'),fs=require('node:fs');
 const {directURL,setSource,getSource,streamImage}=require('../camera-feed.js');
 assert.equal(directURL('http://10.10.10.1/live.jpg'),'http://10.10.10.1/live.jpg');
 assert.equal(directURL('http://10.10.10.1/'),'http://10.10.10.1:8080/?action=snapshot&n=21');
@@ -11,5 +12,18 @@ setSource('http://10.10.10.1/stream');assert.equal(getSource(),'http://10.10.10.
   const jpeg=await streamImage(response);
   assert.deepEqual([...new Uint8Array(await jpeg.arrayBuffer())],[255,216,5,255,217]);
   await assert.rejects(streamImage(new Response(Uint8Array.from([255,216,3]))),/No complete JPEG/);
+  // Run the same production module in a Scriptable-like page without native I/O.
+  class MockImage{set src(value){this.naturalWidth=640;this.naturalHeight=480;queueMicrotask(()=>this.onload());}}
+  const sandbox={window:{location:{search:'?camera=scriptable'}},URL,URLSearchParams,Blob,Uint8Array,atob,Date,Math,Map,Image:MockImage,setTimeout,clearTimeout,
+    document:{createElement:()=>({getContext:()=>({drawImage(){}})})},fetch:()=>{throw Error('Unexpected browser fetch');}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../camera-feed.js'),'utf8'),sandbox);
+  const native=sandbox.window.TombWorldCamera;
+  const capture=native.frame();const id=native.takeNativeRequest();assert.ok(id);assert.equal(native.takeNativeRequest(),null);
+  assert.equal(native.finishNativeRequest(id,'/9j/2Q==',null),true);const result=await capture;assert.equal(result.width,640);assert.equal(result.height,480);
+  assert.equal(native.finishNativeRequest(id,'/9j/2Q==',null),false);
+  const failure=native.frame();const failedId=native.takeNativeRequest();native.finishNativeRequest(failedId,null,'Camera unreachable');await assert.rejects(failure,/Camera unreachable/);
+  const controller=new AbortController(),aborted=native.frame(controller.signal);const abortedId=native.takeNativeRequest();controller.abort();await assert.rejects(aborted,/cancelled/);assert.equal(native.finishNativeRequest(abortedId,'/9j/2Q==',null),false);
+  const invalid=native.frame();native.finishNativeRequest(native.takeNativeRequest(),'not-a-jpeg',null);await assert.rejects(invalid,/Invalid or oversized/);
+  console.log('Scriptable request queue, JPEG delivery, errors and cancellation passed.');
   console.log('Camera URL validation and chunked MJPEG extraction passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
