@@ -1,0 +1,7 @@
+aiortc==1.14.0
+websockets==16.0
+# aiortc 1.14.0 interoperability with the tested OpenSSL/ICE stack
+aioice==0.10.1
+pyOpenSSL==25.3.0
+cryptography==46.0.7
+pyee==13.0.0

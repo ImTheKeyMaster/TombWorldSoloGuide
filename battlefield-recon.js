@@ -113,7 +113,7 @@ function reconUI(){
       const token=++sequence;
       status.textContent='Connecting to overhead camera…';connection.reportCamera(status.textContent,'busy');
       busy=true;scan.disabled=true;refresh.disabled=true;workspace.hidden=true;
-      const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),8000);
+      const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),window.TombWorldCamera.isWebRTC?.()?24000:8000);
       let loaded=false;
       try{
         const image=await window.TombWorldCamera.frame(abort.signal);

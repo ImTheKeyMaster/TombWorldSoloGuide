@@ -5,6 +5,15 @@ The wireless iZiggi-HD exposes Live-View through its web interface, normally
 `http://10.10.10.1:8080/?action=snapshot&n=21`. The app presets this URL;
 refreshing it in Safari retrieves a fresh snapshot.
 
+## Windows WebRTC relay (recommended for the hosted iPhone PWA)
+
+The Windows relay retrieves a JPEG only when requested and delivers it through
+an encrypted WebRTC data channel to the original hosted PWA. Setup only needs
+a private pairing code, with no iPhone certificates, separate app URL or
+Scriptable wrapper. The PC and iPhone must be on the same trusted local network.
+Both need internet access for the public PeerJS signaling broker; camera images
+do not transit the broker. See [Windows installation and setup](../tools/webrtc-relay/README.md).
+
 ## Direct connection (try this first; no computer required)
 
 1. Mount the camera facing straight down, with the entire 30 × 22 inch board,
