@@ -76,7 +76,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Windows relay wheels
-        run: python -m pip install --only-binary=:all: playwright -r tools/webrtc-relay/requirements.txt
+        run: |
+          python -m pip install --only-binary=:all: playwright -r tools/webrtc-relay/requirements.txt
       - name: Validate Windows relay configuration, authentication and native data channel
         run: python tests/test_webrtc_relay.py WebRTCTest.test_config_upgrade WebRTCTest.test_auth_and_camera_validation WebRTCTest.test_native_channel
       - name: Build and validate extracted Windows installer
