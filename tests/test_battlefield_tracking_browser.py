@@ -40,8 +40,8 @@ with sync_playwright() as p:
     page.get_by_text('Camera Connection',exact=True).click()
     connection=page.locator('.rt-camera-settings')
     feedback=connection.locator('.rt-camera-config-status')
-    assert connection.locator('input').input_value()=='http://10.10.10.1:8080/?action=snapshot&n=21'
-    connection.locator('input').fill('http://10.10.10.1/')
+    assert connection.locator('input[type=url]').input_value()=='http://10.10.10.1:8080/?action=snapshot&n=21'
+    connection.locator('input[type=url]').fill('http://10.10.10.1/')
     page.get_by_text('Connect Directly',exact=True).click()
     page.wait_for_function("document.querySelector('.rt-camera-config-status').textContent.includes('Direct feed blocked or unreachable.')")
     assert connection.get_attribute('open') is not None

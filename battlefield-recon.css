@@ -25,7 +25,7 @@ html:not([data-experimental="on"]) [data-recon-kind]{display:none!important}
 .rt-camera-settings summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--green)}
 .rt-camera-settings p{margin:6px 0;overflow-wrap:anywhere}
 .rt-camera-settings label{display:grid;gap:5px}
-.rt-camera-settings input[type=url]{position:static;opacity:1;width:100%;min-width:0;min-height:46px;box-sizing:border-box;background:#07140f;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:1rem;cursor:text}
+.rt-camera-settings input[type=text],.rt-camera-settings input[type=url],.rt-camera-settings input[type=password]{position:static;opacity:1;width:100%;min-width:0;min-height:46px;box-sizing:border-box;background:#07140f;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:1rem;cursor:text}
 .rt-camera-settings .btn{width:100%;margin-top:6px;min-height:44px}
 .rt-camera-settings a{color:var(--green);overflow-wrap:anywhere}
 

@@ -1,4 +1,12 @@
-# Tomb World Battle Guide v10.2.4
+# Tomb World Battle Guide v10.2.6
+
+## v10.2.6
+
+- Experimental Recon: remember the friendly PC relay name (JR-Mini-PC by default) and the existing private pairing code, authenticate the name within encrypted signaling, and retry a lost connection once per capture without re-pairing. Update the Windows relay and PWA together.
+
+## v10.2.5
+
+- Experimental Recon: optional Windows WebRTC relay with remembered pairing, local JPEG transfer on demand, connection feedback, and no iPhone certificate or separate game address. See [relay setup](tools/webrtc-relay/README.md). The physical camera and iPhone require live-network validation.
 
 ## v10.2.4
 

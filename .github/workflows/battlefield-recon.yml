@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - tools/camera-bridge/**
+      - tools/webrtc-relay/**
+      - camera-webrtc.js
+      - tests/test_webrtc_relay.py
       - tests/test_camera_bridge.py
       - camera-feed.js
       - tests/camera-feed.test.cjs
@@ -41,6 +44,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          node --check camera-webrtc.js
           node --check camera-feed.js
           node tests/camera-feed.test.cjs
           node --check battlefield-recon.js
@@ -53,9 +57,10 @@ jobs:
           python tests/test_camera_bridge.py
           python tests/test_deathwatch_frag_cannon.py
       - run: |
-          python -m pip install playwright pytest
+          python -m pip install playwright pytest -r tools/webrtc-relay/requirements.txt
           python -m playwright install --with-deps chromium
       - run: |
+          python tests/test_webrtc_relay.py
           python tests/test_battlefield_recon_browser.py
           python tests/test_battlefield_tracking_browser.py
           python tests/test_recon_app_launch.py
@@ -63,3 +68,40 @@ jobs:
           python tests/test_v8618_battle_result_focusability.py
           python tests/test_pwa_saved_game_offline.py
           python -m pytest -q tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py
+  windows-relay-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Windows relay wheels
+        run: |
+          python -m pip install --only-binary=:all: playwright -r tools/webrtc-relay/requirements.txt
+      - name: Validate Windows relay configuration, authentication and native data channel
+        run: python tests/test_webrtc_relay.py WebRTCTest.test_config_upgrade WebRTCTest.test_auth_and_camera_validation WebRTCTest.test_native_channel
+      - name: Build and validate extracted Windows installer
+        shell: pwsh
+        run: |
+          python tools/webrtc-relay/build_package.py TombWorld-WebRTC-Relay-Windows-v10.2.6.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Package build failed.' }
+          Expand-Archive -Path TombWorld-WebRTC-Relay-Windows-v10.2.6.zip -DestinationPath relay-package
+          foreach ($script in Get-ChildItem relay-package -Filter '*.ps1') {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          $old = @{url='http://192.168.1.10:8080/?action=snapshot&n=21';mac='001122334455';code='0123456789abcdef0123456789abcdef'}
+          $old | ConvertTo-Json | Set-Content relay-package/relay-config.json -Encoding ascii
+          python relay-package/relay.py --show-code
+          if ($LASTEXITCODE -ne 0) { throw 'Config migration failed.' }
+          $updated = Get-Content relay-package/relay-config.json | ConvertFrom-Json
+          if ($updated.hostname -ne 'JR-Mini-PC' -or $updated.code -ne $old.code -or $updated.url -ne $old.url -or $updated.mac -ne $old.mac) {
+            throw 'Config migration changed existing pairing or camera settings.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TombWorld-WebRTC-Relay-Windows-v10.2.6
+          path: TombWorld-WebRTC-Relay-Windows-v10.2.6.zip
+          if-no-files-found: error
