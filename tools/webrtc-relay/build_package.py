@@ -5,7 +5,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parent
 FILES = (
-    'INSTALL.cmd', 'Install.ps1', 'relay.py', 'requirements.txt', 'README.md',
+    'INSTALL.cmd', 'Install.ps1', 'UPDATE RELAY.cmd', 'Update.ps1', 'relay.py', 'requirements.txt', 'README.md',
     'START RELAY.cmd', 'SETUP CAMERA.cmd', 'TEST CAMERA.cmd', 'SHOW CODE.cmd',
     'RESET CODE.cmd', 'ALLOW PRIVATE FIREWALL.cmd', 'Firewall.ps1',
 )

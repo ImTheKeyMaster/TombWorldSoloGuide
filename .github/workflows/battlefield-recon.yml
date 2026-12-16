@@ -83,9 +83,9 @@ jobs:
       - name: Build and validate extracted Windows installer
         shell: pwsh
         run: |
-          python tools/webrtc-relay/build_package.py TombWorld-WebRTC-Relay-Windows-v10.2.6.zip
+          python tools/webrtc-relay/build_package.py TombWorld-WebRTC-Relay-Windows-v10.2.9.zip
           if ($LASTEXITCODE -ne 0) { throw 'Package build failed.' }
-          Expand-Archive -Path TombWorld-WebRTC-Relay-Windows-v10.2.6.zip -DestinationPath relay-package
+          Expand-Archive -Path TombWorld-WebRTC-Relay-Windows-v10.2.9.zip -DestinationPath relay-package
           foreach ($script in Get-ChildItem relay-package -Filter '*.ps1') {
             $tokens = $null
             $errors = $null
@@ -100,8 +100,25 @@ jobs:
           if ($updated.hostname -ne 'JR-Mini-PC' -or $updated.code -ne $old.code -or $updated.url -ne $old.url -or $updated.mac -ne $old.mac) {
             throw 'Config migration changed existing pairing or camera settings.'
           }
+      - name: Test update of an existing Windows relay without reconfiguring
+        shell: pwsh
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'relay-update-test'
+          $root = Join-Path $env:LOCALAPPDATA 'TombWorldWebRTC'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          python -m venv --system-site-packages (Join-Path $root 'venv')
+          if ($LASTEXITCODE -ne 0) { throw 'Test venv creation failed.' }
+          'old relay' | Set-Content (Join-Path $root 'relay.py')
+          $config = Join-Path $root 'relay-config.json'
+          Copy-Item relay-package/relay-config.json $config
+          $before = (Get-FileHash $config).Hash
+          & relay-package/Update.ps1 -NoLaunch
+          if ($LASTEXITCODE -ne 0) { throw 'Update failed.' }
+          if ((Get-FileHash $config).Hash -ne $before) { throw 'Update modified config.' }
+          if ((Get-FileHash (Join-Path $root 'relay.py')).Hash -ne (Get-FileHash relay-package/relay.py).Hash) { throw 'Update did not install new relay.' }
+          if (-not (Test-Path (Join-Path $root 'relay.py.previous'))) { throw 'Update did not preserve rollback copy.' }
       - uses: actions/upload-artifact@v4
         with:
-          name: TombWorld-WebRTC-Relay-Windows-v10.2.6
-          path: TombWorld-WebRTC-Relay-Windows-v10.2.6.zip
+          name: TombWorld-WebRTC-Relay-Windows-v10.2.9
+          path: TombWorld-WebRTC-Relay-Windows-v10.2.9.zip
           if-no-files-found: error
