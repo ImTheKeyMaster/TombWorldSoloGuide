@@ -51,17 +51,24 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         clients = {}
         messages = []
         drop_next_offer = False
+        close_mode = None
         async def broker(ws):
             nonlocal drop_next_offer
             peer = urllib.parse.parse_qs(urllib.parse.urlsplit(ws.request.path).query)['id'][0]
             clients[peer] = ws
             try:
+                if close_mode == 'before-registration' and peer.startswith('tws-client-'):
+                    await ws.close(code=1008)
+                    return
                 await ws.send(json.dumps({'type': 'OPEN'}))
                 async for raw in ws:
                     m = json.loads(raw)
                     if m['type'] == 'HEARTBEAT':
                         continue
                     messages.append(m)
+                    if m['type'] == 'OFFER' and close_mode == 'after-offer':
+                        await ws.close(code=1011)
+                        return
                     if m['type'] == 'OFFER' and drop_next_offer:
                         drop_next_offer = False
                         await ws.send(json.dumps({'type': 'EXPIRE'}))
@@ -70,6 +77,8 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                     if dest:
                         m['src'] = peer
                         await dest.send(json.dumps(m))
+                        if m['type'] == 'ANSWER' and close_mode == 'after-answer':
+                            await dest.close(code=1000)
                     else:
                         await ws.send(json.dumps({'type': 'EXPIRE'}))
             finally:
@@ -120,6 +129,25 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         }''', url)
                         self.assertIn('not found', wrong)
                         self.assertEqual(camera.requests, before)
+                        # Distinguish closure before broker registration from
+                        # closure while waiting for the relay, including close codes.
+                        await page.evaluate('testRelay.close()')
+                        for mode, code, phase in [
+                            ('before-registration', 1008, 'waiting for broker registration'),
+                            ('after-offer', 1011, 'waiting for relay answer'),
+                        ]:
+                            close_mode = mode
+                            error = await page.evaluate("""async()=>{try{await testRelay.frame();return 'unexpected success';}catch(e){return e.message;}}""")
+                            self.assertIn('code '+str(code), error)
+                            self.assertIn(phase, error)
+                            self.assertNotIn(CODE, error)
+                            self.assertEqual(camera.requests, before)
+                        # The complete answer is enough to finish local negotiation
+                        # even when signaling closes during asynchronous authentication.
+                        close_mode = 'after-answer'
+                        self.assertEqual(bytes(await capture()), camera.payload)
+                        self.assertEqual(camera.requests, before + 1)
+                        close_mode = None
                         # A missing registration is transient: the same request reconnects automatically.
                         await page.evaluate('testRelay.close()')
                         offers = sum(m['type']=='OFFER' for m in messages)
