@@ -15,7 +15,14 @@ SAVE_KEY = "tombWorldBattleGuide.v1"
 SETUP = (
     "#newGameBtn", "[data-game-mode=solo]", "[data-mission=shifting-labyrinth]",
     "#setupNext", "#checkAllSetup", "#setupNext", "[data-player-team=deathwatch]",
-    "#setupNext", "#randomPlayerTeam", "#setupNext", "#setupNext",
+    "#setupNext",
+    # Keep the offline regression independent of the random roster generator.
+    # Deathwatch requires its leader, exactly one Gravis and three specialists.
+    "[data-roster-category-toggle=leader]", "[data-select-player=sergeant]",
+    "[data-roster-category-toggle=gravis]", "[data-select-player=breacher]",
+    "[data-roster-category-toggle=specialists]", "[data-select-player=aegis]",
+    "[data-select-player=blademaster]", "[data-select-player=marksman]",
+    "#setupNext", "#setupNext",
     "#checkAllDeployment", "#setupNext", "#beginGame",
 )
 
