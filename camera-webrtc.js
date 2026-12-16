@@ -70,7 +70,7 @@
       const client='tws-client-'+random(),session=random();
       const pc=new RTCPeerConnection({iceServers:[]});
       const channel=pc.createDataChannel('tws-camera',{ordered:true});channel.binaryType='arraybuffer';
-      const c={pc,channel,closed:false};this.current=c;
+      const c={pc,channel,closed:false,phase:'opening signaling socket'};this.current=c;
       const discard=(msg,retryable=false)=>{if(this.current===c)this.disconnect(msg,retryable);};
       try{
         await new Promise((resolve,reject)=>{
@@ -81,34 +81,52 @@
           };
           const abort=()=>discard('Camera capture cancelled.');
           c.onConnect=done;
-          c.deadline=setTimeout(()=>discard('WebRTC connection timed out. Check '+this.hostname+', the pairing code and private Wi-Fi firewall.',true),12000);
+          c.deadline=setTimeout(()=>{
+            const detail=c.answered?'ICE '+pc.iceConnectionState:c.socketError?'WebSocket error':'no response';
+            discard('WebRTC timed out: '+c.phase+' ('+detail+').',true);
+          },12000);
           signal?.addEventListener('abort',abort,{once:true});
           channel.onopen=()=>{clearInterval(c.heartbeat);c.signalingDone=true;c.ws?.close();done();};
-          channel.onclose=()=>discard('WebRTC channel closed. Reconnecting on request.',true);
-          channel.onerror=()=>discard('WebRTC data channel failed.',true);
-          pc.onconnectionstatechange=()=>{if(['failed','closed'].includes(pc.connectionState))discard('WebRTC connection failed. Check the same Wi-Fi and Windows firewall.',true);};
+          channel.onclose=()=>discard(c.signalingDone?'WebRTC channel closed. Reconnecting on request.':'WebRTC data channel closed while '+c.phase+'.',true);
+          channel.onerror=()=>discard('WebRTC data channel failed while '+(c.signalingDone?'receiving the camera image':c.phase)+'.',true);
+          pc.onconnectionstatechange=()=>{if(['failed','closed'].includes(pc.connectionState))discard('WebRTC connection failed ('+pc.connectionState+', ICE '+pc.iceConnectionState+') while '+(c.signalingDone?'receiving the camera image':c.phase)+'. Check the same Wi-Fi and Windows firewall.',true);};
           const ws=c.ws=new WebSocket(this.broker+'?key=peerjs&id='+client+'&token='+random()+'&version=1.5.5');
-          ws.onerror=()=>{if(!c.signalingDone)discard('Unable to reach the WebRTC signaling service. Check internet access.',true);};
-          ws.onclose=()=>{if(!c.signalingDone)discard('WebRTC signaling service disconnected. Retry.',true);};
+          ws.onopen=()=>{if(!c.closed)c.phase='waiting for broker registration';};
+          // Wait for the close event's numeric code instead of losing it to the
+          // generic WebSocket error event. Never include IDs, keys or raw server text.
+          ws.onerror=()=>{c.socketError=true;};
+          ws.onclose=event=>{
+            clearInterval(c.heartbeat);
+            if(c.closed||c.signalingDone||c.answered||c.answerPending)return;
+            discard('WebRTC signaling closed (code '+event.code+') while '+c.phase+'.',true);
+          };
           ws.onmessage=async event=>{
             if(c.closed)return;
             try{
               const m=JSON.parse(event.data);
               if(m.type==='OPEN'&&!c.offered){
-                c.offered=true;
+                c.offered=true;c.phase='preparing encrypted offer';
                 c.heartbeat=setInterval(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:'HEARTBEAT'}));},5000);
                 await pc.setLocalDescription(await pc.createOffer());await gather(pc);
                 const box=await seal(auth.key,'OFFER',client,auth.id,{session,time:Date.now(),hostname:this.hostname,sdp:pc.localDescription.sdp});
-                if(!c.closed)ws.send(JSON.stringify({type:'OFFER',dst:auth.id,payload:{connectionId:session,type:'data',box}}));
-              }else if(m.type==='ANSWER'&&m.src===auth.id&&!c.answered&&m.payload?.connectionId===session){
+                if(!c.closed){
+                  ws.send(JSON.stringify({type:'OFFER',dst:auth.id,payload:{connectionId:session,type:'data',box}}));
+                  c.phase='waiting for relay answer';
+                }
+              }else if(m.type==='ANSWER'&&m.src===auth.id&&!c.answered&&!c.answerPending&&m.payload?.connectionId===session){
+                c.answerPending=true;c.phase='verifying relay answer';
                 const answer=await unseal(auth.key,'ANSWER',auth.id,client,m.payload.box);
                 if(answer.session!==session)throw Error('Unexpected relay answer.');
                 if(answer.error==='hostname')throw Error('PC relay name does not match '+this.hostname+'. Check the name in Windows setup.');
                 if(typeof answer.hostname!=='string')throw Error('Update the Windows relay to 10.2.6 or later.');
                 if(normalizeHostname(answer.hostname).toLowerCase()!==this.hostname.toLowerCase()||typeof answer.sdp!=='string')throw Error('Unexpected relay name or answer.');
-                c.answered=true;await pc.setRemoteDescription({type:'answer',sdp:answer.sdp});
+                // Both descriptions contain the gathered ICE candidates. Once
+                // the encrypted answer is authenticated, signaling may close
+                // before the direct local data channel has finished opening.
+                c.answered=true;c.answerPending=false;c.phase='opening local WebRTC channel';
+                await pc.setRemoteDescription({type:'answer',sdp:answer.sdp});
               }else if(m.type==='EXPIRE')discard(this.hostname+' not found. Check that the relay is running and the pairing code is correct.',true);
-              else if(['ERROR','ID-TAKEN','INVALID-KEY'].includes(m.type))discard('WebRTC signaling service rejected the connection.');
+              else if(['ERROR','ID-TAKEN','INVALID-KEY'].includes(m.type))discard('WebRTC signaling rejected ('+m.type+') while '+c.phase+'.');
             }catch(e){discard('WebRTC setup failed: '+e.message);}
           };
           if(signal?.aborted)abort();

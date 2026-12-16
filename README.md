@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.7
+# Tomb World Battle Guide v10.2.8
+
+## v10.2.8
+
+- Experimental Recon: report signaling close codes and connection stages, distinguish broker registration from relay negotiation, and let the authenticated local WebRTC connection finish if signaling closes after its answer. No Windows relay update required.
 
 ## v10.2.7
 
