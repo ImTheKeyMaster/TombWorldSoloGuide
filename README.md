@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.6
+# Tomb World Battle Guide v10.2.7
+
+## v10.2.7
+
+- Experimental Recon: reveal or hide the saved WebRTC pairing code to verify it on the phone. The code stays masked by default; no Windows relay reinstall required.
 
 ## v10.2.6
 

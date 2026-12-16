@@ -31,3 +31,10 @@ html:not([data-experimental="on"]) [data-recon-kind]{display:none!important}
 
 .rt-camera-config-status[data-state=busy],.rt-camera-config-status[data-state=success]{color:var(--green)}
 .rt-camera-config-status[data-state=error]{color:var(--text);border-left:3px solid #f0c66a;padding-left:10px}
+
+/* Reveal the full pairing code without shrinking its input for a side button. */
+.rt-camera-pairing-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rt-camera-pairing-heading label{display:block;flex:1;min-width:0}
+.rt-camera-pair-toggle{flex:0 0 auto;min-width:52px;min-height:44px;background:transparent;border:0;color:var(--green);font:inherit;font-weight:750;cursor:pointer}
+.rt-camera-pair-toggle:focus-visible{outline:2px solid var(--green);outline-offset:-2px;border-radius:6px}
+.rt-camera-settings .rt-camera-pairing input{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:clamp(.75rem,3.2vw,1rem)}
