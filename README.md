@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.9
+# Tomb World Battle Guide v10.2.10
+
+## v10.2.10
+
+- Experimental Recon: compensate for modest exposure and white-balance differences during camera stability checks, reject localized motion, show a camera preview while checking, and let players review and explicitly select the latest photo when stability is uncertain. Manual selection requires board confirmation instead of automatic tracking. No Windows relay update required.
 
 ## v10.2.9
 
