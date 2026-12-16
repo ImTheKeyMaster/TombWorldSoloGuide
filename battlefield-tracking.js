@@ -3,6 +3,33 @@ function trackingCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   const bounded=(v,a,b)=>Math.max(a,Math.min(b,v));
   const inside=(p,b)=>p.x>=b.x0&&p.x<=b.x1&&p.y>=b.y0&&p.y<=b.y1;
+  // Normalize modest global auto-exposure and white-balance changes before
+  // comparing pixels. A local motion limit prevents a moving model being
+  // hidden by the much larger area of stationary background.
+  function stableImage(a,b,w,h){
+    if(!a||!b||a.length!==b.length||a.length!==w*h*4||!w||!h)return false;
+    const hist=()=>Array.from({length:3},()=>new Uint32Array(256)),ha=hist(),hb=hist(),count=w*h;
+    for(let i=0;i<a.length;i+=4)for(let c=0;c<3;c++){ha[c][a[i+c]]++;hb[c][b[i+c]]++;}
+    function percentile(h,f){
+      let n=0;for(let v=0;v<256;v++){n+=h[v];if(n>=count*f)return v;}return 255;
+    }
+    const gains=[],offsets=[];
+    for(let c=0;c<3;c++){
+      const am=percentile(ha[c],.5),bm=percentile(hb[c],.5);
+      const ar=percentile(ha[c],.8)-percentile(ha[c],.2),br=percentile(hb[c],.8)-percentile(hb[c],.2);
+      const gain=ar>=25&&br>=25?bounded(br/ar,.8,1.25):1;
+      gains.push(gain);offsets.push(bounded(bm-am*gain,-32,32));
+    }
+    let sum=0,changed=0;
+    const tiles=12,area=new Uint32Array(tiles*tiles),motion=new Uint32Array(tiles*tiles);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4,t=Math.floor(y*tiles/h)*tiles+Math.floor(x*tiles/w);
+      let d=0;for(let c=0;c<3;c++)d+=Math.abs(b[i+c]-bounded(a[i+c]*gains[c]+offsets[c],0,255))/3;
+      sum+=d;area[t]++;
+      if(d>30){changed++;motion[t]++;}
+    }
+    return sum/count<8&&changed/count<.012&&motion.every((n,t)=>n<=Math.max(3,area[t]*.12));
+  }
   function physical(p,b){return {x:(p.x-b.x0)/(b.x1-b.x0)*b.width,y:(p.y-b.y0)/(b.y1-b.y0)*b.height};}
   function imagePoint(p,b){return {x:b.x0+p.x/b.width*(b.x1-b.x0),y:b.y0+p.y/b.height*(b.y1-b.y0)};}
   function segmentDistance(p,a,b){
@@ -282,7 +309,7 @@ function trackingCore(){
     for(const {a} of ranking){const result=evaluate(a);if(result)return result;}
     return null;
   }
-  return {dist,inside,physical,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan};
+  return {dist,inside,stableImage,physical,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -731,10 +758,10 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
-    host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
+    host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
-    const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh');
+    const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
     const connection=window.TombWorldCamera.settings(get('.rt-camera'),()=>void captureCamera());
     const progress=get('.rt-ap-progress'),active=models.find(m=>m.key===config.actorKey);
     if(active&&!config.setup){
@@ -971,12 +998,25 @@ function trackingUI(){
       stage='plan';update();
     }
     function cameraFrame(signal){return window.TombWorldCamera.frame(signal);}
-    function settled(a,b){
-      if(!a||a.width!==b.width||a.height!==b.height)return false;
-      const x=a.getContext('2d').getImageData(0,0,a.width,a.height).data,y=b.getContext('2d').getImageData(0,0,b.width,b.height).data;
-      let changes=0,total=0,sum=0;
-      for(let i=0;i<x.length;i+=28){const d=(Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]))/3;sum+=d;if(d>25)changes++;total++;}
-      return sum/total<5&&changes/total<.012;
+    function thumbnail(source){
+      const small=document.createElement('canvas'),scale=Math.min(1,480/Math.max(source.width,source.height));
+      small.width=Math.max(1,Math.round(source.width*scale));small.height=Math.max(1,Math.round(source.height*scale));
+      small.getContext('2d').drawImage(source,0,0,small.width,small.height);
+      return small;
+    }
+    function showCapturePreview(small){
+      previewImage.src=small.toDataURL('image/jpeg',.8);
+      capturePreview.hidden=false;
+    }
+    function hideCapturePreview(){
+      capturePreview.hidden=true;usePhoto.hidden=true;usePhoto.onclick=null;previewImage.removeAttribute('src');
+    }
+    function acceptCapture(photo,automatic){
+      hideCapturePreview();
+      raw=photo;work.hidden=false;reused=false;continuation=null;
+      cameraState.textContent=automatic?'Camera connected · Stable frame captured':'Camera connected · Photo selected for review';
+      connection.reportCamera(automatic?'Camera connected. Stable image captured.':'Camera connected. Photo selected for review.','success');
+      resetCalibration(automatic);
     }
     let controller=null;
     async function captureCamera(){
@@ -985,26 +1025,40 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      work.hidden=true;
+      work.hidden=true;hideCapturePreview();
       try{
-        let previous=null,stable=null,consecutive=0;
+        let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
           const next=await cameraFrame(signal);
           if(!live()||ticket!==seq)return;
-          if(i===0){cameraState.textContent='Camera connected · Waiting for the battlefield to settle…';connection.reportCamera('Camera connected. Waiting for a stable image…','busy');}
-          if(settled(previous,next)){if(++consecutive>=2){stable=next;break;}}else consecutive=0;
-          previous=next;
+          if(signal.aborted)throw Error('Camera timed out');
+          latest=next;small=thumbnail(next);
+          const sample=small.getContext('2d').getImageData(0,0,small.width,small.height);
+          if(i===0){
+            cameraState.textContent='Camera connected · Waiting for the battlefield to settle…';
+            connection.reportCamera('Camera connected. Waiting for a stable image…','busy');
+            showCapturePreview(small);
+          }
+          if(previous&&previous.width===sample.width&&previous.height===sample.height&&core.stableImage(previous.data,sample.data,sample.width,sample.height)){
+            if(++consecutive>=2){stable=next;break;}
+          }else consecutive=0;
+          previous=sample;
           await new Promise(resolve=>setTimeout(resolve,500));
         }
         if(!live()||ticket!==seq)return;
-        if(!stable)throw Error('Board still moving');
-        raw=stable;work.hidden=false;reused=false;continuation=null;
-        cameraState.textContent='Camera connected · Stable frame captured';
-        connection.reportCamera('Camera connected. Stable image captured.','success');
-        resetCalibration(true);
+        if(signal.aborted)throw Error('Camera timed out');
+        if(stable){acceptCapture(stable,true);return;}
+        // A connected camera may still have unstable exposure or genuine motion.
+        // Let the player inspect the actual latest frame; never auto-confirm it.
+        cameraState.textContent='Camera connected · Stability not confirmed';
+        connection.reportCamera(cameraState.textContent,'error');
+        tell('Review the latest image. If the board is clear and sharp, use this photo or refresh.');
+        showCapturePreview(small);usePhoto.hidden=false;
+        usePhoto.onclick=()=>{if(live()&&ticket===seq&&!refresh.disabled){acceptCapture(latest,false);}};
       }catch(e){
         if(ticket===seq&&live()){
-          cameraState.textContent=e.message==='Board still moving'?'Board still moving · Refresh when clear':signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
+          hideCapturePreview();
+          cameraState.textContent=signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
           connection.reportCamera(cameraState.textContent,'error');
           tell('Refresh the camera to try again, or use the manual guide.');
         }

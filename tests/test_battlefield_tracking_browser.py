@@ -298,5 +298,54 @@ with sync_playwright() as p:
         return (await first).includes('cancelled')&&!TombWorldCamera.finishNativeRequest(id,'/9j/',null)&&TombWorldCamera.takeNativeRequest()===null;
     }""")
     assert not errors,errors
+    # The physical-camera stability check must allow exposure oscillation, but
+    # genuine movement must show a preview and require explicit photo selection.
+    stability=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
+    stability.on("pageerror",lambda e: errors.append(str(e)))
+    stability.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
+    for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:stability.add_style_tag(path=str(ROOT/f))
+    stability.add_script_tag(path=str(ROOT/"camera-feed.js"))
+    stability.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+    stability.evaluate("""()=>{
+        window.mode='exposure';window.samples=0;
+        TombWorldCamera.frame=async()=>{
+            samples++;
+            if(mode==='failure'&&samples>1)throw Error('Camera unreachable');
+            const c=document.createElement('canvas');c.width=640;c.height=480;
+            const ctx=c.getContext('2d'),delta=mode==='exposure'&&samples%2?18:0;
+            ctx.fillStyle=['rgb(',70+delta,',',80+delta,',',90+delta,')'].join('');ctx.fillRect(0,0,640,480);
+            ctx.fillStyle='rgb('+String(160+delta)+','+String(170+delta)+','+String(180+delta)+')';
+            ctx.fillRect(0,0,640,120);
+            ctx.fillStyle='rgb('+String(210+delta)+','+String(90+delta)+','+String(45+delta)+')';
+            ctx.beginPath();ctx.arc(mode==='moving'&&samples%2?260:220,230,16,0,Math.PI*2);ctx.fill();
+            return c;
+        };
+        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{window.completed=true}};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""")
+    stability.locator('.rt-capture-preview img').wait_for(state='visible')
+    assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
+    stability.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert stability.locator('.rt-capture-preview').is_hidden()
+    assert stability.evaluate('samples===3')
+    stability.evaluate("mode='moving';samples=0")
+    stability.locator('.rt-refresh').click()
+    stability.get_by_text('Use This Photo',exact=True).wait_for(timeout=15000)
+    assert stability.evaluate('samples===12')
+    assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
+    assert stability.locator('.rt-work').is_hidden()
+    assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")
+    assert stability.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    stability.get_by_text('Use This Photo',exact=True).click()
+    stability.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert stability.locator('.rt-capture-preview').is_hidden()
+    assert stability.evaluate('!window.completed')
+    stability.evaluate("mode='failure';samples=0")
+    stability.locator('.rt-refresh').click()
+    stability.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('Camera unreachable')")
+    assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
+    assert stability.locator('.rt-capture-preview').is_hidden()
+    assert stability.locator('.rt-work').is_hidden()
+    assert not errors,errors
     browser.close()
 print("Tactical scan browser workflow passed.")

@@ -208,3 +208,30 @@ console.log('Connected miniature silhouette taps and adjacent floor rejection pa
   a.equal(markers(rgba,w,h),null,'square board has ambiguous aspect');
 }
 console.log('All 24 AprilTag permutations, independent rotations, rotated camera, foreshortening and ambiguity rejection passed.');
+
+// Camera exposure and white-balance jitter must not be interpreted as motion;
+// localized miniature movement and larger occlusions must still be rejected.
+{
+  const w=240,h=176;
+  function fixture(modelX=80,hand=false,exposed=false){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const model=Math.hypot(x-modelX,y-70)<6;
+      const covered=hand&&x>40&&x<110&&y>30&&y<105;
+      const texture=55+((Math.floor(x/12)+Math.floor(y/9))%3)*42+(x+y)%11;
+      const rgb=covered?[220,160,140]:model?[200,210,45]:[texture,texture+9,texture+3];
+      const i=(y*w+x)*4;
+      rgb.forEach((v,ch)=>data[i+ch]=exposed?1.12*v+[12,5,-4][ch]+((x*7+y*13)%9-4):v);
+      data[i+3]=255;
+    }
+    return data;
+  }
+  const original=fixture(),exposed=fixture(80,false,true);
+  a(c.stableImage(original,exposed,w,h),'global exposure with noise is not movement');
+  a(c.stableImage(exposed,original,w,h),'reverse exposure adjustment is stable');
+  a(!c.stableImage(original,fixture(96,false,true),w,h),'moving a small miniature is local motion');
+  a(!c.stableImage(original,fixture(80,true,true),w,h),'hand occlusion rejected');
+  a(!c.stableImage(original,new Uint8ClampedArray(w*h*4),w,h),'blackout rejected');
+  a(!c.stableImage(original,new Uint8ClampedArray(4),w,h),'dimension mismatch rejected');
+  console.log('Exposure and white balance stability, local movement and hand occlusion passed.');
+}

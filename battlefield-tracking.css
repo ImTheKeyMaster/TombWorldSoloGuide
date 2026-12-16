@@ -22,3 +22,6 @@ html[data-experimental="off"] .recon-scan-entry,html[data-experimental="off"] [d
 /* Mission terrain overlay drag/resize, separate from the physical board crop. */
 .recon-frame canvas.rt-map-mode{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.recon-frame canvas.rt-map-mode:active{cursor:grabbing}
 .rt-camera{display:grid;gap:6px;min-width:0}.rt-camera .btn{min-height:48px;width:100%}
+
+.rt-capture-preview{display:grid;gap:8px;min-width:0}.rt-capture-preview[hidden],.rt-use-photo[hidden]{display:none!important}
+.rt-capture-preview img{display:block;width:100%;max-height:40vh;object-fit:contain;border-radius:10px;background:#07140f}
