@@ -65,6 +65,15 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                     m = json.loads(raw)
                     if m['type'] == 'HEARTBEAT':
                         continue
+                    # Match the public broker's observed rejection of malformed SDP messages.
+                    try:
+                        typ = m['type'].lower()
+                        assert m['payload']['type'] == 'data'
+                        assert m['payload']['sdp']['sdp'].startswith('v=0\r\no=')
+                        relay.signaling_box(m['payload'], typ)
+                    except (AssertionError, KeyError, TypeError, ValueError):
+                        await ws.close(code=1000)
+                        return
                     messages.append(m)
                     if m['type'] == 'OFFER' and close_mode == 'after-offer':
                         await ws.close(code=1011)
@@ -111,7 +120,19 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(bytes(await capture()), camera.payload)
                         self.assertEqual(camera.requests, 2)
                         self.assertEqual(sum(m['type']=='OFFER' for m in messages), 1)
-                        self.assertTrue(all('sdp' not in m.get('payload', {}) for m in messages))
+                        for m in messages:
+                            desc = m['payload']['sdp']['sdp']
+                            self.assertNotIn('a=candidate:', desc)
+                            self.assertNotIn('a=fingerprint:', desc)
+                            self.assertNotIn('a=ice-ufrag:', desc)
+                            self.assertIn('0.0.0.0', desc)
+                            self.assertIn('a=x-tws-encrypted:', desc)
+                        # The old raw-box message reproduces the broker's code 1000.
+                        async with websockets.connect(url+'?id=old-client') as old:
+                            await old.recv()
+                            await old.send(json.dumps({'type':'OFFER','dst':service.peer,'payload':{'type':'data','connectionId':'1'*32,'box':{'iv':'bad','data':'bad'}}}))
+                            await old.wait_closed()
+                            self.assertEqual(old.close_code, 1000)
                         self.assertNotIn('JR-Mini-PC', json.dumps(messages))
                         self.assertNotIn(CODE, json.dumps(messages))
                         # Wrong name, even with the correct secret, cannot open the camera.
@@ -276,14 +297,14 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         class Socket:
             async def send(self, data):
                 m = json.loads(data)
-                answer = relay.unseal(service.cipher, 'ANSWER', service.peer, client_id, m['payload']['box'])
+                answer = relay.unseal(service.cipher, 'ANSWER', service.peer, client_id, relay.signaling_box(m['payload'], 'answer'))
                 await client.setRemoteDescription(RTCSessionDescription(sdp=answer['sdp'], type='answer'))
         import time
         try:
             await client.setLocalDescription(await client.createOffer())
             offer = relay.seal(service.cipher, 'OFFER', client_id, service.peer,
                                {'session':session, 'time':time.time()*1000, 'sdp':client.localDescription.sdp})
-            await service.offer(Socket(), {'src':client_id,'payload':{'connectionId':session,'box':offer}})
+            await service.offer(Socket(), {'src':client_id,'payload':{'connectionId':session,'sdp':relay.signaling_description('offer', offer)}})
             await asyncio.wait_for(opened.wait(), 5)
             self.assertEqual(camera.requests, 0)
             for request in ['3'*32,'4'*32]:
@@ -330,6 +351,11 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         peer, cipher = relay.identity(CODE)
         box = relay.seal(cipher, 'OFFER', 'sender', peer, {'sdp':'abc'})
         self.assertEqual(relay.unseal(cipher, 'OFFER', 'sender', peer, box), {'sdp':'abc'})
+        desc = relay.signaling_description('offer', box)
+        self.assertEqual(relay.signaling_box({'sdp':desc}, 'offer'), box)
+        for malformed in ({'box':box}, {'sdp':{'type':'answer','sdp':desc['sdp']}}, {'sdp':{'type':'offer','sdp':desc['sdp']+desc['sdp']}}, {'sdp':{'type':'offer','sdp':'v=0'}}):
+            with self.assertRaises((KeyError, ValueError)):
+                relay.signaling_box(malformed, 'offer')
         with self.assertRaises(Exception):
             relay.unseal(cipher, 'OFFER', 'different', peer, box)
         with self.assertRaises(Exception):

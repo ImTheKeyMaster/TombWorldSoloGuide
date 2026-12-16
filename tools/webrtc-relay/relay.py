@@ -56,6 +56,26 @@ def unseal(cipher, typ, src, dst, box):
                           f'{typ}:{src}:{dst}'.encode())
     return json.loads(data)
 
+def signaling_description(typ, box):
+    # PeerJS validates SDP syntax. Only the encrypted envelope is carried
+    # here, never the genuine ICE addresses or DTLS fingerprint.
+    return {'type': typ, 'sdp': (
+        'v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n'
+        'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n'
+        'a=mid:0\r\na=sctp-port:5000\r\n'
+        f"a=x-tws-encrypted:{box['iv']}.{box['data']}\r\n")}
+
+def signaling_box(payload, typ):
+    description = payload['sdp']
+    sdp = description['sdp']
+    if description['type'] != typ or not isinstance(sdp, str) or len(sdp) > 61000:
+        raise ValueError('Invalid signaling description')
+    lines = [line for line in sdp.splitlines() if line.startswith('a=x-tws-encrypted:')]
+    match = re.fullmatch(r'a=x-tws-encrypted:([A-Za-z0-9+/]{16})\.([A-Za-z0-9+/]+={0,2})', lines[0]) if len(lines) == 1 else None
+    if not match or len(match[2]) > 60000:
+        raise ValueError('Invalid encrypted signaling')
+    return {'iv': match[1], 'data': match[2]}
+
 def private(ip):
     addr = ipaddress.IPv4Address(ip)
     return any(addr in net for net in PRIVATE)
@@ -172,7 +192,7 @@ class Relay:
         if not re.fullmatch(r'tws-client-[a-f0-9]{32}', src):
             return
         try:
-            offer = unseal(self.cipher, 'OFFER', src, self.peer, msg['payload']['box'])
+            offer = unseal(self.cipher, 'OFFER', src, self.peer, signaling_box(msg['payload'], 'offer'))
             session = offer['session']
             now = time.time()
             self.replays = {k: t for k, t in self.replays.items() if now - t < 120}
@@ -197,8 +217,9 @@ class Relay:
                 matches = False
             if not matches:
                 box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'error': 'hostname'})
-                await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'box': box}}))
+                await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box)}}))
                 return
+        log('Authenticated connection request received.')
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
         item = {'pc': pc, 'last': time.monotonic(), 'busy': False}
         self.sessions[session] = item
@@ -236,7 +257,8 @@ class Relay:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type='offer'))
             await pc.setLocalDescription(await pc.createAnswer())
             box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'hostname': self.hostname, 'sdp': pc.localDescription.sdp})
-            await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'box': box}}))
+            await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box)}}))
+            log('Relay answer sent; waiting for local WebRTC channel.')
         except Exception as exc:
             log(f'Connection setup failed: {type(exc).__name__}')
             await self.close_session(session)
@@ -297,6 +319,7 @@ class Relay:
                             await self.offer(ws, msg)
                         elif msg.get('type') in ('ERROR', 'ID-TAKEN', 'INVALID-KEY'):
                             raise RuntimeError('Signaling registration rejected; check for a duplicate relay.')
+                log(f'Signaling closed; reconnecting in {delay}s.')
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

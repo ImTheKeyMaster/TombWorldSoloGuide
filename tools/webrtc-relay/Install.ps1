@@ -6,7 +6,7 @@ try {
     if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
         throw 'This installer is designed for Windows 10/11 x64 (Intel or AMD).'
     }
-    Write-Host 'Tomb World Solo WebRTC relay 10.2.6' -ForegroundColor Green
+    Write-Host 'Tomb World Solo WebRTC relay 10.2.9' -ForegroundColor Green
     Write-Host 'Close any old WebRTC relay window before updating. The original game address is unchanged.'
     if (Test-Path (Join-Path $Root 'relay.lock')) {
         try {

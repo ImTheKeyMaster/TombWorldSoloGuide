@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.8
+# Tomb World Battle Guide v10.2.9
+
+## v10.2.9
+
+- Experimental Recon: repair the PeerJS signaling format that caused WebSocket close code 1000 before the relay answer. Both the PWA and Windows relay use a validated SDP envelope containing only authenticated ciphertext; actual ICE details remain private. Update the existing relay with UPDATE RELAY.cmd (retains configuration and pairing).
 
 ## v10.2.8
 

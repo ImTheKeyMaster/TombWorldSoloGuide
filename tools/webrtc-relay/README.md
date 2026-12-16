@@ -19,7 +19,7 @@ router port forwarding or dedicated computer are needed.
    traffic on the public Windows firewall profile. Do not port-forward.
 4. The relay window displays the PC relay name and a private 32-character pairing code. Copy it
    securely to the iPhone once (do not publish it or share it with others).
-5. Open your existing Tomb World Solo PWA, update to 10.2.6 or later, enable
+5. Open your existing Tomb World Solo PWA, update to 10.2.9 or later, enable
    Experimental mode, and open Camera Connection. Confirm **JR-Mini-PC** (or the name shown in the relay window), enter the pairing code and
    tap **Connect WebRTC Relay** once. The app stores both locally and connects
    automatically as new captures are needed. A transient transport failure gets one automatic retry; no re-pairing is needed. Stay on the same home Wi-Fi.
@@ -29,9 +29,11 @@ router port forwarding or dedicated computer are needed.
 
 ## Updating an existing installation
 
-Close the running relay, extract the new ZIP and run INSTALL.cmd again. The
-installer retains the existing camera configuration and 128-bit pairing code,
-and adds the default name JR-Mini-PC if the old configuration had no name.
+Close the running relay, extract the new ZIP and run **UPDATE RELAY.cmd**.
+The updater validates and replaces only the relay program, retains the existing
+camera configuration and pairing code, and starts the relay automatically.
+No Python installation, firewall change, or re-pairing is needed. Use INSTALL.cmd
+only for a new installation or to repair a missing dependency.
 Changing a PC's Windows IP does not require re-pairing; the friendly name is
 not a local DNS address and does not replace the private pairing secret.
 The updated app needs the updated relay to verify the name.
@@ -56,7 +58,8 @@ The updated app needs the updated relay to verify the name.
 ## How the connection works
 
 The public PeerJS Cloud service (0.peerjs.com) is used only for signaling. It
-receives opaque AES-GCM-encrypted offer/answer messages, a random connection ID,
+receives SDP-shaped offer/answer envelopes containing opaque AES-GCM ciphertext
+and a dummy address (not the actual ICE candidates or fingerprint), a random connection ID,
 a hashed pairing identifier, and normal WebSocket connection metadata. The
 PC name is authenticated inside the encrypted offer and answer, not publicly
 registered by name. The
