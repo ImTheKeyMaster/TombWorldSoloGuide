@@ -17,8 +17,7 @@ SETUP = (
     "#setupNext", "#checkAllSetup", "#setupNext", "[data-player-team=deathwatch]",
     "#setupNext",
     # Keep the offline regression independent of the random roster generator.
-    # Deathwatch requires its leader, exactly one Gravis and three specialists.
-    "[data-roster-category-toggle=leader]", "[data-select-player=sergeant]",
+    # The only leader (Sergeant) is auto-selected; add one Gravis and three specialists.
     "[data-roster-category-toggle=gravis]", "[data-select-player=breacher]",
     "[data-roster-category-toggle=specialists]", "[data-select-player=aegis]",
     "[data-select-player=blademaster]", "[data-select-player=marksman]",
