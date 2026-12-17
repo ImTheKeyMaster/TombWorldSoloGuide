@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.14
+# Tomb World Battle Guide v10.2.15
+
+## v10.2.15
+
+- Experimental Recon: show the selected miniature's existing reference portrait, numbered name and identification progress above the board; automatically advance after a successful tap. Remove the duplicate dropdown, with compact previous/next navigation and a highlight to revisit placed miniatures. Unsupported portraits display a clear fallback; tracking and Standard mode are unchanged.
 
 ## v10.2.14
 

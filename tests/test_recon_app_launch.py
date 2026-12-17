@@ -167,6 +167,8 @@ try:
         page.keyboard.press("Escape")
         assert page.evaluate("__reconFixture.state()")==before
         actor=page.evaluate("__reconFixture.prepareMovement()")
+        assert page.evaluate("window.__reconConfig.models.filter(m=>m.side==='npo').every(m=>m.portrait.includes('NecronActivation/necron-warrior'))")
+        assert page.evaluate("window.__reconConfig.models.filter(m=>m.side==='player').every(m=>m.portrait.includes('TombUI/Deathwatch/'))")
         page.evaluate("__reconFixture.confirmMove('dash')")
         page.wait_for_function("window.__reconConfig.actorKey!==null")
         assert page.evaluate("__reconFixture.ap()")=={"id":actor,"remaining":1,"completed":["dash"],"committed":False}
