@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.13';
+  const APP_VERSION = '10.2.14';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -4009,6 +4009,7 @@ document.addEventListener('touchend',function(e){
       $('#retryReconSetup').onclick=()=>{try{if(!showReconTracking(null,true))throw Error('Photo interface did not mount');}catch(error){recordReconLaunchError(error);if(modal.open)closeModal();notice.textContent='Unable to open capture: '+reconLaunchError;}};
     }
     bindPlay();
+    requestAnimationFrame(autoOpenBattlefieldRecon);
     requestAnimationFrame(narrateVisibleStrategyEvents);
     requestAnimationFrame(narrateVisibleGradeMilestone);
     if(gradeDescription)requestAnimationFrame(()=>$('#dismissGradeMilestone')?.focus({preventScroll:true}));
@@ -4059,7 +4060,7 @@ document.addEventListener('touchend',function(e){
       const selection=active
         ?`<p>${escapeHtml(active.name||opponentSingularLabel())} has an activation in progress.</p><button class="btn primary big-action" id="npoActivation">Resume Activation</button>`
         :experimentalNecronRosterMarkup(readyNpos(),{inline:true});
-      return `<section class="next-card npo-activation-card experimental-inline-necron-card"><span class="phase">NECRON ACTIVATION · ${activationProgressLabel()}</span><h2 class="npo-activation-title">Necron Activation</h2>${!active?reconTrackingControl():''}${selection}${skipRemainingActivationsControl()}</section>`;
+      return `<section class="next-card npo-activation-card experimental-inline-necron-card"><span class="phase">NECRON ACTIVATION · ${activationProgressLabel()}</span><h2 class="npo-activation-title">Necron Activation</h2>${selection}${skipRemainingActivationsControl()}</section>`;
     }
     setNextActivation(state.nextSide==='player'?'npo':'player');
     save();
@@ -4521,7 +4522,6 @@ document.addEventListener('touchend',function(e){
     const inlineNecronPicker=$('#experimentalInlineNecronPicker');
     if(inlineNecronPicker)bindExperimentalNecronRosterRail(inlineNecronPicker);
     $('#npoActivation')?.addEventListener('click',showNpoSelection);
-    $('#startReconTracking')?.addEventListener('click',()=>showReconTracking());
     $('#skipRemainingActivations')?.addEventListener('click',confirmSkipRemainingActivations);
     $('#missionHud')?.addEventListener('click',showMissionDetails);
     bindMissionProgressControls();
@@ -5214,31 +5214,65 @@ document.addEventListener('touchend',function(e){
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
   function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
-  function reconTrackingControl(){
-    return reconTrackingEnabled()?'<button class="btn secondary big-action recon-scan-entry" id="startReconTracking" type="button">Scan Battlefield</button>':'';
+  let reconAutoAttempt=null,reconManualActivation=null,reconCombatMeasurement=null,reconPlayerScanAttempt=null;
+  function reconActivationKey(){return state.turningPoint+':'+state.activationNumber;}
+  function reconManualForActivation(){return reconManualActivation?.token===state&&reconManualActivation.key===reconActivationKey();}
+  function reconUseManual(){
+    reconManualActivation={token:state,key:reconActivationKey()};
+    reconCombatMeasurement=null;
   }
-  function showReconTracking(actor=null,setup=false,reusePrevious=false){
+  function tryAutoRecon(actor=null){
+    if(!reconTrackingEnabled()||reconManualForActivation())return false;
+    const key=reconActivationKey()+':'+(actor?.id||'')+':'+(actor?state.lastActivation?.decisionPass||0:0);
+    if(reconAutoAttempt?.token===state&&reconAutoAttempt.key===key)return false;
+    reconAutoAttempt={token:state,key};
+    try{if(showReconTracking(actor))return true;}catch(error){recordReconLaunchError(error);if(modal.open)closeModal();}
+    reconUseManual();return false;
+  }
+  function autoOpenBattlefieldRecon(){
+    if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='firefight'||state.nextSide!=='npo'||state.completed||state.gameEnd||state.activeNpoId||modal.open||state.pendingDice||state.fightState||state.combatState||!readyNpos().length)return;
+    tryAutoRecon();
+  }
+  function setReconCombatMeasurement(side,id,snapshot,actionKey=null){
+    reconCombatMeasurement=snapshot?{token:state,key:reconActivationKey(),side,id,actionKey,snapshot}:null;
+  }
+  function reconCombatRange(side,id,fromSide,fromId,toSide,toId,inches,actionKey=null){
+    const m=reconCombatMeasurement;
+    if(!reconTrackingEnabled()||!m||m.token!==state||m.key!==reconActivationKey()||m.side!==side||m.id!==id||(actionKey!=null&&m.actionKey!==actionKey))return null;
+    const prefix=s=>s==='player'?'p:':'n:';
+    return window.TombWorldReconTracking.withinRange?.(m.snapshot,prefix(fromSide)+fromId,prefix(toSide)+toId,Number(inches))??null;
+  }
+  function reconPlayerActionKey(stage,attackType){
+    const identity=playerActionTransactionIdentity(stage,attackType);
+    return identity.activationId+':'+identity.actionId;
+  }
+  function reconPlayerRange(stage,attackType,targetId,inches,targetSide='npo'){
+    return reconCombatRange('player',stage.playerOperativeId,'player',stage.playerOperativeId,targetSide,targetId,inches,reconPlayerActionKey(stage,attackType));
+  }
+  function showReconTracking(actor=null,setup=false,reusePrevious=false,measurement=null){
     if(!reconTrackingEnabled())return;
+    reconCombatMeasurement=null;
     const token=state,turn=state.turningPoint,phase=state.phase,activation=state.lastActivation,scanKey=`${turn}:${state.activationNumber}:${actor?.id||''}:${actor?activation?.decisionPass||0:0}`;
     const np=activeNpos().map(n=>{
-      const d=npoDefinition(n.type),profiles=setup?[]:npoAttackProfiles(n,'shoot');
+      const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
       return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),base:Number(n.baseSize||d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.min(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
     const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),base:Number(playerDefinition(id)?.baseSize)||null,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
-    const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&(setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
+    const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&modal.open&&(measurement?measurement.valid():setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
     const finishSetup=(captured=false)=>{if(!valid())return;reconSetupFinishedFor=state;if(captured){reconCaptureCompletedFor=state;reconLaunchError='';}closeModal();if(phase==='between')void startTurningPoint({skipRecon:true});else render();};
-    showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>');
+    showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!setup&&!measurement&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,missionNumber:mission()?.number,complete:()=>finishSetup(true),models:[...np,...pp],actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?['p:'+measurement.id]:[],missionNumber:mission()?.number,complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models:[...np,...pp],actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
-      manual:()=>{reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;if(setup){finishSetup();return;}if(actor)runNpoPrompt(actor,0,{},activation.questionHistory||[]);else{closeModal();render();}},
-      accept:plan=>{
+      manual:()=>{reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;reconCombatMeasurement=null;if(measurement){measurement.manual();return;}if(setup){finishSetup();return;}reconUseManual();if(actor)runNpoPrompt(actor,0,{},activation.questionHistory||[]);else{closeModal();render();}},
+      accept:(plan,snapshot)=>{
         if(!valid())return;
         const n=readyNpos().find(x=>'n:'+x.id===plan.actor);
         if(!n||actor&&n.id!==actor.id){showToast('The selected NPO is no longer ready.');closeModal();render();return;}
+        setReconCombatMeasurement('npo',n.id,snapshot);
         reconApprovedPlan={...plan,npoId:n.id,token};reconDisplayPlan=reconApprovedPlan;
         if(actor)runNpoPrompt(actor,0,{},activation.questionHistory||[]);
         else beginNpoActivation(n,{refreshPlayCard:true});
@@ -5253,9 +5287,9 @@ document.addEventListener('touchend',function(e){
     if(!reconTrackingEnabled()||!p||p.token!==state||p.npoId!==n.id)return false;
     const activation=state.lastActivation,id=npoActionId(p.action);
     const context={...activation.currentContext,inEnemyControlRange:p.inControl,hasValidShootTarget:p.shootable,hasValidFightTarget:p.fightable};
-    if(!recommendedNpoActions(n,context).includes(p.action)||(activation.declinedActionIds||[]).includes(id)){reconDisplayPlan=null;return false;}
+    if(!recommendedNpoActions(n,context).includes(p.action)||(activation.declinedActionIds||[]).includes(id)){reconDisplayPlan=null;reconCombatMeasurement=null;return false;}
     const target=p.target?.startsWith('p:')?p.target.slice(2):null;
-    if(['shoot','fight'].includes(id)&&(!target||!eligibleNpoAttackTargets().includes(target))){reconDisplayPlan=null;return false;}
+    if(['shoot','fight'].includes(id)&&(!target||!eligibleNpoAttackTargets().includes(target))){reconDisplayPlan=null;reconCombatMeasurement=null;return false;}
     const contextBefore={...activation.currentContext};activation.currentContext=context;
     // Do not guarantee a follow-up: recalculate using the confirmed movement and actual combat results.
     activation.movementIntent=['reposition','dash'].includes(id)?{id:id+'-recon',purpose:'general-position',actionId:id,decisionPass:activation.decisionPass}:null;
@@ -6808,7 +6842,7 @@ function showPlayerActivation(){
     const transactionId=pending.transactionId||`${playerActionTransactionIdentity(stage,'shoot').activationId}:shoot:${hexmark.id}`;
     const reaction=stage3Trigger(`multi-threat-eliminator:${transactionId}`,{shootTransactionId:transactionId,withinEight:null,offered:false,decision:null,attackCount:null,profile:null,orderBefore:null,orderChanged:false,attackDice:null,defenseDice:null,damageCommitted:false});
     if(reaction.status==='complete'){pending.multiThreatResolved=true;if(!applyPendingPlayerDamage(stage))finishPlayerAttackResolution(stage);return;}
-    if(reaction.withinEight===null){reaction.withinEight=await askYesNoRuleQuestion('Multi-Threat Eliminator',STAGE3_RULE_TEXT.multiThreatRange);save();}
+    if(reaction.withinEight===null){reaction.withinEight=reconPlayerRange(stage,'shoot',hexmark.id,8)??await askYesNoRuleQuestion('Multi-Threat Eliminator',STAGE3_RULE_TEXT.multiThreatRange);save();}
     if(!reaction.withinEight){reaction.status='complete';pending.multiThreatResolved=true;save();if(!applyPendingPlayerDamage(stage))finishPlayerAttackResolution(stage);return;}
     if(!reaction.offered){reaction.offered=true;save();}
     if(reaction.decision===null){reaction.decision=isPvpMode()?await askPerformOrSkip('Multi-Threat Eliminator','The Hexmark can perform a free Shoot against the attacking operative.'):'perform';save();}
@@ -7893,11 +7927,15 @@ function showPlayerActivation(){
 
   function showSecondaryTargetCheck({ruleId,distance,attackerSide,attackerId,activationId=null,actionId=null,primaryTargetId,targets,weaponId,weaponName,profileKey,profileName,weaponRules,onContinue,onBack}){
     const isBlast=ruleId==='blast';
-    const eligible=(targets||[]).filter(target=>target.id!==attackerId&&target.id!==primaryTargetId&&target.inPlay!==false&&Number(target.wounds)>0);
-    const question=isBlast
+    const primarySide=attackerSide==='player'?'npo':'player';
+    const candidates=(targets||[]).filter(target=>target.id!==attackerId&&target.id!==primaryTargetId&&target.inPlay!==false&&Number(target.wounds)>0);
+    const measured=candidates.map(target=>({target,within:reconCombatRange(attackerSide,attackerId,primarySide,primaryTargetId,target.targetSide||primarySide,target.id,distance,attackerSide==='player'?activationId+':'+actionId:null)}));
+    const allMeasured=measured.every(item=>item.within!==null);
+    const eligible=measured.filter(item=>item.within!==false).map(item=>item.target);
+    const question=allMeasured?(isBlast?'Which nearby operatives are visible to the primary target?':'Which nearby enemy operatives are valid targets?'):isBlast
       ? `Which other operatives are visible to and within ${distance} inches of the primary target?`
       : `Are there other valid targets within ${distance} inches of the primary target?`;
-    const help=isBlast
+    const help=allMeasured?'Recon has checked distance. Confirm only visibility and target eligibility.':isBlast
       ? `Blast attacks every other operative visible to and within ${distance} inches of the primary target, including friendly operatives.`
       : `Torrent attacks each selected valid enemy target within ${distance} inches of the primary target.`;
     const saved=state.weaponRuleResolution;
@@ -7914,7 +7952,7 @@ function showPlayerActivation(){
         return;
       }
     }
-    showModal(ruleId[0].toUpperCase()+ruleId.slice(1),`<p id="secondaryTargetHelp">${escapeHtml(question)}</p><p class="muted">${escapeHtml(help)}</p><div class="checklist" aria-describedby="secondaryTargetHelp">${eligible.length?eligible.map(weaponRuleTargetOption).join(''):'<p class="muted">No other operatives are available.</p>'}</div><label class="check-row required-confirmation-row"><input id="tabletopCheckConfirmed" type="checkbox"><span>I have confirmed visibility and distance on the tabletop.</span></label><div class="wizard-actions"><button class="btn ghost" id="secondaryTargetsBack">Back</button><button class="btn ghost" data-close>Close Guide</button><button class="btn primary" id="confirmSecondaryTargets" disabled>Continue</button></div>`);
+    showModal(ruleId[0].toUpperCase()+ruleId.slice(1),`<p id="secondaryTargetHelp">${escapeHtml(question)}</p><p class="muted">${escapeHtml(help)}</p><div class="checklist" aria-describedby="secondaryTargetHelp">${eligible.length?eligible.map(weaponRuleTargetOption).join(''):'<p class="muted">No other operatives are available.</p>'}</div><label class="check-row required-confirmation-row"><input id="tabletopCheckConfirmed" type="checkbox"><span>I have confirmed ${allMeasured?'visibility and target eligibility':'visibility and distance'} on the tabletop.</span></label><div class="wizard-actions"><button class="btn ghost" id="secondaryTargetsBack">Back</button><button class="btn ghost" data-close>Close Guide</button><button class="btn primary" id="confirmSecondaryTargets" disabled>Continue</button></div>`);
     $$('[data-weapon-rule-target]').forEach(input=>{input.checked=sameStep?(saved.secondaryTargetIds||[]).includes(input.value):false;});
     const confirmation=$('#tabletopCheckConfirmed');
     confirmation.checked=Boolean(sameStep&&saved.tabletopCheckConfirmed);
@@ -8730,8 +8768,8 @@ function showPlayerActivation(){
     $('#cancelRetaliationWeapon').onclick=onCancel;confirm.onclick=()=>{const index=Number(select.value);onSelected(playerWeaponProfile(weapons[index],{operativeId,attackType:'melee',weaponIndex:index}));};
   }
 
-  function aggressiveDefenseFields(npo,attackType){
-    return attackType==='shoot'&&npo?.type==='Canoptek Macrocyte Warrior'
+  function aggressiveDefenseFields(npo,attackType,measured=null){
+    return attackType==='shoot'&&npo?.type==='Canoptek Macrocyte Warrior'&&measured===null
       ? '<label class="check-row compact-check"><input type="checkbox" id="attackerWithinTwo"><span><strong>Attacker is within 2&quot; of this Macrocyte</strong><small>Required only if this attack incapacitates the Macrocyte.</small></span></label>'
       : '';
   }
@@ -8808,6 +8846,7 @@ function showPlayerActivation(){
   }
 
   function cancelPendingPlayerCombat(stage,attackType,onCancel){
+    reconPlayerScanAttempt=null;reconCombatMeasurement=null;
     stage[`${attackType}CombatDraft`]=null;
     state.combatState=null;
     save();
@@ -8870,6 +8909,19 @@ function showPlayerActivation(){
       return;
     }
 
+    // A player may have moved since the last NPO scan. Refresh once for this
+    // attack, after movement and before the target/weapon is chosen.
+    const requiresRangeScan=reconTrackingEnabled()&&attackType==='shoot'&&(targets.some(n=>n.type==='Canoptek Macrocyte Warrior'||npoDefinition(n.type)?.id==='hexmark-destroyer')||tombWorldEventActive('dark-of-the-tomb')||weapons.some((weapon,weaponIndex)=>{const profile=playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage});return weaponHasRule(profile,'blast')||weaponHasRule(profile,'torrent');}));
+    if(requiresRangeScan){
+      const token=state,key=reconPlayerActionKey(stage,attackType),id=stage.playerOperativeId;
+      if(reconPlayerScanAttempt?.token!==token||reconPlayerScanAttempt.key!==key||reconPlayerScanAttempt.id!==id){
+        reconPlayerScanAttempt={token,key,id};
+        const valid=()=>state===token&&reconPlayerActionKey(stage,attackType)===key;
+        const resume=snapshot=>{if(!valid())return;setReconCombatMeasurement('player',id,snapshot,key);showPendingPlayerAttackWizard(stage,attackType,onResolved,onCancel,preferredTargetId);};
+        try{if(showReconTracking(null,false,false,{id,valid,complete:resume,manual:()=>resume(null)}))return;}catch(error){recordReconLaunchError(error);}
+      }
+    }
+
     const singleTarget=targets.length===1?targets[0]:null;
     const useExperimentalTargetRail=document.documentElement.dataset.ui==='tomb'&&!singleTarget;
     const targetControl=useExperimentalTargetRail
@@ -8908,7 +8960,7 @@ function showPlayerActivation(){
       ${showAmmoGuidance?'<section class="deathwatch-ammo-benefit" id="deathwatchAmmoBenefit" aria-live="polite" aria-label="Selected special issue ammunition benefit" hidden></section>':''}
       ${secondShootHint}
       <p class="combat-ap-guidance" id="playerShootApGuidance" role="status" aria-live="polite" hidden></p>
-      ${darkDistance}
+      <div id="darkDistanceField">${darkDistance}</div>
       <div class="summary-box weapon-details${attackType==='melee'?' melee-weapon-summary melee-weapon-summary-pending':''}" id="playerWeaponSummary" aria-hidden="true"${attackType==='shoot'?' hidden':''}><div id="playerWeaponSummaryContent"></div>${meleeWeaponSummarySizers}</div>
       <div id="aggressiveDefenseFields"></div>
       <div class="wizard-actions"><button class="btn ghost" id="cancelPendingAttack">Cancel</button><button class="btn primary" id="openCombatResolution" disabled>Continue</button></div>`);
@@ -8943,7 +8995,10 @@ function showPlayerActivation(){
         weaponSummary.classList.toggle('melee-weapon-summary-pending',!weapon);
       }else weaponSummary.hidden=!weapon;
       weaponSummary.setAttribute('aria-hidden',String(!weapon));
-      $('#aggressiveDefenseFields').innerHTML=aggressiveDefenseFields(target,attackType);
+      const nearTwo=target?reconPlayerRange(stage,attackType,target.id,2):null;
+      $('#aggressiveDefenseFields').innerHTML=aggressiveDefenseFields(target,attackType,nearTwo);
+      const darkField=$('#darkDistanceField');
+      if(darkDistance){const within=target?reconPlayerRange(stage,attackType,target.id,8):null;if(within!==null)darkField.replaceChildren();else if(!$('#darkOfTombDistance'))darkField.innerHTML=darkDistance;}
       if(npoDefinition(target?.type)?.id==='skorpekh-destroyer'&&target.order==='Conceal')$('#aggressiveDefenseFields').insertAdjacentHTML('beforeend','<p class="muted"><strong>Hulking:</strong> while Concealed, this Skorpekh cannot use Light terrain to prevent it from being selected as a target.</p>');
       const activation=activePlayerActivation();
       const extraAp=attackType==='shoot'&&weapon?deathwatchSecondShootExtraCost(activation,weapon.name):0;
@@ -9012,10 +9067,13 @@ function showPlayerActivation(){
         if(activePlayerActivation().remainingAp<required){showToast('This second Shoot requires more AP with the selected weapon.');return;}
         pending.cost=required;stage.humanActionCost=required;save();
       }
-      const moreThanEight=Boolean($('#darkOfTombDistance')?.checked);
+      const measuredEight=reconPlayerRange(stage,attackType,target.id,8);
+      const moreThanEight=attackType==='shoot'&&tombWorldEventActive('dark-of-the-tomb')&&(measuredEight===null?Boolean($('#darkOfTombDistance')?.checked):!measuredEight);
+      const measuredTwo=reconPlayerRange(stage,attackType,target.id,2);
+      const attackerWithinTwo=measuredTwo??Boolean($('#attackerWithinTwo')?.checked);
       const proceed=()=>{
         resumeCombatAfterWeaponRuleCheck({
-          render:()=>showPlayerCombatResolution(stage,attackType,target.id,weaponIndex,onResolved,onCancel,{moreThanEight,deferRoll:true}),
+          render:()=>showPlayerCombatResolution(stage,attackType,target.id,weaponIndex,onResolved,onCancel,{moreThanEight,attackerWithinTwo,deferRoll:true}),
           onMounted:mounted=>mounted.startRoll(),
           onRecovery:()=>showPendingPlayerAttackWizard(stage,attackType,onResolved,onCancel)
         });
@@ -9049,7 +9107,7 @@ function showPlayerActivation(){
     if(!isPvpMode()&&!(attackType==='shoot'&&isDeathwatchPlayerTeam())&&singleTarget&&weapons.length===1&&singleTarget.type!=='Canoptek Macrocyte Warrior'&&!darkDistance&&!requiresTabletopCheck&&!rulesRequireSelection)showPlayerCombatResolution(stage,attackType,singleTarget.id,0,onResolved,onCancel);
   }
 
-  function showPlayerCombatResolution(stage,attackType,targetId,weaponIndex,onResolved,onCancel,{result=null,animate=true,moreThanEight=false,deferRoll=false,committedAttackDice=null,committedDefenseDice=null}={}){
+  function showPlayerCombatResolution(stage,attackType,targetId,weaponIndex,onResolved,onCancel,{result=null,animate=true,moreThanEight=null,attackerWithinTwo:confirmedWithinTwo=null,deferRoll=false,committedAttackDice=null,committedDefenseDice=null}={}){
     let sequence=state.weaponRuleResolution;
     const legacyIdentity=normalizeLegacyPlayerMultiTargetIdentity(sequence,stage.playerOperativeId);
     sequence=legacyIdentity.sequence;
@@ -9101,7 +9159,20 @@ function showPlayerActivation(){
       void startSharedFight({id:transactionId,attacker,defender,onComplete:onResolved,attackerWithinTwo});
       return;
     }
-    const attackerWithinTwo=Boolean($('#attackerWithinTwo')?.checked)||Boolean(result?.attackerWithinTwo);
+    const measuredTwo=reconPlayerRange(stage,attackType,targetId,2,targetSide);
+    const measuredEight=reconPlayerRange(stage,attackType,targetId,8,targetSide);
+    // Subsequent Blast/Torrent attacks can have a different distance from
+    // the attacker. Do not reuse the primary target's manual answer.
+    if(reconTrackingEnabled()&&sequence?.primaryTargetId&&sequence.primaryTargetId!==targetId&&!result&&!committedAttackDice){
+      const needTwo=targetSide==='npo'&&target.type==='Canoptek Macrocyte Warrior'&&measuredTwo===null&&confirmedWithinTwo===null;
+      const needEight=tombWorldEventActive('dark-of-the-tomb')&&measuredEight===null&&moreThanEight===null;
+      if(needTwo||needEight){
+        showModal('Confirm Attack Distance',`<p>Recon could not measure ${escapeHtml(targetName)} reliably.</p><div class="checklist">${needTwo?'<label class="check-row"><input type="checkbox" id="secondaryWithinTwo"><span>Attacker is within 2 inches of the Macrocyte.</span></label>':''}${needEight?'<label class="check-row"><input type="checkbox" id="secondaryBeyondEight"><span>Target is more than 8 inches away.</span></label>':''}</div><div class="wizard-actions"><button class="btn ghost" data-close>Close Guide</button><button class="btn primary" id="confirmSecondaryDistance">Continue</button></div>`);
+        $('#confirmSecondaryDistance').onclick=()=>showPlayerCombatResolution(stage,attackType,targetId,weaponIndex,onResolved,onCancel,{animate,moreThanEight:needEight?Boolean($('#secondaryBeyondEight')?.checked):moreThanEight,attackerWithinTwo:needTwo?Boolean($('#secondaryWithinTwo')?.checked):confirmedWithinTwo,deferRoll:false});
+        return;
+      }
+    }
+    const attackerWithinTwo=result?.attackerWithinTwo??measuredTwo??confirmedWithinTwo??Boolean($('#attackerWithinTwo')?.checked);
     const screen=showSharedCombatResolutionScreen({
       title:`Resolve ${attackLabel} Attack`,attackerName:playerName(stage.playerOperativeId),defenderName:targetName,
       attackerPortrait:fightParticipantPortrait({side:'player',id:stage.playerOperativeId},'attacker'),
@@ -9138,9 +9209,9 @@ function showPlayerActivation(){
     const actionIdentity=playerActionTransactionIdentity(stage,attackType);
     const transactionId=`attack:${actionIdentity.activationId}:${actionIdentity.actionId}:${stage.playerOperativeId}:${targetId}`;
     const transaction=eventTransaction(transactionId,{definitionAnswers:{}});
-    transaction.definitionAnswers.attackerWithinTwo=attackerWithinTwo;
+    if(transaction.definitionAnswers.attackerWithinTwo===undefined)transaction.definitionAnswers.attackerWithinTwo=attackerWithinTwo;
     if(result?.moreThanEight!==undefined)transaction.definitionAnswers.moreThanEight=result.moreThanEight;
-    else if(transaction.definitionAnswers.moreThanEight===undefined)transaction.definitionAnswers.moreThanEight=Boolean(moreThanEight);
+    else if(transaction.definitionAnswers.moreThanEight===undefined){transaction.definitionAnswers.moreThanEight=attackType==='shoot'&&tombWorldEventActive('dark-of-the-tomb')&&(measuredEight===null?Boolean(moreThanEight):!measuredEight);}
     const rerolls=effectiveAttackRerolls({attackerSide:'player',attackType,moreThanEight:transaction.definitionAnswers.moreThanEight});
     const diceDraft={attackDice:[],defenseDice:[],attackerWithinTwo:transaction.definitionAnswers.attackerWithinTwo,moreThanEight:transaction.definitionAnswers.moreThanEight,rerolls,transactionId};
     save();
@@ -9663,7 +9734,7 @@ function showPlayerActivation(){
     const priorTop=$('.npo-question-active',modal)?.getBoundingClientRect().top;
     const wasOpen=modal.open;
     modalBody.innerHTML=`<div class="modal-inner">${renderNpoActivationHeader(n)}${state.lastActivation.autoTransitionAnnouncement?`<span class="visually-hidden" role="status" aria-live="polite">${escapeHtml(state.lastActivation.autoTransitionAnnouncement)}</span>`:''}<div class="ai-wizard">
-      <div class="npo-question-flow">${renderCompletedNpoQuestions(history)}${reconTrackingEnabled()?'<button type="button" class="btn secondary recon-scan-entry" id="rescanReconTracking">Scan Battlefield</button>':''}${renderActiveNpoQuestion(q)}</div>
+      <div class="npo-question-flow">${renderCompletedNpoQuestions(history)}${renderActiveNpoQuestion(q)}</div>
       ${renderNpoGuideFooter({backDisabled:history.length===0})}
     </div></div>`;
     if(!modal.open)modal.showModal();
@@ -9672,7 +9743,6 @@ function showPlayerActivation(){
     if(!wasOpen)focusInitialDialogControl(modal);
     if(state.lastActivation.autoTransitionAnnouncement){state.lastActivation.autoTransitionAnnouncement=null;save();requestAnimationFrame(()=>focusInitialDialogControl(modal));}
     $('[data-close]',modal).onclick=closeModal;
-    $('#rescanReconTracking')?.addEventListener('click',()=>showReconTracking(n));
     if(priorTop!==undefined)requestAnimationFrame(()=>{const active=$('.npo-question-active',modal);if(!active)return;const delta=active.getBoundingClientRect().top-priorTop;modal.scrollBy({top:delta,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});});
     $$('[data-answer]',modal).forEach(btn=>btn.onclick=()=>{
       $$('[data-answer]',modal).forEach(choice=>choice.disabled=true);
@@ -9830,6 +9900,7 @@ function showPlayerActivation(){
         n.wounds=wounds;
         if(!wounds){n.ready=false;n.deployed=false;n.battlefieldState='out-of-action';}
       }
+      reconCombatMeasurement=null;
       activation.lastFieldcraftInterrupt={operativeId:id,actionId:chosen,npoId:n.id};
       log(`${playerName(id)} interrupted ${npoName(n)} with a free ${chosen==='move'?'Reposition':chosen==='dash'?'Dash':'Shoot'} (${record.points} Fieldcraft points remain).`);
       save();renderNpoActionResult(n,actionRecord,Boolean(actionRecord.endsActivation));
@@ -9869,7 +9940,8 @@ function showPlayerActivation(){
         const id=npoActionId(follow.action),context={...activation.currentContext,inEnemyControlRange:follow.inControl,hasValidShootTarget:follow.shootable,hasValidFightTarget:follow.fightable};
         const target=follow.target?.startsWith('p:')?follow.target.slice(2):null;
         if(recommendedNpoActions(n,context).includes(follow.action)&&!(activation.declinedActionIds||[]).includes(id)&&(!['shoot','fight'].includes(id)||eligibleNpoAttackTargets().includes(target))){
-          window.TombWorldReconTracking?.advanceConfirmed(follow);
+          const snapshot=window.TombWorldReconTracking?.advanceConfirmed(follow);
+          if(snapshot)setReconCombatMeasurement('npo',n.id,snapshot);
           reconApprovedPlan={...follow,npoId:n.id,token:state,movementConfirmed:npoActionChangesContext(id)};
           reconDisplayPlan=reconApprovedPlan;
           if(applyReconRecommendation(n,{},activation.questionHistory||[]))return;
@@ -9877,6 +9949,8 @@ function showPlayerActivation(){
       }
       try{if(showReconTracking(n,false,reuse))return;}catch(error){recordReconLaunchError(error);}
     }
+    if(reconApprovedPlan?.token===state&&reconApprovedPlan.npoId===n.id){runNpoPrompt(n,0,{},activation.questionHistory||[]);return;}
+    if(tryAutoRecon(n))return;
     runNpoPrompt(n,0,{},activation.questionHistory||[]);
   }
 
@@ -11747,6 +11821,7 @@ function showPlayerActivation(){
       cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
       if(!cameraEnabled){
         reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;
+        reconCombatMeasurement=null;reconAutoAttempt=null;reconManualActivation=null;reconPlayerScanAttempt=null;
         window.TombWorldReconTracking?.clearPreview();
       }
       render();

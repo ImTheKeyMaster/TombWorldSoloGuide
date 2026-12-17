@@ -17,10 +17,11 @@ const source=fs.readFileSync('app.js','utf8');
 const rules=source.slice(source.indexOf('  function createWeaponRuleResolution('),source.indexOf('  function normalizeMultiTargetAttackSequence('));
 const screen=source.slice(source.indexOf('  function showSecondaryTargetCheck('),source.indexOf('  function multiTargetSequenceCount('));
 
-function run({rule='torrent',side='npo',targets=[],saved=null,selectedIds=[]}={}){
+function run({rule='torrent',side='npo',targets=[],saved=null,selectedIds=[],range=null}={}){
   const calls=[],state={turningPoint:3,activationNumber:4,weaponRuleResolution:saved};
   const controls={};
   const ctx={
+    reconCombatRange:(_side,_id,_fromSide,_fromId,_toSide,toId)=>range?.[toId]??null,
     state,
     isRecord:value=>!!value&&typeof value==='object',
     save:()=>calls.push('save'),
@@ -77,6 +78,15 @@ assert.equal(selectable.controls['#confirmSecondaryTargets'].disabled,false);
 selectable.controls['#confirmSecondaryTargets'].onclick({currentTarget:{disabled:false}});
 assert.deepEqual(selectable.state.weaponRuleResolution.orderedTargetIds,['primary']);
 assert.equal(selectable.state.weaponRuleResolution.continueConfirmed,true);
+
+// Recon excludes measured out-of-range models, retaining visibility checks
+// for the measured-in-range candidates and distance fallback for uncertainty.
+const outOfRange=run({targets:[primary,live],range:{other:false}});
+assert.deepEqual(outOfRange.state.weaponRuleResolution.orderedTargetIds,['primary']);
+const inRange=run({targets:[primary,live],range:{other:true}});
+assert.equal(inRange.calls[0][0],'modal');
+assert.ok(inRange.calls[0][2].includes('Recon has checked distance.'));
+assert.ok(!inRange.calls[0][2].includes('visibility and distance'));
 
 // A player Blast can hit nearby friendlies, so don't skip when one is present.
 const friendly=run({rule:'blast',side:'player',targets:[primary,{id:'friendly',targetSide:'player',wounds:8,inPlay:true}]});

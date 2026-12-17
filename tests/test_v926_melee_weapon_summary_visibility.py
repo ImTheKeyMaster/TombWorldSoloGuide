@@ -45,13 +45,13 @@ def test_weapon_selection_reveals_stats_summary():
 
 
 def test_continue_validation_is_still_target_and_weapon_based():
-    assert "$('#openCombatResolution').disabled=!target||!weapon;" in WIZARD
+    assert "$('#openCombatResolution').disabled=!target||!weapon||" in WIZARD
 
 
 def test_macrocyte_question_is_limited_to_shooting():
     assert '<strong>Attacker is within 2&quot; of this Macrocyte</strong>' in APP
     assert "Required only if this attack incapacitates the Macrocyte." in APP
-    assert "$('#aggressiveDefenseFields').innerHTML=aggressiveDefenseFields(target,attackType);" in WIZARD
+    assert "$('#aggressiveDefenseFields').innerHTML=aggressiveDefenseFields(target,attackType,nearTwo);" in WIZARD
     assert "attackType==='shoot'&&npo?.type==='Canoptek Macrocyte Warrior'" in APP
 
 

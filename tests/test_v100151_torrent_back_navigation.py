@@ -43,6 +43,7 @@ const state={
  lastActivation:{action:'Shoot',combatDraft:{selecting:true,attackType:'shoot',targetId:target.id,profile:profiles[1]}}
 };
 const ctx={
+    reconCombatRange:()=>null,
  state,rollStarted:true,experimentalWeaponSelection:true,sequence:null,target,n,attackDice:[],onDone:()=>{},onCancel:()=>{},
  weaponRuleResumePending:false,
  save:()=>saved++,escapeHtml:x=>String(x),

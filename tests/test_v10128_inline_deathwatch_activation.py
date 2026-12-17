@@ -70,7 +70,7 @@ check(necron.includes('id="experimentalInlineNecronPicker"')&&
 check(card({experimental:false,side:'npo'}).includes('id="experimentalInlineNecronPicker"')&&
   !card({experimental:false,side:'npo'}).includes('id="npoActivation"'),
   'Combined Necron activation must now be standard');
-check(necron.includes('id="startReconTracking"'), 'Experimental solo NPO scan missing');
+check(!necron.includes('id="startReconTracking"'), 'Automatic Recon must not render a manual scan button');
 check(!card({experimental:true,side:'npo',camera:false}).includes('id="startReconTracking"'), 'Camera off must hide NPO scan');
 check(!card({experimental:false,side:'npo'}).includes('id="startReconTracking"'), 'Standard must not show scan');
 check(!card({experimental:true,side:'npo',pvp:true}).includes('id="startReconTracking"'), 'PvP must not show scan');

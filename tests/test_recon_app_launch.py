@@ -29,17 +29,18 @@ hook=r"""
     launch:()=>showReconTracking(null,true),
     setExperimental:setExperimentalFeatures,
     cameraEnabled:()=>reconTrackingEnabled(),
-    prepareMovement:()=>{
+    prepareMovement:(auto=false)=>{
       closeModal();
       state.phase='firefight';state.nextSide='npo';state.turningPoint=1;
       const n=createNpo('Necron Warrior',undefined,{ready:true});
       n.ready=true;n.deployed=true;n.battlefieldState='deployed';n.dormant=false;
       state.roster=[n];state.activeNpoId=null;state.lastActivation=null;
       state.fightState=null;state.weaponRuleResolution=null;state.pendingDice=null;
-      render();
+      reconAutoAttempt=null;reconManualActivation=null;state.combatState=null;
       const original=window.TombWorldReconTracking.open;
       window.TombWorldReconTracking.open=(host,config)=>{window.__reconConfig=config;original(host,config);};
-      showReconTracking();
+      render();
+      if(!auto)showReconTracking();
       return n.id;
     },
     confirmAttack:(kind='shoot')=>{
@@ -69,6 +70,23 @@ hook=r"""
       const target=c.models.filter(m=>m.side==='player')[1];
       c.accept({actor:m.key,action,id:kind,inControl:false,shootable:false,fightable:false,movementConfirmed:true,confirmedFollowUp:next?{actor:m.key,id:followKind,action:next,inControl:followKind==='fight',shootable:followKind==='shoot',fightable:followKind==='fight',target:['shoot','fight'].includes(followKind)?target.key:null}:null});
       return target.key.slice(2);
+    },
+    rerender:()=>render(),
+    playerAttack:(mode)=>{
+      closeModal();
+      Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
+      state.activationNumber++;
+      const n=createNpo('Canoptek Macrocyte Warrior',undefined,{ready:true});
+      n.ready=true;n.deployed=true;n.battlefieldState='deployed';n.dormant=false;
+      state.roster=[n];
+      state.eventState.active=[{definitionId:'dark-of-the-tomb',startedTurningPoint:state.turningPoint,expiresAfterTurningPoint:state.turningPoint,title:'Dark of the Tomb',text:''}];
+      reconPlayerScanAttempt=null;reconCombatMeasurement=null;
+      const id=state.playerRoster.find(id=>playerAttackWeapons(id,'shoot').length);
+      const stage={playerOperativeId:id};
+      showPendingPlayerAttackWizard(stage,'shoot',()=>{},()=>{});
+      if(mode==='manual'){window.__reconConfig.manual();return;}
+      const snapshot={[('p:'+id)]:{x:1,y:1,r:.63},[('n:'+n.id)]:{x:mode==='near'?3:mode==='far'?12:4.26,y:1,r:.63}};
+      window.__reconConfig.complete(snapshot);
     },
     ap:()=>({id:state.activeNpoId,remaining:state.lastActivation?.remainingAp,completed:state.lastActivation?.completedActionIds,committed:state.lastActivation?.committed})
   };
@@ -202,6 +220,28 @@ try:
         assert page.evaluate("__reconFixture.attack()")=={"target":target,"confirmed":True,"pending":"shoot","remaining":1,"completed":["reposition"]}
         assert page.locator('#confirmNpoTarget').count()==0
         assert page.locator('[data-npo-target-id]').count()==0
+        # Enter a new NPO turn without a manual scan button.
+        page.evaluate("__reconFixture.prepareMovement(true)")
+        page.locator('.recon-tracking').wait_for(state="visible")
+        assert page.locator('#startReconTracking, #rescanReconTracking').count()==0
+        assert page.evaluate("window.__reconConfig.actorKey===null")
+        page.get_by_text('Use Manual Guide',exact=True).click()
+        page.evaluate("__reconFixture.rerender()")
+        page.wait_for_timeout(200)
+        assert not page.locator('#modal').evaluate("(el)=>el.open")
+        page.evaluate("__reconFixture.setExperimental(false)")
+        page.evaluate("__reconFixture.prepareMovement(true)")
+        page.wait_for_timeout(250)
+        assert not page.locator('#modal').evaluate("(el)=>el.open")
+        page.evaluate("__reconFixture.setExperimental(true)")
+        # A fresh Player scan supplies true/false distances. An exact boundary
+        # or explicit manual fallback preserves the manual input.
+        for mode in ('near','far','borderline','manual'):
+            page.evaluate("(mode)=>__reconFixture.playerAttack(mode)",mode)
+            page.locator('#openCombatResolution').wait_for(state="visible")
+            assert page.locator('#attackerWithinTwo').count()==(1 if mode in ('borderline','manual') else 0)
+            assert page.locator('#darkOfTombDistance').count()==(1 if mode=='manual' else 0)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert not errors,errors
         browser.close()
 finally:

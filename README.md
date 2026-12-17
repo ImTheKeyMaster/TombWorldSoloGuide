@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.13
+# Tomb World Battle Guide v10.2.14
+
+## v10.2.14
+
+- Experimental Recon: automatically open the NPO battlefield scan when its turn begins; refresh the photo for Player shooting when a distance-sensitive rule applies to resolve 2-inch and 8-inch range checks from calibrated base-to-base distances, filter secondary targets by measured range, and retain manual checks when tracking is uncertain or visibility must be confirmed. Standard mode and camera-off behavior remain manual.
 
 ## v10.2.13
 

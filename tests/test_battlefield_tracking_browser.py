@@ -110,6 +110,12 @@ with sync_playwright() as p:
     assert page.evaluate("window.accepted.movementConfirmed") is False
     assert '2 AP · 1 after Shoot' in page.locator('.rt-recommendation').inner_text()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    # A measurement-only scan uses the newly matched image without choosing an NPO.
+    page.evaluate("""TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,changedKeys:['p:b'],complete:snapshot=>window.measured=snapshot})""")
+    page.wait_for_function("window.measured && measured['n:a'] && measured['p:b']")
+    assert page.evaluate("TombWorldReconTracking.withinRange(measured,'n:a','p:b',2)") is False
+    assert page.evaluate("TombWorldReconTracking.withinRange(measured,'n:a','p:b',8)") is True
+    assert page.get_by_text("Resolve Shoot",exact=True).count()==0
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.
     page.get_by_text("Resolve Shoot",exact=True).wait_for()

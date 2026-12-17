@@ -31,6 +31,23 @@ function trackingCore(){
     return sum/count<8&&changed/count<.012&&motion.every((n,t)=>n<=Math.max(3,area[t]*.12));
   }
   function physical(p,b){return {x:(p.x-b.x0)/(b.x1-b.x0)*b.width,y:(p.y-b.y0)/(b.y1-b.y0)*b.height};}
+  // A small uncertainty band avoids deciding measurements at the exact threshold.
+  function rangeSnapshot(board,positions,models){
+    if(!board)return null;
+    const result={};
+    for(const m of models){
+      const p=positions[m.key];
+      if(p&&Number.isFinite(m.base)&&m.base>0)result[m.key]={...physical(p,board),r:m.base/50.8};
+    }
+    return result;
+  }
+  function withinRange(snapshot,a,b,inches){
+    const first=snapshot?.[a],second=snapshot?.[b];
+    if(!first||!second||a===b||!Number.isFinite(inches)||inches<0)return null;
+    const edge=Math.max(0,dist(first,second)-first.r-second.r);
+    if(!Number.isFinite(edge)||Math.abs(edge-inches)<=.10)return null;
+    return edge<inches;
+  }
   function imagePoint(p,b){return {x:b.x0+p.x/b.width*(b.x1-b.x0),y:b.y0+p.y/b.height*(b.y1-b.y0)};}
   function segmentDistance(p,a,b){
     const dx=b.x-a.x,dy=b.y-a.y,d=dx*dx+dy*dy;
@@ -309,7 +326,7 @@ function trackingCore(){
     for(const {a} of ranking){const result=evaluate(a);if(result)return result;}
     return null;
   }
-  return {dist,inside,stableImage,physical,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan};
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -810,8 +827,8 @@ function trackingUI(){
       // pixels still show the original board until the next real capture.
       const confirmed={...positions};
       if(isMove(plan)&&plan.destination)confirmed[plan.actor]={...positions[plan.actor],...plan.destination};
-      continuation={token:config.token,turn:config.turn,actor:plan.actor,action:plan.id,frame,board:{...board},positions:confirmed,walls,objectives,mapped,rotation,mapFit,openDoors:[...openDoors]};
-      config.accept({...plan,movementConfirmed:isMove(plan),confirmedFollowUp:combined()?nextPlan:null});
+      continuation={token:config.token,turn:config.turn,actor:plan.actor,action:plan.id,frame,board:{...board},positions:confirmed,models,walls,objectives,mapped,rotation,mapFit,openDoors:[...openDoors]};
+      config.accept({...plan,movementConfirmed:isMove(plan),confirmedFollowUp:combined()?nextPlan:null},core.rangeSnapshot(board,confirmed,models));
     }
     const button=(label,fn,kind='secondary')=>{const b=document.createElement('button');b.type='button';b.className='btn '+kind;b.textContent=label;b.onclick=fn;return b;};
     const live=()=>host.isConnected&&document.documentElement.dataset.experimental==='on'&&config.valid();
@@ -904,7 +921,7 @@ function trackingUI(){
           const check=document.createElement('label');check.className='rt-check';const input=document.createElement('input');input.type='checkbox';input.checked=mapped;input.onchange=()=>{mapped=input.checked;};check.append(input,document.createTextNode(' All blocking terrain is marked; verify physical board and open hatchways.'));controls.append(check);
         }
         const missing=models.some(m=>!positions[m.key]);
-        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':'Assess Battlefield',()=>{if(!live())return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';update();return;}assess();},'primary'));
+        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':config.measure?'Confirm Positions':'Assess Battlefield',()=>{if(!live())return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';update();return;}assess();},'primary'));
       }else if(stage==='wall'){tell(wallStart?'Tap the other end of this wall.':'Tap the first end of the wall.');controls.append(button('Cancel Wall',()=>{wallStart=null;stage='terrain';update();},'ghost'));}
       else if(stage==='objective'){tell('Tap the centre of an objective.');controls.append(button('Cancel Objective',()=>{stage='terrain';update();},'ghost'));}
       else if(stage==='plan'){
@@ -1014,6 +1031,7 @@ function trackingUI(){
           if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();}
           mapped=Boolean(s.mapped&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
+          for(const key of config.changedKeys||[])changed.add(key);
           const matches=core.track(s.positions,data,out.width,out.height,board,models,changed);
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           const missing=models.filter(m=>!positions[m.key]);
@@ -1033,7 +1051,7 @@ function trackingUI(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
       if(!mapped){tell('Confirm that the terrain matches the physical board before proceeding.');return;}
       if(!reused){s.meta=Object.fromEntries(models.map(m=>[m.key,{base:m.base}]));s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.openDoors=[...openDoors];s.capture=capture;}
-      if(config.setup){config.complete();return;}
+      if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit);
       const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true};
       diagnostics=[];plan=core.plan({...input,diagnostics});nextPlan=null;
@@ -1188,9 +1206,10 @@ function trackingUI(){
     preview={...prior,positions:{...positions},models:[],plan};
     if(plan.destination)positions[plan.actor]={...positions[plan.actor],...plan.destination};
     continuation={...prior,positions,action:plan.id};
+    return core.rangeSnapshot(prior.board,positions,prior.models||[]);
   }
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,advanceConfirmed};
+  return {open,clearPreview,advanceConfirmed,withinRange:core.withinRange};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};
