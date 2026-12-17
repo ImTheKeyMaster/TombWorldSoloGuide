@@ -108,8 +108,7 @@ with sync_playwright() as p:
     assert page.evaluate("window.accepted.id")=="shoot"
     assert page.evaluate("window.accepted.target")=="p:b"
     assert page.evaluate("window.accepted.movementConfirmed") is False
-    assert '2 AP available' in page.locator('.rt-recommendation').inner_text()
-    assert '1 AP remaining after' in page.locator('.rt-recommendation').inner_text()
+    assert '2 AP · 1 after Shoot' in page.locator('.rt-recommendation').inner_text()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.
@@ -117,8 +116,10 @@ with sync_playwright() as p:
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     assert page.get_by_text("Review Terrain & Assess",exact=True).count()==0
     assert page.locator('.rt-recommendation').is_visible()
-    for value in ['Warrior','Shoot','Gunner','Tactical Intent']:
+    for value in ['Warrior','Shoot','Gunner']:
         assert value in page.locator('.rt-recommendation').inner_text()
+    assert page.locator('.rt-tactical-details').get_attribute('open') is None
+    assert 'Tactical Intent' in page.locator('.rt-tactical-details').text_content()
     page.get_by_text("Review / Correct Models",exact=True).click()
     assert page.locator('select[aria-label="Operative to identify"]').count()==1
     for name in ["Review Mission Layout","Adjust Board Crop","Clear Selected Marker"]:
@@ -203,9 +204,9 @@ with sync_playwright() as p:
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
     page.get_by_text("Confirm Activation",exact=True).wait_for()
-    assert '1 AP remaining after' in page.locator('.rt-recommendation').inner_text()
-    assert 'Next planned action: Dash' in page.locator('.rt-recommendation').inner_text()
-    assert 'Higher-priority routes not found: Charge' in page.locator('.rt-recommendation').inner_text()
+    assert '2 AP · 1 after Reposition' in page.locator('.rt-recommendation').inner_text()
+    assert 'Next: Dash' in page.locator('.rt-recommendation').inner_text()
+    assert 'Higher-priority routes not found: Charge' in page.locator('.rt-tactical-details').text_content()
     assert page.locator('.rt-check input').count()==0
     assert page.get_by_text("Confirm Activation",exact=True).is_enabled()
     assert page.get_by_text("Review Mission Layout",exact=True).count()==0
@@ -218,25 +219,56 @@ with sync_playwright() as p:
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',reusePrevious:true,completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
     assert 'tracked' in page.locator('.rt-camera-state').inner_text()
-    assert '1 AP available' in page.locator('.rt-recommendation').inner_text()
-    assert 'Final AP' in page.locator('.rt-recommendation').inner_text()
+    assert '1 AP · 0 after Dash' in page.locator('.rt-recommendation').inner_text()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     assert page.evaluate("overlayLabels.includes('1 ACTING NPO')")
     page.get_by_text("Move Complete",exact=True).click()
     assert page.evaluate("window.accepted.id")=="dash"
-    # Move then Shoot: both routes/target appear in the original photo.
-    page.evaluate("overlayLabels=[];reconConfig={...reconConfig,token:{},actorKey:null,reusePrevious:false,startingAp:null,completedActionIds:[],completedActions:[],models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:2,move:4,canShoot:true,range:4,focus:'shoot'}:m),actionOrder:(m,c,done=[])=>['Shoot','Reposition'].filter(x=>!done.includes(x.toLowerCase()))};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    # Move then Shoot: use the actual production dialog sizing and a long model
+    # name to verify a full photo, compact summary and visible controls on iPhone.
+    page.evaluate("""() => {
+        const host=document.querySelector('#host'),dialog=document.createElement('dialog');
+        dialog.id='modal';dialog.className='modal';
+        dialog.innerHTML='<div id="modalBody"><div class="modal-inner"><h2 id="modalTitle">Battlefield Recon</h2></div></div>';
+        document.body.append(dialog);dialog.querySelector('.modal-inner').append(host);dialog.showModal();
+        document.documentElement.dataset.ui='tomb';
+    }""")
+    page.evaluate("overlayLabels=[];reconConfig={...reconConfig,token:{},actorKey:null,reusePrevious:false,startingAp:null,completedActionIds:[],completedActions:[],models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:2,move:4,canShoot:true,range:4,focus:'shoot',name:'Canoptek Macrocyte Warrior 2'}:m),actionOrder:(m,c,done=[])=>['Shoot','Reposition'].filter(x=>!done.includes(x.toLowerCase()))};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     page.get_by_text("Confirm Operative Positions",exact=True).click()
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
     page.get_by_text("Confirm Activation",exact=True).wait_for()
-    assert 'Next planned action: Shoot' in page.locator('.rt-recommendation').inner_text()
+    assert 'Next: Shoot' in page.locator('.rt-recommendation').inner_text()
+    for height in (844,740):
+        page.set_viewport_size({"width":390,"height":height})
+        assert page.evaluate("""() => {
+            const box=q=>document.querySelector(q).getBoundingClientRect();
+            const photo=box('.recon-frame'),canvas=box('.recon-frame canvas'),summary=box('.rt-recommendation'),
+                  confirm=box('.rt-controls .primary'),secondary=box('.rt-plan-actions'),modal=box('#modal');
+            return photo.top>=box('#modalTitle').bottom &&
+                photo.top-box('#modalTitle').bottom<25 &&
+                photo.bottom<=summary.top && summary.bottom<=confirm.top &&
+                confirm.bottom<=secondary.top && secondary.bottom<=Math.min(modal.bottom,innerHeight) &&
+                Math.abs(canvas.width/canvas.height-600/440)<.02 &&
+                Math.abs((canvas.left+canvas.right-photo.left-photo.right)/2)<2 &&
+                canvas.top>=photo.top && canvas.bottom<=photo.bottom &&
+                !document.querySelector('.rt-tactical-details').open;
+        }"""), f"Decision photo and buttons should fit a 390×{height} dialog"
+    page.set_viewport_size({"width":390,"height":844})
+    page.get_by_text('Tactical Details',exact=True).click()
+    assert page.locator('.rt-tactical-details').get_attribute('open') is not None
+    assert page.get_by_text('Tactical Intent:',exact=True).is_visible()
+    page.get_by_text('Tactical Details',exact=True).click()
+    page.get_by_text('Camera Connection',exact=True).click()
+    page.wait_for_function("""()=>document.querySelector('.rt-camera-settings').getBoundingClientRect().top>=document.querySelector('.rt-controls').getBoundingClientRect().bottom""")
+    page.get_by_text('Camera Connection',exact=True).click()
     assert page.evaluate("['1 ACTING NPO','2 MOVE HERE','3 POTENTIAL TARGET'].every(label=>overlayLabels.includes(label))")
     page.get_by_text("Confirm Activation",exact=True).click()
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="shoot"
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
+    page.evaluate("document.querySelector('#modal').close();document.body.append(document.querySelector('#host'));document.querySelector('#modal').remove()")
     # Arbitrarily placed tags bypass the crop, even when the camera rotates.
     # An intentional tag swap after setup must instead require a new review.
     page.evaluate("""() => {

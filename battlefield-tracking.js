@@ -762,11 +762,13 @@ function trackingUI(){
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
-    const connection=window.TombWorldCamera.settings(get('.rt-camera'),()=>void captureCamera());
+    const tracking=get('.recon-tracking'),cameraTools=get('.rt-camera'),photoFrame=get('.recon-frame');
+    const connection=window.TombWorldCamera.settings(cameraTools,()=>void captureCamera());
+    let planLayout=false;
     // Keep the collapsed connection control beside Refresh, but show the
     // photograph and its confirmation controls before an expanded settings panel.
     function placeConnection(){
-      const previous=connection.open?work:refresh;
+      const previous=connection.open?(planLayout?capturePreview:work):refresh;
       if(previous.nextElementSibling===connection)return;
       const focused=connection.contains(document.activeElement)?document.activeElement:null;
       previous.after(connection);
@@ -774,6 +776,17 @@ function trackingUI(){
     }
     connection.addEventListener('toggle',placeConnection);
     placeConnection();
+    // Decision screens lead with the full photograph; calibration retains its
+    // existing camera-first controls. Reparent rather than duplicate the canvas.
+    function setPlanLayout(enabled){
+      if(planLayout===enabled)return false;
+      planLayout=enabled;
+      tracking.classList.toggle('rt-plan-screen',enabled);
+      if(enabled){cameraTools.prepend(work);photoFrame.after(recommendation);}
+      else{capturePreview.after(work);work.prepend(recommendation);}
+      placeConnection();
+      return true;
+    }
     function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;}
     if(config.setup&&config.settings){
       const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';
@@ -854,6 +867,7 @@ function trackingUI(){
       if(mapLayout){walls=mapLayout.walls;objectives=mapLayout.objectives;mapped=false;}
     }
     function update(){
+      const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       if(stage==='crop'){
         tell('Adjust the frame to fit the playable area.');
@@ -909,24 +923,43 @@ function trackingUI(){
           tell((reused?'Using the same photograph; marked positions reflect confirmed actions. ':'')+(batch&&isMove(nextPlan)?'Complete both marked moves in order, then confirm once.':isMove(plan)?'Move the indicated operative, then confirm completion.':'Resolve the indicated action.'));
           const remaining=Math.max(0,a.ap-cost(plan)),starting=config.startingAp??a.ap;
           const apSummary=starting-a.ap>0?'AP spent: '+(starting-a.ap)+' of '+starting+' · ':'';
-          const next=nextPlan?('Next planned action: '+actionLabel(nextPlan.id)+(nextPlan.distance!=null?' · '+nextPlan.distance.toFixed(1)+'″':'')+(nextPlan.target?' · '+(models.find(m=>m.key===nextPlan.target)?.name||'target'):'' )+(batch?(isMove(nextPlan)?'. Complete both moves before confirming.':'. Combat resolution follows automatically.') :'. Shown on the same photograph.')):'Remaining AP will be assessed after this action is resolved.';
-          const apHtml='<p class="rt-ap-summary"><b>'+esc(apSummary+a.ap+' AP available · '+cost(plan)+' AP for '+actionLabel(plan.id)+' · '+remaining+' AP remaining after')+'</b></p>'+(remaining?'<p>'+esc(next)+'</p>':'<p>Final AP of this activation.</p>');
+          const next=nextPlan?(actionLabel(nextPlan.id)+(nextPlan.distance!=null?' · '+nextPlan.distance.toFixed(1)+'″':'')+(nextPlan.target?' · '+(models.find(m=>m.key===nextPlan.target)?.name||'target'):'')):'';
           const buttonLabel=batch?'Confirm Activation':isMove(plan)?'Move Complete':plan.id==='shoot'?'Resolve Shoot':plan.id==='fight'?'Resolve Fight':'Resolve '+actionLabel(plan.id);
           const info=document.createElement('div');info.className='rt-plan';
           const intent=plan.intent||(plan.id==='shoot'?'Shoot a priority eligible enemy.':plan.id==='fight'?'Fight a priority enemy in control range.':'Improve the tactical position.');
-          info.innerHTML='<strong>'+esc(a?.name)+' · '+esc(plan.id==='fall-back'?'Fall Back':plan.id[0].toUpperCase()+plan.id.slice(1))+'</strong><p><b>Tactical Intent:</b> '+esc(intent)+'</p><p>'+esc(plan.destination?`${plan.distance.toFixed(1)}″ along the marked route${target?` toward ${target.name}`:''}.`:target?`Target ${target.name}.`:'')+'</p>'+(plan.followUp&&!nextPlan?'<p>Potential follow-up: '+esc(plan.followUp)+'</p>':'')+(plan.hatchway?'<p>Later route requires an open hatchway. Verify and resolve opening on the tabletop before crossing.</p>':'') +apHtml+'<small>Green: movement (dashed for next action). Red: attack target. Amber: future goal or hatchway. Follow the numbered markers in order.</small>';
+          const movement=plan.destination?`${plan.distance.toFixed(1)}″${target?` toward ${target.name}`:''}`:target?`Target: ${target.name}`:'';
+          info.innerHTML='<strong>'+esc(a?.name)+' · '+esc(actionLabel(plan.id))+'</strong>'+
+            (movement?'<p>'+esc(movement)+'</p>':'')+
+            '<p class="rt-ap-summary"><b>'+esc(a.ap+' AP · '+remaining+' after '+actionLabel(plan.id))+'</b></p>'+
+            (next?'<p>'+esc('Next: '+next+(batch&&!isMove(nextPlan)?' (automatic)':''))+'</p>':'')+
+            (batch&&isMove(nextPlan)?'<p>Complete both marked moves, then confirm once.</p>':'')+
+            (plan.hatchway?'<p>Later route requires an open hatchway. Verify and resolve opening on the tabletop before crossing.</p>':'')+
+            (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
           recommendation.hidden=false;recommendation.append(info);
+          const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
+          if(!reused){
+            const adjustments=document.createElement('div');adjustments.className='rt-actions rt-plan-actions';
+            adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'),button('Recalibrate Camera',resetCalibration,'ghost'));
+            controls.append(adjustments);
+          }else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
+          const details=document.createElement('details');details.className='rt-tactical-details';
+          const summary=document.createElement('summary');summary.textContent='Tactical Details';details.append(summary);
+          const explanations=document.createElement('div');explanations.className='rt-plan';
+          explanations.innerHTML='<p><b>Tactical Intent:</b> '+esc(intent)+'</p>'+
+            '<p>'+esc(apSummary+a.ap+' AP available · '+cost(plan)+' AP for '+actionLabel(plan.id)+' · '+remaining+' AP remaining after')+'</p>'+
+            (remaining&&!next?'<p>Remaining AP will be assessed after this action is resolved.</p>':'')+
+            (plan.followUp&&!nextPlan?'<p>Potential follow-up: '+esc(plan.followUp)+'</p>':'')+
+            (config.completedActions?.length?'<p>Completed: '+esc(config.completedActions.join(', '))+'</p>':'')+
+            '<small>Green: movement (dashed for next action). Red: attack target. Amber: future goal or hatchway. Follow the numbered markers in order.</small>';
           const skipped=[...(plan.skipped||[]),...(batch?nextPlan.skipped||[]:[])];
           if(skipped.length){
-            const note=document.createElement('p');note.textContent='Higher-priority routes not found: '+skipped.map(s=>s.action+' ('+s.reason+')').join('; ');info.append(note);
+            const note=document.createElement('p');note.textContent='Higher-priority routes not found: '+skipped.map(s=>s.action+' ('+s.reason+')').join('; ');explanations.append(note);
           }
-          const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
-          if(!reused)controls.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'));
-          if(!reused)controls.append(button('Recalibrate Camera',resetCalibration,'ghost'));
-          else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
+          details.append(explanations);controls.append(details);
         }
       }
       repaint();
+      if(layoutChanged&&planLayout){const dialog=host.closest('dialog');if(dialog)dialog.scrollTop=0;}
     }
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
@@ -1045,7 +1078,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      work.hidden=true;hideCapturePreview();
+      setPlanLayout(false);work.hidden=true;hideCapturePreview();
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
