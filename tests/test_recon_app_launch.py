@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 source=(ROOT/"app.js").read_text()
 hook=r"""
   window.__reconFixture={
-    ready:()=>Boolean(playerManifest?.teams?.length&&missions?.length),
+    ready:()=>Boolean(window.__reconStartupDone&&playerManifest?.teams?.length&&missions?.length),
     prepare:async()=>{
       state=initialState();
       Object.assign(state,{gameMode:'solo',screen:'game',tab:'play',phase:'between',turningPoint:0,missionId:'shifting-labyrinth',playerTeamId:'deathwatch',playerTeamFile:'DeathWatch.json'});
@@ -98,8 +98,12 @@ hook=r"""
     ap:()=>({id:state.activeNpoId,remaining:state.lastActivation?.remainingAp,completed:state.lastActivation?.completedActionIds,committed:state.lastActivation?.committed})
   };
 """
-assert source.rstrip().endswith("})();")
-patched=source.rstrip()[:-5]+hook+"})();\n"
+# The manifests can be ready before the async startup chain finishes loading a
+# saved team's roster. Wait for that chain so it cannot race fixture preparation.
+startup_end="    .catch(error=>{\n      renderStartupRecovery(error);\n    });\n})();"
+assert source.rstrip().endswith(startup_end)
+patched=source.rstrip()[:-len(startup_end)]+startup_end.replace(
+    "    });\n})();","    }).finally(()=>window.__reconStartupDone=true);\n"+hook+"})();\n")
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(SimpleHTTPRequestHandler,directory=str(ROOT)))
 Thread(target=server.serve_forever,daemon=True).start()
 try:
