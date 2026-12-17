@@ -1,11 +1,18 @@
 """Actual application startup and Recon launch from a deployed solo roster.
 Only the test server exposes a fixture hook; production app contains no test API."""
 from pathlib import Path
+import json
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 from threading import Thread
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
+# Every supported player-team operative must carry its actual base diameter.
+manifest=json.loads((ROOT/'Player_Operatives/manifest.json').read_text())
+for team in manifest['teams']:
+    data=json.loads((ROOT/'Player_Operatives'/team['file']).read_text())
+    for operative in data['operatives']:
+        assert isinstance(operative.get('baseSize'),(int,float)) and operative['baseSize']>0, (team['id'],operative['id'])
 source=(ROOT/"app.js").read_text()
 hook=r"""
   window.__reconFixture={
@@ -43,6 +50,15 @@ hook=r"""
       if(!auto)showReconTracking();
       return n.id;
     },
+    npoBases:()=>Object.fromEntries(Object.values({...npoDefinitions,...tombsBeyondCountingNpoDefinitions}).map(d=>[d.id,d.baseSize])),
+    recoverBase:(type,baseSize)=>normalizeNpo({type,wounds:npoDefinition(type).wounds,baseSize}).baseSize,
+    simulateRosterReload:()=>{
+      state.playerRoster=['bombard','disruptor','headtaker','marksman','sergeant'];initializePlayerWounds();
+      // Reproduce the render during a saved team's asynchronous data load.
+      playerTeamData=null;loadedPlayerTeamId=null;playerTeamLoadStatus='loading';
+      window.__reconFixture.prepareMovement(true);
+    },
+    loadCurrentRoster:()=>loadPlayerTeamData(state.playerTeamId),
     confirmAttack:(kind='shoot')=>{
       const c=window.__reconConfig,m=c.models.find(m=>m.side==='npo'),target=c.models.filter(m=>m.side==='player')[1];
       const action=c.actionOrder(m,kind==='fight').find(x=>npoActionId(x)===kind);
@@ -117,6 +133,13 @@ try:
         page.goto(f"http://127.0.0.1:{server.server_port}/index.html",wait_until="domcontentloaded")
         page.wait_for_function("window.__reconFixture?.ready()")
         page.evaluate("__reconFixture.prepare()")
+        bases=page.evaluate("__reconFixture.npoBases()")
+        assert all(isinstance(v,(int,float)) and v>0 for v in bases.values()),bases
+        for id,size in [('geomancer',50),('canoptek-macrocyte-accelerator',28),('canoptek-macrocyte-reanimator',28)]:
+            assert bases[id]==size
+        for type,size in [('Geomancer',50),('Canoptek Macrocyte Accelerator',28),('Canoptek Macrocyte Reanimator',28)]:
+            for old in (None,0):
+                assert page.evaluate('([type,base])=>__reconFixture.recoverBase(type,base)',[type,old])==size
         # Camera is default-on, only visible in Experimental, and persists per device.
         page.evaluate("__reconFixture.setExperimental(false)")
         page.locator("#gameMenuBtn").click()
@@ -242,6 +265,17 @@ try:
         page.evaluate("__reconFixture.rerender()")
         page.wait_for_timeout(200)
         assert not page.locator('#modal').evaluate("(el)=>el.open")
+        # A restored game must not consume the automatic scan while the team
+        # metadata is still loading. Loading completion opens a correctly named
+        # and sized roster without asking the player to enter any dimensions.
+        page.evaluate("__reconFixture.simulateRosterReload()")
+        page.wait_for_timeout(250)
+        assert not page.locator('#modal').evaluate("(el)=>el.open")
+        page.evaluate("__reconFixture.loadCurrentRoster()")
+        page.locator('.recon-tracking').wait_for(state='visible')
+        assert page.evaluate("Object.fromEntries(__reconConfig.models.filter(m=>m.side==='player').map(m=>[m.name,m.base]))")=={'Bombard':40,'Disruptor':32,'Headtaker':32,'Marksman':32,'Sergeant':32}
+        assert page.get_by_text('Set Missing Base Sizes',exact=True).count()==0
+        page.get_by_text('Use Manual Guide',exact=True).click()
         # If no Player operatives remain ready, the next NPO still gets its
         # own automatic scan after the previous confirmed activation closes.
         next_actor=page.evaluate("__reconFixture.prepareConsecutive()")
