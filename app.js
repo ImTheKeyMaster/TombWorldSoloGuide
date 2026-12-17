@@ -8911,7 +8911,7 @@ function showPlayerActivation(){
 
     // A player may have moved since the last NPO scan. Refresh once for this
     // attack, after movement and before the target/weapon is chosen.
-    const requiresRangeScan=reconTrackingEnabled()&&attackType==='shoot'&&(targets.some(n=>n.type==='Canoptek Macrocyte Warrior'||npoDefinition(n.type)?.id==='hexmark-destroyer')||tombWorldEventActive('dark-of-the-tomb')||weapons.some((weapon,weaponIndex)=>{const profile=playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage});return weaponHasRule(profile,'blast')||weaponHasRule(profile,'torrent');}));
+    const requiresRangeScan=reconTrackingEnabled()&&state.phase==='firefight'&&attackType==='shoot'&&(targets.some(n=>n.type==='Canoptek Macrocyte Warrior'||npoDefinition(n.type)?.id==='hexmark-destroyer')||tombWorldEventActive('dark-of-the-tomb')||weapons.some((weapon,weaponIndex)=>{const profile=playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage});return weaponHasRule(profile,'blast')||weaponHasRule(profile,'torrent');}));
     if(requiresRangeScan){
       const token=state,key=reconPlayerActionKey(stage,attackType),id=stage.playerOperativeId;
       if(reconPlayerScanAttempt?.token!==token||reconPlayerScanAttempt.key!==key||reconPlayerScanAttempt.id!==id){
