@@ -207,7 +207,8 @@ with sync_playwright() as p:
     # A real mission ID loads a geometry overlay rather than manual marking controls.
     page.evaluate("reconConfig={...reconConfig,token:{},missionNumber:'01'};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text('Confirm Board Area',exact=True).click()
-    page.get_by_text('Confirm Mission Layout',exact=True).wait_for()
+    page.get_by_text('Lock Connected Walls',exact=True).wait_for()
+    assert page.get_by_text('Confirm Mission Layout',exact=True).count()==0
     assert page.get_by_text('Mark Wall',exact=True).count()==0
     assert page.get_by_text('Mark Objective',exact=True).count()==0
     assert page.get_by_text('Review Player Orders',exact=True).count()==0
@@ -222,13 +223,25 @@ with sync_playwright() as p:
     canvas.scroll_into_view_if_needed()
     def handles():
         return json.loads(canvas.get_attribute("data-alignment-handles"))
-    def drag_map(x,y,dx,dy):
-        box=canvas.bounding_box()
-        size=canvas.evaluate("(el)=>{const t=el.getContext('2d').getTransform();return [el.width/t.a,el.height/t.d]}")
-        px=box["x"]+box["width"]*x/size[0]
-        py=box["y"]+box["height"]*y/size[1]
-        page.mouse.move(px,py);page.mouse.down()
-        page.mouse.move(px+box["width"]*dx/size[0],py+box["height"]*dy/size[1],steps=6);page.mouse.up()
+    def logical_size():
+        return canvas.evaluate("(el)=>{const t=el.getContext('2d').getTransform();return [el.width/t.a,el.height/t.d]}")
+    def screen_point(x,y):
+        box=canvas.bounding_box();size=logical_size()
+        return box["x"]+box["width"]*x/size[0],box["y"]+box["height"]*y/size[1]
+    touch=page.context.new_cdp_session(page)
+    def drag_map(x,y,dx,dy,*,finger=False):
+        canvas.scroll_into_view_if_needed()
+        px,py=screen_point(x,y);ex,ey=screen_point(x+dx,y+dy)
+        if not finger:
+            page.mouse.move(px,py);page.mouse.down()
+            page.mouse.move(ex,ey,steps=6);page.mouse.up()
+            return
+        # Real Chromium touch input exercises pointer capture and click
+        # suppression, not just the desktop mouse path.
+        touch.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":px,"y":py}]})
+        for i in range(1,7):
+            touch.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":px+(ex-px)*i/6,"y":py+(ey-py)*i/6}]})
+        touch.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
     before=handles()
     assert len(before)==4 and canvas.evaluate("(el)=>getComputedStyle(el).touchAction")=="none"
     canvas.scroll_into_view_if_needed()
@@ -255,22 +268,65 @@ with sync_playwright() as p:
     translated=handles()
     assert translated[0][1]>resized[0][1] and translated[0][2]>resized[0][2]
     assert page.locator('.rt-check input').count()==0
-    # Float and scatter are independent of the global mission frame.
+    # Two explicit editing modes: the frame is adjustable before lock, and
+    # neither a missed touch nor a touch near a former handle can resize it afterward.
     original=pieces()
+    page.get_by_text('Lock Connected Walls',exact=True).tap()
+    assert canvas.get_attribute('data-terrain-locked')=='true'
+    assert canvas.get_attribute('data-alignment-handles') is None
+    assert page.get_by_text('Unlock Connected Walls',exact=True).is_visible()
+    assert page.get_by_text('Rotate Mission Layout 90°',exact=True).count()==0
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    assert pieces()==original
+    canvas.scroll_into_view_if_needed()
+    W,H=logical_size();reach=22*W/canvas.bounding_box()['width']
+    def piece_miss(p,layout):
+        return (all(math.hypot(p[0]-t['x'],p[1]-t['y'])>max(reach,t['r']*.65+reach*.5)+5 for t in layout['terrain'])
+                and all(gap(p,w['a'],w['b'])>reach+5 for w in layout['walls'] if w['floating']))
+    empty=next((W*fx,H*fy) for fy in [.2,.4,.6,.8] for fx in [.2,.4,.6,.8] if piece_miss((W*fx,H*fy),original))
+    drag_map(*empty,25,15,finger=True)
+    assert pieces()==original, 'An empty touch moved locked terrain'
+    # Touch-drag the wall. The global fit and other terrain stay exactly the same.
     floating=next(w for w in original['walls'] if w['floating'])
     x=(floating['a']['x']+floating['b']['x'])/2
     y=(floating['a']['y']+floating['b']['y'])/2
-    drag_map(x,y,20,-15)
+    drag_map(x,y,20,-15,finger=True)
     wall_adjusted=pieces()
     assert abs(wall_adjusted['walls'][floating['id']]['a']['x']-floating['a']['x'])>5, (floating,wall_adjusted)
     assert [w for w in wall_adjusted['walls'] if not w['floating']]==[w for w in original['walls'] if not w['floating']]
-    assert wall_adjusted['terrain']==original['terrain'] and handles()==translated
-    t=next(t for t in wall_adjusted['terrain'] if all(math.hypot(t['x']-x,t['y']-y)>35 for _,x,y in translated))
-    drag_map(t['x'],t['y'],20,12)
+    assert wall_adjusted['terrain']==original['terrain'] and wall_adjusted['fit']==original['fit']
+    # Deliberately start outside the old tiny hit region, but within the
+    # larger phone-sized target of a scatter circle.
+    targets=[]
+    for t in wall_adjusted['terrain']:
+        d=max(10,W/55,t['r']*.65+4)+3
+        for sx,sy in [(1,0),(-1,0),(0,1),(0,-1)]:
+            p=(t['x']+sx*d,t['y']+sy*d)
+            if (d<max(reach,t['r']*.65+reach*.5) and 40<p[0]<W-40 and 40<p[1]<H-40
+                and all(math.hypot(p[0]-q['x'],p[1]-q['y'])>max(reach,q['r']*.65+reach*.5) for q in wall_adjusted['terrain'] if q['id']!=t['id'])
+                and all(gap(p,w['a'],w['b'])>reach for w in wall_adjusted['walls'] if w['floating'])):
+                targets.append((t,p))
+    assert targets, (reach,wall_adjusted)
+    t,p=targets[0]
+    drag_map(*p,20,12,finger=True)
     edited=pieces()
     assert abs(edited['terrain'][t['id']]['x']-t['x'])>5
     assert [q for q in edited['terrain'] if q['id']!=t['id']]==[q for q in wall_adjusted['terrain'] if q['id']!=t['id']]
-    assert edited['walls']==wall_adjusted['walls'] and handles()==translated
+    assert edited['walls']==wall_adjusted['walls'] and edited['fit']==original['fit']
+    # Hatchway taps still work when locked, including after a touch drag.
+    door=next(d for d in edited['doors'] if 20<d['x']<W-20 and 20<d['y']<H-20)
+    canvas.scroll_into_view_if_needed()
+    page.touchscreen.tap(*screen_point(door['x'],door['y']))
+    edited_with_door=pieces()
+    assert edited_with_door['doors'][door['id']]['open']!=door['open']
+    assert edited_with_door['walls']==edited['walls'] and edited_with_door['terrain']==edited['terrain']
+    edited=edited_with_door
+    # Unlock is reversible without changing local piece edits or global fit.
+    page.get_by_text('Unlock Connected Walls',exact=True).tap()
+    assert handles()==translated and pieces()==edited
+    assert page.get_by_text('Confirm Mission Layout',exact=True).count()==0
+    page.get_by_text('Lock Connected Walls',exact=True).tap()
+    assert canvas.get_attribute('data-alignment-handles') is None and pieces()==edited
     # Confirmation is one click after adjustment, with no redundant checkbox.
     assert page.get_by_text("Adjust mission alignment",exact=True).count()==0
     assert page.get_by_text("← Left",exact=True).count()==0
@@ -287,7 +343,8 @@ with sync_playwright() as p:
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Finish Recon Setup',exact=True).wait_for()
     restored=pieces()
-    assert restored['walls']==edited['walls'] and restored['terrain']==edited['terrain'], (restored,edited)
+    assert canvas.get_attribute('data-terrain-locked')=='true'
+    assert restored['walls']==edited['walls'] and restored['terrain']==edited['terrain'] and restored['doors']==edited['doors'], (restored,edited)
     # A blocked assessment must explain its cause and allow direct roster correction.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actionOrder:()=>['Overcharge']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
