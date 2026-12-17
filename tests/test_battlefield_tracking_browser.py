@@ -35,6 +35,9 @@ with sync_playwright() as p:
     portraits=['data:image/webp;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/NecronActivation/canoptek-tomb-crawler-1.webp').read_bytes()).decode(),
                'data:image/png;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/Deathwatch/Deathwatch_gunner.png').read_bytes()).decode()]
     page.evaluate("(portraits)=>reconConfig.models.forEach((m,i)=>m.portrait=portraits[i])",portraits)
+    # Reject genuinely missing metadata rather than guessing a base or making
+    # the player enter it. The camera must remain idle for an invalid roster.
+    assert page.evaluate("""()=>{try{TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,models:[{...reconConfig.models[0],base:null}]});return false}catch(e){return e.message.includes('base dimensions')&&captureCount===0}}""")
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
@@ -113,6 +116,7 @@ with sync_playwright() as p:
     prev=identity.get_by_role('button',name='Previous miniature')
     next_model=identity.get_by_role('button',name='Next miniature')
     assert identity.is_visible() and progress.inner_text()=='0/2 identified'
+    assert page.get_by_text('Base diameter (mm)',exact=True).count()==0
     assert page.locator('select[aria-label="Operative to identify"]').count()==0
     page.wait_for_function("document.querySelector('.rt-identify img').naturalWidth>0")
     assert portrait.get_attribute('alt')=='Warrior'

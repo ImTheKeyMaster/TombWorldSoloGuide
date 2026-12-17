@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.22
+# Tomb World Battle Guide v10.2.23
+
+## v10.2.23
+
+- Recon: defer automatic scanning until the selected player team has loaded, use the operative datacard base diameters, and remove manual base-size entry. Audit all six player-team catalogs and complete the Canoptek Geomancer (50 mm), Accelerator (28 mm), and Reanimator (28 mm) from the [official Canoptek Circle datacards](https://assets.warhammer-community.com/eng_29-04_kill_team_team_rules_canoptek_circle-bizfljpjib-cb15prhbqo.pdf). Saved NPOs with old missing base sizes recover the current definition. No relay update required.
 
 ## v10.2.22
 
