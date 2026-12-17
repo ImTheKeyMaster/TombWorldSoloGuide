@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.10
+# Tomb World Battle Guide v10.2.11
+
+## v10.2.11
+
+- Experimental: add a device-local, default-on Battlefield Camera switch in the Game Menu. Turning it off bypasses initial capture and NPO camera assistance without changing Standard mode or relay pairing. Remove redundant setup skip buttons and compact the capture and calibration controls. No relay update required.
 
 ## v10.2.10
 

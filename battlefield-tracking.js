@@ -758,11 +758,17 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
-    host.innerHTML='<section class="recon-tracking"><p class="eyebrow">TACTICAL SCAN · EXPERIMENTAL</p><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div><div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div></section>';
+    host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
     const connection=window.TombWorldCamera.settings(get('.rt-camera'),()=>void captureCamera());
+    function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;}
+    if(config.setup&&config.settings){
+      const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';
+      menu.onclick=()=>{cancelCapture();config.settings();};
+      connection.append(menu);
+    }
     const progress=get('.rt-ap-progress'),active=models.find(m=>m.key===config.actorKey);
     if(active&&!config.setup){
       progress.hidden=false;
@@ -839,9 +845,12 @@ function trackingUI(){
     function update(){
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       if(stage==='crop'){
-        tell(autoRectified?'Board detected and straightened. Drag the frame or corner handles to fit the playable area.':'Align the frame with the playable board. Drag the frame or corner handles to adjust.');
-        controls.append(button('Confirm Board Area',confirmCrop,'primary'),button('Rotate Camera View 90°',rotatePhoto,'ghost'));
-        if(autoRectified)controls.append(button('Use Original Camera View',()=>{frame=raw;autoRectified=false;markerOrder=null;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        tell('Adjust the frame to fit the playable area.');
+        controls.append(button('Confirm Board Area',confirmCrop,'primary'));
+        const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
+        adjustments.append(button('Rotate 90°',rotatePhoto,'ghost'));
+        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        controls.append(adjustments);
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
@@ -858,7 +867,7 @@ function trackingUI(){
           const note=document.createElement('p');note.className='rt-metadata';note.textContent='Amber: walls, terrain and closed hatchways. Green squares: open hatchways.';controls.append(note);
           controls.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;mapFit={sx:1,sy:1,dx:0,dy:0};openDoors=[];refreshMap();update();},'ghost'),button('Auto-align Mission Layout',()=>{openDoors=[];refreshMap(true);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():resetCalibration,'ghost'));
         }else{
-          tell('No verified mission layout is available. Use the manual guide or mark blocking terrain.');
+          tell(config.setup?'No verified mission layout is available. Mark blocking terrain.':'No verified mission layout is available. Use the manual guide or mark blocking terrain.');
           const group=document.createElement('div');group.className='rt-actions';
           group.append(button('Mark Wall',()=>{stage='wall';wallStart=null;update();}),button('Mark Objective',()=>{stage='objective';update();}),button('Undo Wall',()=>{walls.pop();repaint();update();},'ghost'),button('Undo Objective',()=>{objectives.pop();repaint();update();},'ghost'));
           controls.append(group);
@@ -1060,13 +1069,12 @@ function trackingUI(){
           hideCapturePreview();
           cameraState.textContent=signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
           connection.reportCamera(cameraState.textContent,'error');
-          tell('Refresh the camera to try again, or use the manual guide.');
+          tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':'Refresh the camera to try again, or use the manual guide.');
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
     refresh.onclick=()=>void captureCamera();
-    get('.rt-manual').textContent=config.setup?'Skip Recon Setup':'Use Manual Guide';
-    get('.rt-manual').onclick=()=>{seq++;controller?.abort();preview=null;continuation=null;config.manual();};
+    if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
     canvas.addEventListener('pointerdown',e=>{
       suppressMapClick=false;

@@ -118,6 +118,10 @@ with sync_playwright() as p:
     page.get_by_text("Use Manual Guide",exact=True).click()
     assert page.evaluate("window.manual")
     page.evaluate("reconConfig={...reconConfig,token:{},turn:0,setup:true,complete:()=>{window.setupDone=true}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text("Confirm Board Area",exact=True).wait_for()
+    assert page.locator(".rt-manual").count()==0
+    assert page.get_by_text("Rotate 90°",exact=True).is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.get_by_text("Confirm Board Area",exact=True).click()
     tap(93,73);tap(150,73)
     assert page.get_by_text('Current tabletop order',exact=True).count()==0
@@ -256,6 +260,17 @@ with sync_playwright() as p:
     page.evaluate("tagFixture([0,2,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert 'layout changed' in page.locator('.rt-status').inner_text()
+    # Compact calibration controls still perform the original actions.
+    rotate=page.get_by_role('button',name='Rotate 90°',exact=True)
+    original=page.get_by_role('button',name='Original View',exact=True)
+    assert rotate.is_visible() and original.is_visible()
+    assert abs(rotate.bounding_box()['y']-original.bounding_box()['y'])<2
+    dimensions=page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")
+    rotate.click()
+    assert page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")==dimensions[::-1]
+    original.click()
+    assert page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")==[800,650]
+    assert page.get_by_role('button',name='Original View',exact=True).count()==0
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors
     # Launch in the Scriptable mode with simulated native JPEG delivery.

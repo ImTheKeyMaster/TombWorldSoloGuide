@@ -22,7 +22,7 @@ function fixture({experimental=true,scan='ok',turn=0}={}){
   return {state,calls,...api};
 }
 (async()=>{
-  let t=fixture();assert(t.nextStepCard().includes('startTpWithoutRecon'));
+  let t=fixture();assert(!t.nextStepCard().includes('startTpWithoutRecon'));
   await t.startTurningPoint();assert.equal(t.state.turningPoint,0);assert.equal(t.calls.scan,1);assert.equal(t.calls.ready,0);
   await t.startTurningPoint({skipRecon:true});assert.equal(t.state.turningPoint,1);assert.equal(t.calls.finish,1);assert.equal(t.calls.scan,1);
   for(const scan of ['throw','missing']){

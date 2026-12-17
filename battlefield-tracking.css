@@ -25,3 +25,18 @@ html[data-experimental="off"] .recon-scan-entry,html[data-experimental="off"] [d
 
 .rt-capture-preview{display:grid;gap:8px;min-width:0}.rt-capture-preview[hidden],.rt-use-photo[hidden]{display:none!important}
 .rt-capture-preview img{display:block;width:100%;max-height:40vh;object-fit:contain;border-radius:10px;background:#07140f}
+
+/* Keep capture tools compact while preserving full-size touch targets. */
+.rt-camera{grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;column-gap:8px}
+.rt-camera-state,.rt-camera .rt-capture-preview{grid-column:1/-1}
+.rt-ap-progress[hidden]{display:none}
+.rt-camera .rt-capture-preview{order:1}
+.rt-camera .rt-camera-settings:not([open]){grid-column:auto}
+.rt-camera .rt-camera-settings summary{justify-content:center;text-align:center;gap:6px}
+.rt-camera .rt-camera-settings summary::after{content:"▸"}
+.rt-camera .rt-camera-settings[open] summary::after{content:"▾"}
+.rt-camera .rt-camera-settings[open] summary{justify-content:flex-start;text-align:left}
+.rt-camera .rt-refresh{font-size:.9rem;padding:8px}
+.rt-camera:has(.rt-camera-settings[open]) .rt-refresh{grid-column:1/-1}
+.rt-crop-actions{display:flex;gap:8px}
+.rt-crop-actions .btn{flex:1;min-width:0;font-size:.88rem;padding:8px}

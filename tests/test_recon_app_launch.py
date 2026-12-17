@@ -27,6 +27,8 @@ hook=r"""
     strategy:()=>{Object.assign(state,{turningPoint:1,phase:'strategy',strategyStage:'summary',strategyData:{viewStep:'actions',reinforcements:[],grade:0},strategyPipeline:{current:'complete',completed:['ready','initiative','event','reinforcement']}});render();},
     state:()=>({phase:state.phase,turn:state.turningPoint,players:state.playerRoster.length,npos:state.roster.length}),
     launch:()=>showReconTracking(null,true),
+    setExperimental:setExperimentalFeatures,
+    cameraEnabled:()=>reconTrackingEnabled(),
     prepareMovement:()=>{
       closeModal();
       state.phase='firefight';state.nextSide='npo';state.turningPoint=1;
@@ -86,7 +88,37 @@ try:
         page.goto(f"http://127.0.0.1:{server.server_port}/index.html",wait_until="domcontentloaded")
         page.wait_for_function("window.__reconFixture?.ready()")
         page.evaluate("__reconFixture.prepare()")
+        # Camera is default-on, only visible in Experimental, and persists per device.
+        page.evaluate("__reconFixture.setExperimental(false)")
+        page.locator("#gameMenuBtn").click()
+        assert page.locator("#cameraEnabledToggle").count()==0
+        page.keyboard.press("Escape")
+        page.evaluate("__reconFixture.setExperimental(true)")
+        page.locator("#gameMenuBtn").click()
+        toggle=page.locator("#cameraEnabledToggle")
+        assert toggle.get_attribute("aria-checked")=="true"
+        toggle.click()
+        assert toggle.get_attribute("aria-checked")=="false"
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        page.keyboard.press("Escape")
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("window.__reconFixture?.ready()")
+        page.evaluate("__reconFixture.prepare()")
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        assert page.evaluate("__reconFixture.launch()") is None
+        assert page.locator(".recon-tracking").count()==0
+        page.locator("#startTp").click()
+        page.wait_for_function("__reconFixture.state().turn===1")
+        assert page.locator(".recon-tracking").count()==0
+        page.evaluate("__reconFixture.prepare()")
+        page.keyboard.press("Escape")
+        page.locator("#gameMenuBtn").click()
+        assert toggle.get_attribute("aria-checked")=="false"
+        toggle.click()
+        assert toggle.get_attribute("aria-checked")=="true"
+        page.keyboard.press("Escape")
         # Exercise the real launch, not a mocked showReconTracking.
+        assert page.locator("#startTpWithoutRecon").count()==0
         page.locator("#startTp").click()
         page.locator(".recon-tracking").wait_for(state="visible",timeout=8000)
         assert page.locator("#modalTitle").inner_text()=="Capture Battlefield"
@@ -96,7 +128,18 @@ try:
         before=page.evaluate("__reconFixture.state()")
         page.locator("#retryReconSetup").click()
         page.locator(".recon-tracking").wait_for(state="visible")
-        page.get_by_text("Skip Recon Setup",exact=True).click()
+        assert page.get_by_text("Skip Recon Setup",exact=True).count()==0
+        # Even when the camera is unavailable, settings remain accessible.
+        connection=page.locator(".rt-camera-settings")
+        connection.locator(".rt-camera-config-status[data-state=error]").wait_for(state="visible")
+        assert connection.get_attribute("open") is not None
+        connection.get_by_role("button",name="Game Menu",exact=True).click()
+        assert page.locator("#modalTitle").inner_text()=="Game Menu"
+        toggle.click()
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        assert page.locator("#retryReconSetup").count()==0
+        toggle.click()
+        page.keyboard.press("Escape")
         assert page.evaluate("__reconFixture.state()")==before
         actor=page.evaluate("__reconFixture.prepareMovement()")
         page.evaluate("__reconFixture.confirmMove('dash')")

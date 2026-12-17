@@ -3,7 +3,10 @@
 
   const STORAGE_KEY = 'tombWorldBattleGuide.v1';
   const EXPERIMENTAL_FEATURES_KEY = 'tombWorldSolo.experimentalFeatures.v1';
-  const APP_VERSION = '10.2.10';
+  const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
+  let cameraEnabled=true;
+  try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
+  const APP_VERSION = '10.2.11';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -4025,7 +4028,7 @@ document.addEventListener('touchend',function(e){
   function nextStepCard(){
     if(state.completed) return `<section class="next-card"><span class="phase">MISSION COMPLETE</span><h2>Record the outcome</h2><p>The mission has reached its conclusion. Review the Journal or begin a new game.</p><button class="btn primary big-action" id="newGameFromPlay">Start New Game</button></section>`;
     if(state.phase==='between'){
-      return `<section class="next-card"><span class="phase">NEXT STEP</span><h2>Start Turning Point ${state.turningPoint+1}</h2><p>The Guide will ready operatives, apply mission Ready rules, determine initiative, then process current events and reinforcements.</p><button class="btn primary big-action" id="startTp">Start Next Turning Point</button>${state.turningPoint===0&&reconTrackingEnabled()?'<button class="btn ghost big-action" id="startTpWithoutRecon" type="button">Start Without Battlefield Recon</button>':''}</section>`;
+      return `<section class="next-card"><span class="phase">NEXT STEP</span><h2>Start Turning Point ${state.turningPoint+1}</h2><p>The Guide will ready operatives, apply mission Ready rules, determine initiative, then process current events and reinforcements.</p><button class="btn primary big-action" id="startTp">Start Next Turning Point</button></section>`;
     }
     if(state.phase==='strategy') return strategyCard();
     if(state.phase==='end'){
@@ -4468,7 +4471,6 @@ document.addEventListener('touchend',function(e){
     $('#dismissGradeMilestone')?.addEventListener('click',()=>{state.gradeMilestone=null;save();render();});
     $$('[data-player-operative]').forEach(button=>button.addEventListener('click',()=>showPlayerOperativeStatus(button.dataset.playerOperative)));
     $('#startTp')?.addEventListener('click',()=>void startTurningPoint());
-    $('#startTpWithoutRecon')?.addEventListener('click',()=>void startTurningPoint({skipRecon:true}));
     $$('[data-reinforcement-placement]').forEach(input=>input.addEventListener('change',()=>confirmReinforcementPlacement(input.dataset.reinforcementPlacement,input.checked)));
     $('#retryBlockedReinforcements')?.addEventListener('click',event=>{
       if(!canRetryBlockedReinforcements())return;
@@ -5211,7 +5213,7 @@ document.addEventListener('touchend',function(e){
   }
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
-  function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&Boolean(window.TombWorldReconTracking);}
+  function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
   function reconTrackingControl(){
     return reconTrackingEnabled()?'<button class="btn secondary big-action recon-scan-entry" id="startReconTracking" type="button">Scan Battlefield</button>':'';
   }
@@ -5231,6 +5233,7 @@ document.addEventListener('touchend',function(e){
     if(!host)throw Error('Capture dialog host missing');
     window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,missionNumber:mission()?.number,complete:()=>finishSetup(true),models:[...np,...pp],actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
+      settings:setup?()=>{closeModal();showGameMenu();}:null,
       manual:()=>{reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;if(setup){finishSetup();return;}if(actor)runNpoPrompt(actor,0,{},activation.questionHistory||[]);else{closeModal();render();}},
       accept:plan=>{
         if(!valid())return;
@@ -10178,7 +10181,7 @@ function showPlayerActivation(){
   }
 
   function battlefieldReconMarkup(n,kind,action){
-    if(isPvpMode()||!experimentalFeaturesEnabled())return '';
+    if(!reconTrackingEnabled())return '';
     if(reconDisplayPlan?.token===state&&reconDisplayPlan.npoId===n.id&&reconDisplayPlan.id===npoActionId(action))return '<div class="recon-frame recon-approved" data-recon-plan></div>';
     return `<div data-recon-kind="${kind}" data-recon-actor="${escapeHtml(npoName(n))}" data-recon-action="${escapeHtml(action)}"></div>`;
   }
@@ -11683,6 +11686,12 @@ function showPlayerActivation(){
             <span class="ambient-toggle-state">${TombWorldDiceSfx.isPreferenceEnabled()?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
           </button>
         </div>
+        ${experimentalFeaturesEnabled()?`<div class="ambient-toggle-row">
+          <span id="cameraEnabledLabel">Battlefield Camera</span>
+          <button class="ambient-toggle" id="cameraEnabledToggle" type="button" role="switch" aria-labelledby="cameraEnabledLabel" aria-checked="${cameraEnabled}">
+            <span class="ambient-toggle-state">${cameraEnabled?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
+          </button>
+        </div>`:''}
         ${supportsInAppVolumeControl()?`<div class="game-volume-row">
           <label for="gameVolume">Volume</label>
           <div class="game-volume-control">
@@ -11729,6 +11738,18 @@ function showPlayerActivation(){
         if(!narrationGestureRecoveryRequired)removeAudioGestureRecovery();
       }
       syncNarrationControls();
+    };
+    const cameraToggle=$('#cameraEnabledToggle');
+    if(cameraToggle)cameraToggle.onclick=()=>{
+      cameraEnabled=!cameraEnabled;
+      try{localStorage.setItem(CAMERA_PREFERENCE_KEY,String(cameraEnabled));}catch{/* Keep the current session preference. */}
+      cameraToggle.setAttribute('aria-checked',String(cameraEnabled));
+      cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
+      if(!cameraEnabled){
+        reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;
+        window.TombWorldReconTracking?.clearPreview();
+      }
+      render();
     };
     const gameVolume=$('#gameVolume');
     if(gameVolume)gameVolume.oninput=event=>{

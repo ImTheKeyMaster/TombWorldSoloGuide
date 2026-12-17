@@ -11,7 +11,7 @@ for(let y=0;y<n;y++)for(let x=0;x<n;x++){const v=Math.hypot(x-120,y-120)<7?230:3
 assert(c.detect(data,n,n).some(p=>c.distance(p,{x:120,y:120})<5));
 assert.equal(c.detect(new Uint8ClampedArray(n*n*4),n,n).length,0);
 const app=fs.readFileSync('app.js','utf8');
-assert(app.includes("if(isPvpMode()||!experimentalFeaturesEnabled())return '';"));
+assert(app.includes("if(!reconTrackingEnabled())return '';"));
 assert.equal((app.match(/battlefieldReconMarkup\(n,'move',displayAction\)/g)||[]).length,2);
 assert(app.includes("battlefieldReconMarkup(n,'attack',decision.action)"));
 const version=app.match(/const APP_VERSION = '([^']+)'/)[1];
