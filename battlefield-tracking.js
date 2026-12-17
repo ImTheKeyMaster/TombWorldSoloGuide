@@ -716,14 +716,14 @@ function trackingUI(){
   const core=trackingCore(),calibration=calibrationCore(),maps=mapCore(),snapping=snapCore();
   let session=null,preview=null,continuation=null;
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  function draw(canvas,frame,positions,models,board,walls,objectives,plan,showLabels,nextPlan=null,projected=false){
+  function draw(canvas,frame,positions,models,board,walls,objectives,plan,showLabels,nextPlan=null,projected=false,selectedKey=null){
     const ctx=canvas.getContext('2d');
     canvas.width=frame.width;canvas.height=frame.height;ctx.drawImage(frame,0,0);
     const ring=(p,color,r=11,dash=false)=>{ctx.save();ctx.setLineDash(dash?[5,4]:[]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.stroke();ctx.restore();};
     const line=(a,b,c,dash=false,arrow=false)=>{ctx.save();ctx.setLineDash(dash?[7,5]:[]);ctx.strokeStyle='#06100c';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.strokeStyle=c;ctx.lineWidth=3;ctx.stroke();ctx.setLineDash([]);if(arrow){const t=Math.atan2(b.y-a.y,b.x-a.x);ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x-12*Math.cos(t-.5),b.y-12*Math.sin(t-.5));ctx.lineTo(b.x-12*Math.cos(t+.5),b.y-12*Math.sin(t+.5));ctx.fill();}ctx.restore();};
     if(board&&showLabels){ctx.strokeStyle='#81b8ae';ctx.lineWidth=2;ctx.strokeRect(board.x0,board.y0,board.x1-board.x0,board.y1-board.y0);}
     if(showLabels){walls.forEach(([a,b])=>line(a,b,'#f0c66a'));objectives.forEach(p=>ring(p,'#f0c66a',8,true));}
-    if(showLabels)models.forEach((m,i)=>{const p=positions[m.key];if(!p)return;const c=m.side==='npo'?'#76f5a8':'#91caff';const radius=Math.max(5,p.r||10);ring(p,c,radius+1);ctx.font='bold 11px system-ui';ctx.fillStyle='#06100c';ctx.fillRect(p.x-9,p.y-radius-10,19,13);ctx.fillStyle=c;ctx.textAlign='center';ctx.fillText(String(i+1),p.x,p.y-radius);});
+    if(showLabels)models.forEach((m,i)=>{const p=positions[m.key];if(!p)return;const c=m.side==='npo'?'#76f5a8':'#91caff';const radius=Math.max(5,p.r||10);ring(p,c,radius+1);if(m.key===selectedKey)ring(p,'#f0c66a',radius+5,true);ctx.font='bold 11px system-ui';ctx.fillStyle='#06100c';ctx.fillRect(p.x-9,p.y-radius-10,19,13);ctx.fillStyle=c;ctx.textAlign='center';ctx.fillText(String(i+1),p.x,p.y-radius);});
     if(plan){
       const origin=positions[plan.actor];
       if(origin){
@@ -778,6 +778,35 @@ function trackingUI(){
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
+    // The numbered portrait is the current identification prompt. Previous
+    // and next let the player skip an unclear model or revisit an assignment.
+    const identity=document.createElement('div');identity.className='rt-identify';identity.hidden=true;
+    identity.setAttribute('role','group');identity.setAttribute('aria-label','Miniature to identify');
+    identity.innerHTML='<div class="rt-identify-portrait"><img alt="" hidden><span>No portrait</span></div><div class="rt-identify-info"><strong class="rt-identify-name" aria-live="polite"></strong><div class="rt-identify-footer"><span class="rt-identify-progress" role="status"></span><div class="rt-identify-nav"><button type="button" class="btn ghost rt-prev-model" aria-label="Previous miniature" title="Previous miniature">‹</button><button type="button" class="btn ghost rt-next-model" aria-label="Next miniature" title="Next miniature">›</button></div></div></div>';
+    status.before(identity);
+    const portrait=identity.querySelector('img'),portraitFallback=identity.querySelector('.rt-identify-portrait span'),identityName=identity.querySelector('.rt-identify-name'),identityProgress=identity.querySelector('.rt-identify-progress'),prevModel=identity.querySelector('.rt-prev-model'),nextModel=identity.querySelector('.rt-next-model');
+    portrait.onerror=()=>{portrait.hidden=true;portraitFallback.hidden=false;};
+    function selectAdjacentModel(step){
+      const index=models.findIndex(m=>m.key===selected),next=models[index+step];
+      if(stage!=='identify'||!next)return;
+      selected=next.key;update();
+    }
+    prevModel.onclick=()=>selectAdjacentModel(-1);nextModel.onclick=()=>selectAdjacentModel(1);
+    function showIdentity(current,missing){
+      if(!current){identity.hidden=true;return;}
+      const index=models.indexOf(current);
+      identity.hidden=false;identity.dataset.modelKey=current.key;
+      identityName.textContent=(index+1)+'. '+current.name;
+      identityProgress.textContent=(models.length-missing.length)+'/'+models.length+' identified';
+      prevModel.disabled=index<=0;nextModel.disabled=index>=models.length-1;
+      identity.querySelector('.rt-identify-nav').hidden=models.length<=1;
+      if(current.portrait){
+        if(portrait.getAttribute('src')!==current.portrait){
+          portraitFallback.hidden=true;portrait.hidden=false;
+          portrait.alt=current.name;portrait.src=current.portrait;
+        }else portrait.alt=current.name;
+      }else{portrait.removeAttribute('src');portrait.hidden=true;portraitFallback.hidden=false;}
+    }
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
     const tracking=get('.recon-tracking'),cameraTools=get('.rt-camera'),photoFrame=get('.recon-frame');
     const connection=window.TombWorldCamera.settings(cameraTools,()=>void captureCamera());
@@ -850,7 +879,7 @@ function trackingUI(){
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
       if(!frame)return;
-      draw(canvas,frame,positions,models,board,stage==='identify'&&mapLayout?[]:walls,stage==='identify'&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused);
+      draw(canvas,frame,positions,models,board,stage==='identify'&&mapLayout?[]:walls,stage==='identify'&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,stage==='identify'?selected:null);
       if(mapLayout&&stage==='terrain'){
         const c=canvas.getContext('2d');c.font='bold 11px system-ui';c.textAlign='center';
         for(const p of mapLayout.terrain){c.strokeStyle='#eacb83';c.lineWidth=1.3;c.setLineDash([3,3]);c.beginPath();c.arc(p.x,p.y,Math.max(5,p.r*.65),0,Math.PI*2);c.stroke();}c.setLineDash([]);
@@ -886,6 +915,7 @@ function trackingUI(){
     function update(){
       const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
+      identity.hidden=stage!=='identify';
       if(stage==='crop'){
         tell('Adjust the frame to fit the playable area.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
@@ -897,10 +927,8 @@ function trackingUI(){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
         const current=models.find(m=>m.key===selected);
-        tell(missing.length?`${models.length-missing.length} of ${models.length} identified. Tap ${current?.name||'the selected operative'} on the photo.`:'All operatives located. Verify the markers, then continue.');
-        const select=document.createElement('select');select.setAttribute('aria-label','Operative to identify');
-        models.forEach((m,i)=>{const o=document.createElement('option');o.value=m.key;o.textContent=`${i+1}. ${m.name}${positions[m.key]?' ✓':' •'}`;select.append(o);});select.value=selected;
-        select.onchange=()=>{selected=select.value;update();};controls.append(select);
+        showIdentity(current,missing);
+        tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':'Tap this miniature on the photo.');
         if(current&&!current.base){const label=document.createElement('label');label.className='rt-metadata';label.textContent='Base diameter (mm)';const input=document.createElement('input');input.type='number';input.min='10';input.max='100';input.placeholder='e.g. 32';input.onchange=()=>{const v=Number(input.value);if(v>=10&&v<=100){current.base=v;update();}};label.append(input);controls.append(label);}
         if(!missing.length)controls.append(button('Confirm Operative Positions',()=>{if(mapped)assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
@@ -1096,7 +1124,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);work.hidden=true;hideCapturePreview();
+      setPlanLayout(false);identity.hidden=true;work.hidden=true;hideCapturePreview();
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1183,9 +1211,10 @@ function trackingUI(){
         const blocked=q=>mapped&&snapping.terrainBlocked(q,r,walls,mapLayout?.terrain||[]);
         const hit=snapping.snap(data,frame.width,frame.height,p,r,blocked);
         if(!hit){tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
-        if(Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||r))*.75))){tell('That miniature is already assigned. Select a different model.');return;}
+        if(Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||r))*.75))){tell('That miniature is already identified. Use the arrows to revisit it.');return;}
         positions[selected]={x:hit.x,y:hit.y,r:hit.r,template:core.patch(data,frame.width,frame.height,hit,hit.r)};
-        selected=models.find(m=>!positions[m.key])?.key||selected;update();
+        const index=models.indexOf(m);
+        selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;update();
       }else if(stage==='terrain'&&mapLayout){const door=mapLayout.doors.reduce((best,d)=>core.dist(d,p)<12&&(!best||core.dist(d,p)<core.dist(best,p))?d:best,null);if(door){openDoors=door.open?openDoors.filter(id=>id!==door.id):[...openDoors,door.id];refreshMap();update();}}
       else if(stage==='wall'){if(!wallStart){wallStart=p;update();}else{if(core.dist(wallStart,p)<4)return;walls.push([wallStart,p]);mapped=false;wallStart=null;stage='terrain';update();}}
       else if(stage==='objective'){objectives.push(p);stage='terrain';update();}

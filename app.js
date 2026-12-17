@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.14';
+  const APP_VERSION = '10.2.15';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5256,9 +5256,12 @@ document.addEventListener('touchend',function(e){
     const np=activeNpos().map(n=>{
       const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
-      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),base:Number(n.baseSize||d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.min(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
+      const portrait=experimentalNecronPortraitImage(n);
+      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(n.baseSize||d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.min(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
-    const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),base:Number(playerDefinition(id)?.baseSize)||null,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
+    const team=selectedPlayerTeamName().toLowerCase();
+    const playerPortrait=id=>team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
+    const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),portrait:playerPortrait(id),base:Number(playerDefinition(id)?.baseSize)||null,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
     const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&state.activationNumber===activationNumber&&modal.open&&(measurement?measurement.valid():setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
     const finishSetup=(captured=false)=>{if(!valid())return;reconSetupFinishedFor=state;if(captured){reconCaptureCompletedFor=state;reconLaunchError='';}closeModal();if(phase==='between')void startTurningPoint({skipRecon:true});else render();};
     let accepted=false;

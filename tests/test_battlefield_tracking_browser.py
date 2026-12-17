@@ -30,7 +30,12 @@ with sync_playwright() as p:
     # Simulate the same-origin camera bridge. No upload input is used.
     page.evaluate("""data => {window.cameraFrame=Uint8Array.from(atob(data), c=>c.charCodeAt(0));window.captureCount=0;window.fetch=async url=>{if(url!=='./api/camera/frame')throw Error('Unexpected request');captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""",base64.b64encode(image()).decode())
     page.evaluate("() => {window.overlayLabels=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){overlayLabels.push(String(text));return original.call(this,text,...args)};}")
-    page.evaluate("""window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:p=>{window.accepted=p}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)""")
+    page.evaluate("""window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:p=>{window.accepted=p}}""")
+    # Use the same existing reference assets as the app, not generated artwork.
+    portraits=['data:image/webp;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/NecronActivation/canoptek-tomb-crawler-1.webp').read_bytes()).decode(),
+               'data:image/png;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/Deathwatch/Deathwatch_gunner.png').read_bytes()).decode()]
+    page.evaluate("(portraits)=>reconConfig.models.forEach((m,i)=>m.portrait=portraits[i])",portraits)
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert page.evaluate("captureCount>=3")
@@ -87,20 +92,68 @@ with sync_playwright() as p:
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     page.get_by_text("Confirm Board Area",exact=True).click()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
+    # Exercise the identification screen inside the actual production dialog.
+    page.evaluate("""() => {
+        const host=document.querySelector('#host'),dialog=document.createElement('dialog');
+        dialog.id='modal';dialog.className='modal';
+        dialog.innerHTML='<div id="modalBody"><div class="modal-inner"><h2 id="modalTitle">Battlefield Recon</h2></div></div>';
+        document.body.append(dialog);dialog.querySelector('.modal-inner').append(host);dialog.showModal();
+        document.documentElement.dataset.ui='tomb';
+    }""")
+    identity=page.locator('.rt-identify')
+    progress=identity.locator('.rt-identify-progress')
+    portrait=identity.locator('img')
+    prev=identity.get_by_role('button',name='Previous miniature')
+    next_model=identity.get_by_role('button',name='Next miniature')
+    assert identity.is_visible() and progress.inner_text()=='0/2 identified'
+    assert page.locator('select[aria-label="Operative to identify"]').count()==0
+    page.wait_for_function("document.querySelector('.rt-identify img').naturalWidth>0")
+    assert portrait.get_attribute('alt')=='Warrior'
+    assert prev.is_disabled()
+    next_model.click()
+    assert identity.get_attribute('data-model-key')=='p:b' and next_model.is_disabled()
+    assert portrait.get_attribute('src')==portraits[1]
+    assert progress.inner_text()=='0/2 identified'
+    prev.click()
+    assert portrait.get_attribute('src')==portraits[0]
+    for height in [844,740]:
+        page.set_viewport_size({"width":390,"height":height})
+        assert page.evaluate("""()=>{
+            const box=q=>document.querySelector(q).getBoundingClientRect();
+            const portrait=box('.rt-identify-portrait'),photo=box('.recon-frame'),manual=box('.rt-manual');
+            return portrait.height>=80&&portrait.bottom<=photo.top&&photo.width>260&&photo.bottom<=manual.top&&manual.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth;
+        }"""), page.locator('#modal').bounding_box()
+    page.set_viewport_size({"width":390,"height":844})
     # Blank floor and a near-base miss must leave the selection unchanged.
     for x,y in [(35,35),(105,73)]:
         tap(x,y)
         assert 'No miniature detected' in page.locator('.rt-status').inner_text()
-        assert page.locator('select[aria-label="Operative to identify"]').input_value()=='n:a'
+        assert page.locator('.rt-identify').get_attribute('data-model-key')=='n:a'
         assert page.get_by_text('Confirm Operative Positions',exact=True).count()==0
     # Tap off-centre but within the actual base; rendered ring must fit the base.
     page.evaluate("() => {window.rings=[];const arc=CanvasRenderingContext2D.prototype.arc;CanvasRenderingContext2D.prototype.arc=function(x,y,r,...args){rings.push([x,y,r]);return arc.call(this,x,y,r,...args)};}")
     # Use actual touchscreen input, not a simulated mouse click.
     b=canvas.bounding_box()
     canvas.tap(position={"x":b["width"]*97/300,"y":b["height"]*75/300})
-    assert page.locator('select[aria-label="Operative to identify"]').input_value()=='p:b'
+    assert page.locator('.rt-identify').get_attribute('data-model-key')=='p:b'
     assert page.evaluate("rings.some(([x,y,r])=>Math.abs(x-186)<3&&Math.abs(y-107)<3&&r>=15&&r<=21)")
+    assert progress.inner_text()=='1/2 identified'
+    assert portrait.get_attribute('src')==portraits[1]
+    tap(93,73)
+    assert 'already identified' in page.locator('.rt-status').inner_text()
+    assert progress.inner_text()=='1/2 identified'
+    prev.click()
+    assert identity.get_attribute('data-model-key')=='n:a'
+    assert 'correct this miniature' in page.locator('.rt-status').inner_text()
+    next_model.click()
     tap(150,73)
+    assert progress.inner_text()=='2/2 identified'
+    prev.click()
+    tap(93,73)
+    assert progress.inner_text()=='2/2 identified'
+    assert page.get_by_text("Confirm Operative Positions",exact=True).is_visible()
+    # Return the host to the original fixture before the remaining workflow tests.
+    page.evaluate("()=>{const dialog=document.querySelector('#modal');dialog.close();document.body.append(document.querySelector('#host'));dialog.remove();delete document.documentElement.dataset.ui;}")
     page.get_by_text("Confirm Operative Positions",exact=True).click()
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
@@ -127,7 +180,8 @@ with sync_playwright() as p:
     assert page.locator('.rt-tactical-details').get_attribute('open') is None
     assert 'Tactical Intent' in page.locator('.rt-tactical-details').text_content()
     page.get_by_text("Review / Correct Models",exact=True).click()
-    assert page.locator('select[aria-label="Operative to identify"]').count()==1
+    assert page.locator('.rt-identify').is_visible()
+    assert page.locator('select[aria-label="Operative to identify"]').count()==0
     for name in ["Review Mission Layout","Adjust Board Crop","Clear Selected Marker"]:
         assert page.get_by_text(name,exact=True).count()==0
     page.get_by_text("Confirm Operative Positions",exact=True).click()
@@ -136,12 +190,14 @@ with sync_playwright() as p:
     assert page.get_by_text("Resolve Shoot",exact=True).is_enabled()
     page.get_by_text("Use Manual Guide",exact=True).click()
     assert page.evaluate("window.manual")
-    page.evaluate("reconConfig={...reconConfig,token:{},turn:0,setup:true,complete:()=>{window.setupDone=true}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.evaluate("reconConfig={...reconConfig,token:{},turn:0,setup:true,models:reconConfig.models.map(m=>({...m,portrait:''})),complete:()=>{window.setupDone=true}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).wait_for()
     assert page.locator(".rt-manual").count()==0
     assert page.get_by_text("Rotate 90°",exact=True).is_visible()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.get_by_text("Confirm Board Area",exact=True).click()
+    assert page.locator('.rt-identify-portrait span').is_visible()
+    assert not page.locator('.rt-identify-portrait img').is_visible()
     tap(93,73);tap(150,73)
     assert page.get_by_text('Current tabletop order',exact=True).count()==0
     page.get_by_text("Confirm Operative Positions",exact=True).click()
@@ -190,7 +246,8 @@ with sync_playwright() as p:
     assert page.get_by_text("Adjust mission alignment",exact=True).count()==0
     assert page.get_by_text("← Left",exact=True).count()==0
     page.get_by_text('Confirm Mission Layout',exact=True).click()
-    assert page.locator('select[aria-label="Operative to identify"]').count()==1
+    assert page.locator('.rt-identify').is_visible()
+    assert page.locator('select[aria-label="Operative to identify"]').count()==0
     # A blocked assessment must explain its cause and allow direct roster correction.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actionOrder:()=>['Overcharge']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
@@ -201,7 +258,8 @@ with sync_playwright() as p:
     assert "Overcharge requires a tabletop rules check" in page.locator(".rt-plan").inner_text()
     assert page.get_by_text("Resolve Shoot",exact=True).count()==0
     page.get_by_text("Review Operative Positions",exact=True).click()
-    assert page.locator('select[aria-label="Operative to identify"]').count()==1
+    assert page.locator('.rt-identify').is_visible()
+    assert page.locator('select[aria-label="Operative to identify"]').count()==0
     # A skipped higher-priority Charge must not require a separate checkbox.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actorKey:null,actionOrder:(m,c,planned=[])=>[...(m.ap===2?['Charge']:[]),'Reposition','Dash'].filter(x=>!planned.includes(x.toLowerCase())),models:reconConfig.models.map(m=>m.side==='npo'?{...m,canShoot:false,focus:'fight',move:2,ap:2}:m)};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
