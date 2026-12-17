@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.20
+# Tomb World Battle Guide v10.2.21
+
+## v10.2.21
+
+- Experimental initial camera setup: Live Preview uses sequential camera snapshots at up to two updates per second for positioning, then Capture Board stops preview and acquires a stable full-resolution still. Preview stops when leaving setup, backgrounding the app, or after two minutes; standard in-game Refresh Camera behavior is unchanged. No relay update required.
 
 ## v10.2.20
 

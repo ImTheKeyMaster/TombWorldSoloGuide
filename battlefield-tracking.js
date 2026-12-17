@@ -963,7 +963,9 @@ function trackingUI(){
     const connection=window.TombWorldCamera.settings(cameraTools,()=>void captureCamera());
     const resolution=document.createElement('p');resolution.className='rt-camera-resolution';resolution.hidden=true;
     connection.querySelector('.rt-camera-config-status')?.after(resolution);
-    let sourceResolution='';
+    let sourceResolution='',positioning=null;
+    const canPosition=()=>config.setup&&['crop','terrain','identify'].includes(stage)&&!Object.keys(positions).length;
+    function setRefreshAction(label,primary=false){refresh.textContent=label;refresh.classList.toggle('primary',primary);refresh.classList.toggle('secondary',!primary);}
     function reportResolution(){
       resolution.hidden=!sourceResolution;
       const detail=frame?detailFor(frame):null;
@@ -992,7 +994,7 @@ function trackingUI(){
       placeConnection();
       return true;
     }
-    function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;dragging=null;hideLoupe();}
+    function cancelCapture(){seq++;positioning=null;controller?.abort();preview=null;continuation=null;dragging=null;hideLoupe();}
     if(config.setup&&config.settings){
       const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';
       menu.onclick=()=>{cancelCapture();config.settings();};
@@ -1154,6 +1156,7 @@ function trackingUI(){
     }
     function update(){
       hideLoupe();
+      setRefreshAction(canPosition()?'Live Preview':'Refresh Camera');
       const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
@@ -1391,11 +1394,69 @@ function trackingUI(){
       resetCalibration(automatic);
     }
     let controller=null;
+    async function startPositioningPreview(){
+      if(!canPosition()||!live()||document.hidden||positioning||refresh.disabled)return;
+      const ticket=++seq;controller?.abort();controller=new AbortController();
+      const request=controller,signal=request.signal,run={capture:false,paused:false};positioning=run;
+      const current=()=>ticket===seq&&live()&&tracking.isConnected;
+      // No continuous video connection: request one JPEG at a time over the
+      // existing camera path, capped at two updates per second. Stop on
+      // backgrounding or after two minutes so a forgotten preview stays idle.
+      const pause=()=>{run.paused=true;request.abort();};
+      const visibility=()=>{if(document.hidden)pause();};
+      const limit=setTimeout(pause,120000),dialog=host.closest('dialog');
+      document.addEventListener('visibilitychange',visibility);
+      window.addEventListener('pagehide',pause);dialog?.addEventListener('close',pause);
+      setPlanLayout(false);stage='positioning';pendingPlacement=null;dragging=null;hideLoupe();
+      identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
+      if(raw)showCapturePreview(thumbnail(raw));
+      setRefreshAction('Capture Board',true);
+      cameraState.textContent='Connecting live preview…';
+      connection.reportCamera('Connecting live positioning preview…','busy');
+      tell('Position the camera, then tap Capture Board.');
+      let error=null,received=false;
+      try{
+        while(current()&&!run.capture&&!signal.aborted&&!document.hidden){
+          const started=performance.now(),frameTimeout=setTimeout(()=>{run.timedOut=true;request.abort();},window.TombWorldCamera.isWebRTC?.()?30000:12000);
+          let photo;try{photo=await window.TombWorldCamera.frame(signal,720);}finally{clearTimeout(frameTimeout);}
+          if(!current()||signal.aborted||run.capture)break;
+          showCapturePreview(thumbnail(photo));
+          if(!received){
+            received=true;cameraState.textContent='Camera connected · Live preview';
+            connection.reportCamera('Live positioning preview.','success');
+          }
+          // Wait only after the in-flight request completes; never queue
+          // overlapping requests or force the relay to reconnect on capture.
+          const remaining=500-(performance.now()-started);
+          if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
+        }
+      }catch(e){if(!signal.aborted)error=e;}
+      finally{
+        clearTimeout(limit);
+        document.removeEventListener('visibilitychange',visibility);
+        window.removeEventListener('pagehide',pause);dialog?.removeEventListener('close',pause);
+        if(positioning===run)positioning=null;
+      }
+      if(!current())return;
+      if(run.timedOut&&!run.paused)error=Error('Live preview timed out. Check the camera connection.');
+      if(run.capture&&!signal.aborted&&!error&&!document.hidden){
+        void captureCamera();return;
+      }
+      refresh.disabled=false;
+      if(error&&!run.paused){
+        stage='photo';hideCapturePreview();setRefreshAction('Refresh Camera');
+        cameraState.textContent=error.message;connection.reportCamera(cameraState.textContent,'error');
+        tell('Refresh the camera to try again.');return;
+      }
+      stage='preview-paused';setRefreshAction('Capture Board',true);
+      cameraState.textContent='Live preview paused';connection.reportCamera('Live preview paused. Camera idle.','idle');
+      tell('Tap Capture Board to capture a fresh image.');
+    }
     async function captureCamera(){
       if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
-      const ticket=++seq;controller?.abort();controller=new AbortController();
+      const ticket=++seq;positioning=null;controller?.abort();controller=new AbortController();
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
-      refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
+      setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
       setPlanLayout(false);pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
       try{
@@ -1436,7 +1497,13 @@ function trackingUI(){
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
-    refresh.onclick=()=>void captureCamera();
+    refresh.onclick=()=>{
+      if(positioning){
+        positioning.capture=true;refresh.disabled=true;
+        cameraState.textContent='Preparing stable capture…';
+      }else if(canPosition())void startPositioningPreview();
+      else void captureCamera();
+    };
     if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}
     canvas.addEventListener('pointerdown',e=>{
