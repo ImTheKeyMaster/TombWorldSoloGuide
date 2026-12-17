@@ -505,6 +505,7 @@ with sync_playwright() as p:
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert '4 AprilTags detected' in page.locator('.rt-camera-state').inner_text()
+    assert page.get_by_text('Live Preview',exact=True).is_visible()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
     page.get_by_text('Confirm Operative Positions',exact=True).click()
     page.locator('.rt-check input').check()
@@ -696,9 +697,10 @@ with sync_playwright() as p:
     stability.add_script_tag(path=str(ROOT/"camera-feed.js"))
     stability.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
     stability.evaluate("""()=>{
-        window.mode='exposure';window.samples=0;
-        TombWorldCamera.frame=async()=>{
-            samples++;
+        window.mode='exposure';window.samples=0;window.requestSizes=[];window.activeFrames=0;window.maxActiveFrames=0;
+        TombWorldCamera.frame=async(signal,maxSize)=>{
+            samples++;requestSizes.push(maxSize);activeFrames++;maxActiveFrames=Math.max(maxActiveFrames,activeFrames);
+            await new Promise(r=>setTimeout(r,50));activeFrames--;
             if(mode==='failure'&&samples>1)throw Error('Camera unreachable');
             const c=document.createElement('canvas');c.width=640;c.height=480;
             const ctx=c.getContext('2d'),delta=mode==='exposure'&&samples%2?18:0;
@@ -717,10 +719,50 @@ with sync_playwright() as p:
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert stability.locator('.rt-capture-preview').is_hidden()
     assert stability.evaluate('samples===3')
-    stability.evaluate("mode='moving';samples=0")
-    stability.locator('.rt-refresh').click()
+    # Initial setup has a live preview instead of repeated one-shot refreshes.
+    assert stability.get_by_text('Live Preview',exact=True).is_visible()
+    stability.evaluate("mode='moving';samples=0;requestSizes=[]")
+    stability.get_by_text('Live Preview',exact=True).tap()
+    stability.get_by_text('Capture Board',exact=True).wait_for()
+    stability.wait_for_function("samples>=2&&activeFrames===0")
+    first=stability.locator('.rt-capture-preview img').get_attribute('src')
+    stability.wait_for_function("samples>=5&&activeFrames===0")
+    assert stability.locator('.rt-capture-preview img').get_attribute('src')!=first
+    assert stability.locator('.rt-work').is_hidden()
+    assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
+    assert stability.get_by_text('Confirm Board Area',exact=True).is_hidden()
+    assert stability.evaluate("requestSizes.every(n=>n===720)&&maxActiveFrames===1")
+    # Backgrounding must pause capture and leave the Relay idle.
+    stability.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
+    stability.wait_for_function("document.querySelector('.rt-camera-state').textContent==='Live preview paused'")
+    before=stability.evaluate('samples')
+    stability.wait_for_timeout(900)
+    assert stability.evaluate('samples')==before
+    stability.evaluate("delete document.hidden;mode='exposure';requestSizes=[]")
+    stability.get_by_text('Capture Board',exact=True).tap()
+    stability.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)&&maxActiveFrames===1")
+    before=stability.evaluate('samples')
+    stability.wait_for_timeout(900)
+    assert stability.evaluate('samples')==before
+    # Exercise the two-minute idle limit without a two-minute test delay.
+    stability.evaluate("window.realTimeout=window.setTimeout;window.setTimeout=(fn,ms,...args)=>realTimeout(fn,ms===120000?900:ms,...args)")
+    stability.get_by_text('Live Preview',exact=True).tap()
+    stability.wait_for_function("document.querySelector('.rt-camera-state').textContent==='Live preview paused'")
+    stability.evaluate("window.setTimeout=realTimeout;requestSizes=[]")
+    count=stability.evaluate('samples')
+    stability.wait_for_timeout(600)
+    assert stability.evaluate('samples')==count
+    stability.get_by_text('Capture Board',exact=True).tap()
+    stability.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)")
+    # A still-moving board must not be auto-confirmed when stopping preview.
+    stability.evaluate("mode='moving';samples=0;requestSizes=[]")
+    stability.get_by_text('Live Preview',exact=True).tap()
+    stability.wait_for_function("samples>=3")
+    stability.get_by_text('Capture Board',exact=True).tap()
     stability.get_by_text('Use This Photo',exact=True).wait_for(timeout=15000)
-    assert stability.evaluate('samples===12')
+    assert stability.evaluate("requestSizes.filter(n=>n===1920).length===12&&requestSizes.filter(n=>n===720).length>=3&&maxActiveFrames===1")
     assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
     assert stability.locator('.rt-work').is_hidden()
     assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")
@@ -742,6 +784,16 @@ with sync_playwright() as p:
     assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
     assert stability.locator('.rt-capture-preview').is_hidden()
     assert stability.locator('.rt-work').is_hidden()
+    # Reopening or leaving the setup host must not keep polling the camera.
+    stability.evaluate("mode='exposure';samples=0")
+    stability.get_by_text('Refresh Camera',exact=True).tap()
+    stability.get_by_text('Confirm Board Area',exact=True).wait_for()
+    stability.get_by_text('Live Preview',exact=True).tap()
+    stability.wait_for_function("samples>=5&&activeFrames===0")
+    stability.evaluate("document.querySelector('#host').replaceChildren()")
+    stopped=stability.evaluate('samples')
+    stability.wait_for_timeout(1100)
+    assert stability.evaluate('samples')==stopped
     assert not errors,errors
     browser.close()
 print("Tactical scan browser workflow passed.")
