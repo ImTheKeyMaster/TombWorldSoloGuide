@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.11
+# Tomb World Battle Guide v10.2.12
+
+## v10.2.12
+
+- Experimental Recon: keep the camera preview and confirmed battlefield display directly below Refresh Camera, before an expanded Camera Connection panel. The collapsed connection control remains beside Refresh Camera. Camera resolution, tracking, Standard mode and Windows relay behavior are unchanged.
 
 ## v10.2.11
 
