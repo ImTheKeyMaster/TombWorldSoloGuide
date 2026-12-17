@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.18
+# Tomb World Battle Guide v10.2.19
+
+## v10.2.19
+
+- Experimental Recon: lock connected walls before editing floating walls, scatter, and hatchway states. Larger touch targets help select individual terrain; a missed drag cannot move the locked mission layout. Unlock to fine-tune the overall fit.
 
 ## v10.2.18
 
