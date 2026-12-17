@@ -120,6 +120,7 @@
       await new Promise((resolve,reject)=>{im.onload=resolve;im.onerror=()=>reject(Error('Camera image could not be decoded.'));im.src=url;});
       const factor=Math.min(1,maxSize/Math.max(im.naturalWidth,im.naturalHeight));
       const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(im.naturalWidth*factor));canvas.height=Math.max(1,Math.round(im.naturalHeight*factor));
+      canvas.sourceWidth=im.naturalWidth;canvas.sourceHeight=im.naturalHeight;
       canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
       return canvas;
     }finally{URL.revokeObjectURL(url);}

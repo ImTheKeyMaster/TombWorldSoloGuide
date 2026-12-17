@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.15
+# Tomb World Battle Guide v10.2.16
+
+## v10.2.16
+
+- Experimental Recon: preserve camera detail in the aligned board display (up to 1200 × 880 pixels, depending on the actual source and crop), with the existing 600 × 440 tracking grid and unchanged camera request count. Camera Connection reports incoming image and displayed pixel dimensions. Standard and Windows Relay are unchanged.
 
 ## v10.2.15
 

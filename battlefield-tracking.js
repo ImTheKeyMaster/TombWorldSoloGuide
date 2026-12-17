@@ -715,10 +715,31 @@ function snapCore(){
 function trackingUI(){
   const core=trackingCore(),calibration=calibrationCore(),maps=mapCore(),snapping=snapCore();
   let session=null,preview=null,continuation=null;
+  // Keep tracking and tactical coordinates on the established 600 × 440
+  // grid, while retaining a sharper, aligned photograph when the source allows.
+  const detailFrames=new WeakMap();
+  const detailFor=frame=>detailFrames.get(frame)||frame;
+  const detailScale=(w,h,bw,bh)=>Math.max(1,Math.min(2,Math.floor(4*Math.min(w/bw,h/bh))/4));
+  function resized(source,w,h){
+    const out=document.createElement('canvas');out.width=w;out.height=h;
+    out.getContext('2d').drawImage(source,0,0,w,h);return out;
+  }
+  function rectified(data,w,h,q,width,height,pad){
+    const out=document.createElement('canvas');out.width=width+2*pad;out.height=height+2*pad;
+    const ctx=out.getContext('2d'),im=ctx.createImageData(out.width,out.height);
+    im.data.set(calibration.warp(data,w,h,q,out.width,out.height,pad));ctx.putImageData(im,0,0);return out;
+  }
+  function rotatedPhoto(source){
+    const out=document.createElement('canvas');out.width=source.height;out.height=source.width;
+    const ctx=out.getContext('2d');ctx.translate(out.width,0);ctx.rotate(Math.PI/2);ctx.drawImage(source,0,0);return out;
+  }
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function draw(canvas,frame,positions,models,board,walls,objectives,plan,showLabels,nextPlan=null,projected=false,selectedKey=null){
     const ctx=canvas.getContext('2d');
-    canvas.width=frame.width;canvas.height=frame.height;ctx.drawImage(frame,0,0);
+    const detail=detailFor(frame);
+    canvas.width=detail.width;canvas.height=detail.height;
+    ctx.setTransform(canvas.width/frame.width,0,0,canvas.height/frame.height,0,0);
+    ctx.drawImage(detail,0,0,frame.width,frame.height);
     const ring=(p,color,r=11,dash=false)=>{ctx.save();ctx.setLineDash(dash?[5,4]:[]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.stroke();ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.stroke();ctx.restore();};
     const line=(a,b,c,dash=false,arrow=false)=>{ctx.save();ctx.setLineDash(dash?[7,5]:[]);ctx.strokeStyle='#06100c';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.strokeStyle=c;ctx.lineWidth=3;ctx.stroke();ctx.setLineDash([]);if(arrow){const t=Math.atan2(b.y-a.y,b.x-a.x);ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(b.x,b.y);ctx.lineTo(b.x-12*Math.cos(t-.5),b.y-12*Math.sin(t-.5));ctx.lineTo(b.x-12*Math.cos(t+.5),b.y-12*Math.sin(t+.5));ctx.fill();}ctx.restore();};
     if(board&&showLabels){ctx.strokeStyle='#81b8ae';ctx.lineWidth=2;ctx.strokeRect(board.x0,board.y0,board.x1-board.x0,board.y1-board.y0);}
@@ -732,7 +753,7 @@ function trackingUI(){
         const tag=(p,text,color,radius=13)=>{
           ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='left';ctx.textBaseline='middle';
           const w=ctx.measureText(text).width+12,h=19;
-          const candidates=[[p.x-w/2,p.y-radius-h-4],[p.x-w/2,p.y+radius+4],[p.x+radius+5,p.y-h/2],[p.x-radius-w-5,p.y-h/2]].map(([x,y])=>({x:Math.max(2,Math.min(canvas.width-w-2,x)),y:Math.max(2,Math.min(canvas.height-h-2,y)),w,h}));
+          const candidates=[[p.x-w/2,p.y-radius-h-4],[p.x-w/2,p.y+radius+4],[p.x+radius+5,p.y-h/2],[p.x-radius-w-5,p.y-h/2]].map(([x,y])=>({x:Math.max(2,Math.min(frame.width-w-2,x)),y:Math.max(2,Math.min(frame.height-h-2,y)),w,h}));
           const overlaps=(a,b)=>a.x<b.x+b.w+3&&a.x+a.w+3>b.x&&a.y<b.y+b.h+3&&a.y+a.h+3>b.y;
           const rect=candidates.find(c=>labels.every(l=>!overlaps(c,l)))||candidates[0];labels.push(rect);
           ctx.fillStyle='#06100c';ctx.fillRect(rect.x,rect.y,w,h);ctx.strokeStyle=color;ctx.lineWidth=1;ctx.strokeRect(rect.x,rect.y,w,h);ctx.fillStyle=color;ctx.fillText(text,rect.x+6,rect.y+h/2);ctx.restore();
@@ -810,6 +831,14 @@ function trackingUI(){
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
     const tracking=get('.recon-tracking'),cameraTools=get('.rt-camera'),photoFrame=get('.recon-frame');
     const connection=window.TombWorldCamera.settings(cameraTools,()=>void captureCamera());
+    const resolution=document.createElement('p');resolution.className='rt-camera-resolution';resolution.hidden=true;
+    connection.querySelector('.rt-camera-config-status')?.after(resolution);
+    let sourceResolution='';
+    function reportResolution(){
+      resolution.hidden=!sourceResolution;
+      const detail=frame?detailFor(frame):null;
+      resolution.textContent='Camera source: '+sourceResolution+(detail?' · Display: '+detail.width+' × '+detail.height+' px':'');
+    }
     let planLayout=false;
     // Keep the collapsed connection control beside Refresh, but show the
     // photograph and its confirmation controls before an expanded settings panel.
@@ -867,8 +896,8 @@ function trackingUI(){
       if(stage!=='terrain'||!mapLayout||!mapFit||!board)return null;
       const bounds=maps.fitBounds(config.missionNumber,board,rotation);
       if(!bounds)return null;
-      const rect=maps.fitRect(board,bounds,mapFit),pad=Math.max(12,canvas.width/45);
-      const x=v=>Math.max(pad,Math.min(canvas.width-pad,v)),y=v=>Math.max(pad,Math.min(canvas.height-pad,v));
+      const rect=maps.fitRect(board,bounds,mapFit),pad=Math.max(12,frame.width/45);
+      const x=v=>Math.max(pad,Math.min(frame.width-pad,v)),y=v=>Math.max(pad,Math.min(frame.height-pad,v));
       const left=x(rect.x),right=x(rect.x+rect.w),top=y(rect.y),bottom=y(rect.y+rect.h);
       return {bounds,left,right,top,bottom,corners:[['nw',left,top],['ne',right,top],['se',right,bottom],['sw',left,bottom]]};
     }
@@ -887,7 +916,7 @@ function trackingUI(){
         const h=alignmentHandles();
         if(h){
           c.save();c.strokeStyle='#8ff5ca';c.lineWidth=1.5;c.setLineDash([6,5]);c.strokeRect(h.left,h.top,h.right-h.left,h.bottom-h.top);c.setLineDash([]);
-          const radius=Math.max(7,canvas.width/48);
+          const radius=Math.max(7,frame.width/48);
           for(const [,x,y] of h.corners){
             c.beginPath();c.arc(x,y,radius+2,0,Math.PI*2);c.fillStyle='#07140f';c.fill();
             c.beginPath();c.arc(x,y,radius,0,Math.PI*2);c.fillStyle='#8ff5ca';c.fill();
@@ -898,9 +927,9 @@ function trackingUI(){
       }else delete canvas.dataset.alignmentHandles;
       if(stage!=='crop'||!crop)return;
       const ctx=canvas.getContext('2d'),{x,y,w,h}=crop;
-      ctx.fillStyle='rgba(3,12,8,.45)';ctx.beginPath();ctx.rect(0,0,canvas.width,canvas.height);ctx.rect(x,y,w,h);ctx.fill('evenodd');
+      ctx.fillStyle='rgba(3,12,8,.45)';ctx.beginPath();ctx.rect(0,0,frame.width,frame.height);ctx.rect(x,y,w,h);ctx.fill('evenodd');
       ctx.strokeStyle='#8ff5ca';ctx.lineWidth=2.5;ctx.strokeRect(x,y,w,h);
-      const radius=Math.max(7,canvas.width/48);
+      const radius=Math.max(7,frame.width/48);
       for(const [px,py] of [[x,y],[x+w,y],[x+w,y+h],[x,y+h]]){
         ctx.beginPath();ctx.arc(px,py,radius+2,0,Math.PI*2);ctx.fillStyle='#07140f';ctx.fill();
         ctx.beginPath();ctx.arc(px,py,radius,0,Math.PI*2);ctx.fillStyle='#8ff5ca';ctx.fill();
@@ -1003,7 +1032,7 @@ function trackingUI(){
           details.append(explanations);controls.append(details);
         }
       }
-      repaint();
+      repaint();reportResolution();
       if(layoutChanged&&planLayout){const dialog=host.closest('dialog');if(dialog)dialog.scrollTop=0;}
     }
     function resetCalibration(attemptAutomatic=false){
@@ -1014,9 +1043,14 @@ function trackingUI(){
       if(q){
         const horizontal=Boolean(markers)||Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
         const w=horizontal?600:440,h=horizontal?440:600,pad=24;
-        const corrected=document.createElement('canvas');corrected.width=w+2*pad;corrected.height=h+2*pad;
-        const c=corrected.getContext('2d'),im=c.createImageData(corrected.width,corrected.height);
-        im.data.set(calibration.warp(data,raw.width,raw.height,q,corrected.width,corrected.height,pad));c.putImageData(im,0,0);
+        const corrected=rectified(data,raw.width,raw.height,q,w,h,pad);
+        const source=detailFor(raw),hq=q.map(p=>({x:p.x*source.width/raw.width,y:p.y*source.height/raw.height}));
+        const edge=(a,b)=>Math.hypot(hq[a].x-hq[b].x,hq[a].y-hq[b].y);
+        const scale=detailScale((edge(0,1)+edge(2,3))/2,(edge(1,2)+edge(3,0))/2,w,h);
+        if(scale>1){
+          const pixels=source===raw?data:source.getContext('2d').getImageData(0,0,source.width,source.height).data;
+          detailFrames.set(corrected,rectified(pixels,source.width,source.height,hq,w*scale,h*scale,pad*scale));
+        }
         frame=corrected;crop={x:pad,y:pad,w,h};autoRectified=true;
       }else crop=calibration.fit(frame.width,frame.height);
       stage='crop';
@@ -1035,8 +1069,8 @@ function trackingUI(){
     }
     function rotatePhoto(){
       if(!frame)return;
-      const rotated=document.createElement('canvas');rotated.width=frame.height;rotated.height=frame.width;
-      const c=rotated.getContext('2d');c.translate(rotated.width,0);c.rotate(Math.PI/2);c.drawImage(frame,0,0);
+      const rotated=rotatedPhoto(frame),detail=detailFor(frame);
+      if(detail!==frame)detailFrames.set(rotated,rotatedPhoto(detail));
       crop={x:frame.height-crop.y-crop.h,y:crop.x,w:crop.h,h:crop.w};frame=rotated;
       if(markerOrder){const ids=markerOrder.split(',');markerOrder=[ids[3],...ids.slice(0,3)].join(',');}
       update();
@@ -1049,6 +1083,13 @@ function trackingUI(){
       const out=document.createElement('canvas'),landscape=crop.w>crop.h;
       out.width=landscape?600:440;out.height=landscape?440:600;
       out.getContext('2d').drawImage(frame,crop.x,crop.y,crop.w,crop.h,0,0,out.width,out.height);
+      const source=detailFor(frame),sx=source.width/frame.width,sy=source.height/frame.height;
+      const scale=detailScale(crop.w*sx,crop.h*sy,out.width,out.height);
+      if(scale>1){
+        const detail=document.createElement('canvas');detail.width=out.width*scale;detail.height=out.height*scale;
+        detail.getContext('2d').drawImage(source,crop.x*sx,crop.y*sy,crop.w*sx,crop.h*sy,0,0,detail.width,detail.height);
+        detailFrames.set(out,detail);
+      }
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
       if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
@@ -1096,7 +1137,7 @@ function trackingUI(){
       }
       stage='plan';update();
     }
-    function cameraFrame(signal){return window.TombWorldCamera.frame(signal);}
+    function cameraFrame(signal){return window.TombWorldCamera.frame(signal,1920);}
     function thumbnail(source){
       const small=document.createElement('canvas'),scale=Math.min(1,480/Math.max(source.width,source.height));
       small.width=Math.max(1,Math.round(source.width*scale));small.height=Math.max(1,Math.round(source.height*scale));
@@ -1112,7 +1153,11 @@ function trackingUI(){
     }
     function acceptCapture(photo,automatic){
       hideCapturePreview();
-      raw=photo;work.hidden=false;reused=false;continuation=null;
+      sourceResolution=(photo.sourceWidth||photo.width)+' × '+(photo.sourceHeight||photo.height)+' px';
+      const scale=Math.min(1,1200/Math.max(photo.width,photo.height));
+      raw=scale===1?photo:resized(photo,Math.round(photo.width*scale),Math.round(photo.height*scale));
+      if(raw!==photo)detailFrames.set(raw,photo);
+      work.hidden=false;reused=false;continuation=null;
       cameraState.textContent=automatic?'Camera connected · Stable frame captured':'Camera connected · Photo selected for review';
       connection.reportCamera(automatic?'Camera connected. Stable image captured.':'Camera connected. Photo selected for review.','success');
       resetCalibration(automatic);
@@ -1124,7 +1169,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);identity.hidden=true;work.hidden=true;hideCapturePreview();
+      setPlanLayout(false);identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1165,11 +1210,11 @@ function trackingUI(){
     }
     refresh.onclick=()=>void captureCamera();
     if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
-    function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height};}
+    function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}
     canvas.addEventListener('pointerdown',e=>{
       suppressMapClick=false;
-      if(!live()||dragging||e.button!==0)return;
-      const p=canvasPoint(e),radius=Math.max(15,canvas.width/23);
+      if(!frame||!live()||dragging||e.button!==0)return;
+      const p=canvasPoint(e),radius=Math.max(15,frame.width/23);
       if(stage==='crop'&&crop){
         const corners=[['nw',crop.x,crop.y],['ne',crop.x+crop.w,crop.y],['se',crop.x+crop.w,crop.y+crop.h],['sw',crop.x,crop.y+crop.h]];
         const handle=corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0]||(p.x>=crop.x&&p.x<=crop.x+crop.w&&p.y>=crop.y&&p.y<=crop.y+crop.h?'move':null);
@@ -1187,10 +1232,10 @@ function trackingUI(){
       if(dragging?.id!==e.pointerId||!live())return;
       const p=canvasPoint(e),dx=p.x-dragging.p.x,dy=p.y-dragging.p.y;
       if(dragging.kind==='crop'&&stage==='crop'){
-        crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,canvas.width,canvas.height);repaint();
+        crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
       }else if(dragging.kind==='map'&&stage==='terrain'){
         // Keep a tap distinct from dragging, including taps directly on doors.
-        if(!dragging.moved&&Math.hypot(dx,dy)<5*canvas.width/canvas.getBoundingClientRect().width)return;
+        if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width)return;
         dragging.moved=true;suppressMapClick=true;
         mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
         invalidateAlignment();repaint();
@@ -1201,7 +1246,7 @@ function trackingUI(){
     canvas.onclick=e=>{
       if(!frame||!live())return;
       if(suppressMapClick){suppressMapClick=false;return;}
-      const rect=canvas.getBoundingClientRect(),p={x:(e.clientX-rect.left)*canvas.width/rect.width,y:(e.clientY-rect.top)*canvas.height/rect.height};
+      const p=canvasPoint(e);
       if(stage==='crop')return;
       if(!board||!core.inside(p,board))return;
       if(stage==='identify'){

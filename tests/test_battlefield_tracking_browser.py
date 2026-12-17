@@ -336,9 +336,9 @@ with sync_playwright() as p:
     # Arbitrarily placed tags bypass the crop, even when the camera rotates.
     # An intentional tag swap after setup must instead require a new review.
     page.evaluate("""() => {
-        window.tagFixture=(ids,angle=0)=>{
-            const src=document.createElement('canvas');src.width=800;src.height=650;
-            const ctx=src.getContext('2d');ctx.fillStyle='#303030';ctx.fillRect(0,0,800,650);
+        window.tagFixture=(ids,angle=0,scale=1)=>{
+            const src=document.createElement('canvas');src.width=800*scale;src.height=650*scale;
+            const ctx=src.getContext('2d');ctx.scale(scale,scale);ctx.fillStyle='#303030';ctx.fillRect(0,0,800,650);
             ctx.fillStyle='#a0a0a0';ctx.fillRect(125,105,170,110);
             const codes=[0x231b,0x2ea5,0x346a,0x45b9];
             [[65,55],[735,55],[735,545],[65,545]].forEach(([x,y],i)=>{
@@ -347,8 +347,8 @@ with sync_playwright() as p:
                     ctx.fillStyle=white?'#fff':'#000';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
                 }
             });
-            const dest=document.createElement('canvas');dest.width=angle?650:800;dest.height=angle?800:650;
-            const d=dest.getContext('2d');if(angle){d.translate(650,0);d.rotate(Math.PI/2);}d.drawImage(src,0,0);
+            const dest=document.createElement('canvas');dest.width=angle?src.height:src.width;dest.height=angle?src.width:src.height;
+            const d=dest.getContext('2d');if(angle){d.translate(src.height,0);d.rotate(Math.PI/2);}d.drawImage(src,0,0);
             window.cameraFrame=Uint8Array.from(atob(dest.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
         };
         tagFixture([2,0,1,3]);reconConfig={...reconConfig,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
@@ -380,6 +380,67 @@ with sync_playwright() as p:
     assert page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")==[800,650]
     assert page.get_by_role('button',name='Original View',exact=True).count()==0
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    # A high-resolution marked snapshot keeps the actual rectified detail and
+    # uses the same tracker geometry, including when the camera is rotated.
+    page.evaluate("tagFixture([2,0,1,3],0,2);reconConfig={...reconConfig,token:{},setup:true};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
+    assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert '1600 × 1300 px' in page.locator('.rt-camera-resolution').text_content()
+    assert '1200 × 880 px' in page.locator('.rt-camera-resolution').text_content()
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.locator('.rt-check input').check()
+    page.get_by_text('Finish Recon Setup',exact=True).click()
+    page.evaluate("tagFixture([2,0,1,3],90,2);reconConfig={...reconConfig,setup:false};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
+    assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert not errors,errors
+    # High-detail manual crop: retain real source pixels, not just an
+    # interpolated 600x440 image. Verify touches and tactical marker positions.
+    high=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
+    high.on("pageerror",lambda e: errors.append(str(e)))
+    high.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
+    for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:high.add_style_tag(path=str(ROOT/f))
+    high.add_script_tag(path=str(ROOT/"camera-feed.js"))
+    high.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+    high.evaluate("""async data=>{
+        const im=new Image();im.src='data:image/png;base64,'+data;await im.decode();
+        const src=document.createElement('canvas');src.width=1800;src.height=1800;
+        const ctx=src.getContext('2d');ctx.imageSmoothingEnabled=false;ctx.drawImage(im,0,0,1800,1800);
+        // Fine source-only lines in an unoccupied part of the board.
+        for(let x=1300;x<1420;x+=2){ctx.fillStyle=x%4===0?'#e0e0e0':'#202020';ctx.fillRect(x,1300,2,100);}
+        const blob=await new Promise(r=>src.toBlob(r,'image/png'));window.fetch=async()=>new Response(blob,{headers:{'Content-Type':'image/png'}});
+        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{},accept:p=>window.accepted=p};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""",base64.b64encode(image()).decode())
+    high.get_by_text('Confirm Board Area',exact=True).click()
+    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert high.evaluate("document.querySelector('canvas').getContext('2d').getTransform().a===2")
+    assert '1800 × 1800 px · Display: 1200 × 880 px' in high.locator('.rt-camera-resolution').text_content()
+    assert high.evaluate("""()=>{
+        const c=document.querySelector('canvas'),ctx=c.getContext('2d');
+        const row=ctx.getImageData(915,765,55,1).data;
+        const values=Array.from(row).filter((_,i)=>i%4===0);
+        return Math.max(...values)-Math.min(...values)>100;
+    }""")
+    canvas_high=high.locator('canvas')
+    def tap_high(x,y):
+        b=canvas_high.bounding_box()
+        canvas_high.tap(position={"x":b["width"]*x/300,"y":b["height"]*y/300})
+    tap_high(35,35)
+    assert 'No miniature detected' in high.locator('.rt-status').inner_text()
+    tap_high(93,73)
+    assert high.locator('.rt-identify-progress').inner_text()=='1/2 identified'
+    tap_high(150,73)
+    assert high.locator('.rt-identify-progress').inner_text()=='2/2 identified'
+    high.get_by_text('Confirm Operative Positions',exact=True).click()
+    high.locator('.rt-check input').check()
+    high.get_by_text('Assess Battlefield',exact=True).click()
+    high.get_by_text('Resolve Shoot',exact=True).click()
+    assert high.evaluate("accepted.target==='p:b'")
+    high.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    high.get_by_text('Resolve Shoot',exact=True).wait_for()
+    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert high.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors,errors
     # Launch in the Scriptable mode with simulated native JPEG delivery.
     native=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
