@@ -235,3 +235,13 @@ console.log('All 24 AprilTag permutations, independent rotations, rotated camera
   a(!c.stableImage(original,new Uint8ClampedArray(4),w,h),'dimension mismatch rejected');
   console.log('Exposure and white balance stability, local movement and hand occlusion passed.');
 }
+
+// Physical edge-to-edge measurements use both known base radii, not center distance.
+const rangeBoard={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+const rangeModels=[{key:'p:a',base:32},{key:'n:b',base:40},{key:'n:c',base:32},{key:'n:d',base:32},{key:'n:e',base:null}];
+const snapshot=c.rangeSnapshot(rangeBoard,{'p:a':{x:100,y:100},'n:b':{x:155,y:100},'n:c':{x:300,y:100},'n:d':{x:165.2,y:100},'n:e':{x:120,y:120}},rangeModels);
+a.equal(c.withinRange(snapshot,'p:a','n:b',2),true);
+a.equal(c.withinRange(snapshot,'p:a','n:c',8),false);
+a.equal(c.withinRange(snapshot,'p:a','n:d',2),null);
+a.equal(c.withinRange(snapshot,'p:a','n:e',2),null);
+a.equal(c.withinRange(snapshot,'p:a','n:missing',2),null);

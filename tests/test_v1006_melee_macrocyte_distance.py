@@ -21,7 +21,7 @@ def test_melee_does_not_render_a_distance_question_or_hidden_checkbox():
     assert "attackType==='shoot'&&npo?.type==='Canoptek Macrocyte Warrior'" in fields
     assert "Attacker is within 2&quot; of this Macrocyte" in fields
     assert "Required only if this attack incapacitates the Macrocyte." in fields
-    assert "aggressiveDefenseFields(target,attackType)" in wizard
+    assert "aggressiveDefenseFields(target,attackType,nearTwo)" in wizard
     assert "display:none" not in fields
     assert "hidden" not in fields
 
@@ -46,7 +46,7 @@ def test_resume_normalizes_legacy_melee_state_to_within_two():
 
 def test_shooting_remains_player_confirmed_and_defaults_false():
     combat = source("function showPlayerCombatResolution", "async function previewPendingPlayerAttack")
-    assert "Boolean($('#attackerWithinTwo')?.checked)||Boolean(result?.attackerWithinTwo)" in combat
+    assert "result?.attackerWithinTwo??measuredTwo??confirmedWithinTwo??Boolean($('#attackerWithinTwo')?.checked)" in combat
     assert "transaction.definitionAnswers.attackerWithinTwo=attackerWithinTwo" in combat
     assert "diceDraft={attackDice:[],defenseDice:[],attackerWithinTwo:transaction.definitionAnswers.attackerWithinTwo" in combat
 

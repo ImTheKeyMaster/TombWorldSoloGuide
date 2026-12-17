@@ -118,7 +118,7 @@ def test_multi_threat_pvp_offer_pre_removal_and_reload_state():
     for field in ('withinEight','offered','decision','attackCount','profile','orderBefore','orderChanged','attackDice','defenseDice','damageCommitted'):
         assert field in reaction
     assert "status==='complete'" in reaction and 'pending.multiThreatResolved=true' in reaction
-    assert "reaction.withinEight=await askYesNoRuleQuestion" in reaction
+    assert "reaction.withinEight=reconPlayerRange(stage,'shoot',hexmark.id,8)??await askYesNoRuleQuestion" in reaction
     assert "reaction.decision=isPvpMode()?await askPerformOrSkip" in reaction
     assert "reaction.profile?{...reaction.profile}" in reaction
     assert "acknowledgeDiceRequest(`${base}:defense`)" in reaction
@@ -126,7 +126,7 @@ def test_multi_threat_pvp_offer_pre_removal_and_reload_state():
 
 def test_multi_threat_checkpoints_every_manual_pause_boundary():
     reaction = body('resolveMultiThreatEliminator')
-    range_answer = reaction.index('reaction.withinEight=await askYesNoRuleQuestion')
+    range_answer = reaction.index("reaction.withinEight=reconPlayerRange(stage,'shoot',hexmark.id,8)??await askYesNoRuleQuestion")
     offer = reaction.index('reaction.offered=true')
     decision = reaction.index('reaction.decision=isPvpMode()?await askPerformOrSkip')
     snapshot = reaction.index('reaction.profile={...profile}')
