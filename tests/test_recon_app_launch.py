@@ -72,6 +72,13 @@ hook=r"""
       return target.key.slice(2);
     },
     rerender:()=>render(),
+    prepareConsecutive:()=>{
+      window.__reconFixture.prepareMovement(true);
+      state.playerActivatedIds=[...state.playerRoster];state.playerActivated=state.playerRoster.length;state.playerReady=0;
+      const second=createNpo('Necron Warrior',undefined,{ready:true});
+      Object.assign(second,{ready:true,deployed:true,battlefieldState:'deployed',dormant:false});state.roster.push(second);
+      render();return second.id;
+    },
     playerAttack:(mode)=>{
       closeModal();
       Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
@@ -229,6 +236,15 @@ try:
         page.evaluate("__reconFixture.rerender()")
         page.wait_for_timeout(200)
         assert not page.locator('#modal').evaluate("(el)=>el.open")
+        # If no Player operatives remain ready, the next NPO still gets its
+        # own automatic scan after the previous confirmed activation closes.
+        next_actor=page.evaluate("__reconFixture.prepareConsecutive()")
+        page.locator('.recon-tracking').wait_for(state="visible")
+        initial_scan=page.evaluate("window.__reconConfig.scanKey")
+        page.evaluate("__reconFixture.confirmMove('dash','reposition')")
+        page.wait_for_function("(key)=>window.__reconConfig.scanKey!==key&&window.__reconConfig.actorKey===null",arg=initial_scan)
+        assert page.evaluate("(id)=>window.__reconConfig.models.some(m=>m.id===id&&m.ready)",next_actor)
+        page.get_by_text('Use Manual Guide',exact=True).click()
         page.evaluate("__reconFixture.setExperimental(false)")
         page.evaluate("__reconFixture.prepareMovement(true)")
         page.wait_for_timeout(250)
