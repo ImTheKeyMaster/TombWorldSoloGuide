@@ -158,6 +158,30 @@ for(const tap of [{x:63,y:55},{x:66,y:49},{x:68,y:49}])a.equal(sn.snap(overhang,
 a.equal(sn.snap(overhang,100,100,{x:63,y:49},11,()=>true),null);
 console.log('Connected miniature silhouette taps and adjacent floor rejection passed.');
 
+// A successful fit is not lost merely because the mission-overlay mask
+// disagrees. It remains an explicit review, never an automatic assignment.
+const masked=sn.identify(img,100,100,{x:50,y:50},9,()=>true);
+a(masked&&masked.reason==='terrain'&&Math.hypot(masked.hit.x-50,masked.hit.y-50)<=1.5);
+const normal=sn.identify(img,100,100,{x:50,y:50},9);
+a(normal&&normal.reason===null);
+const uncertain=sn.identify(square,100,100,{x:50,y:50},10);
+a(uncertain&&uncertain.reason==='uncertain'&&uncertain.hit.x===50&&uncertain.hit.y===50);
+const blank=new Uint8ClampedArray(100*100*4).fill(50);
+a.equal(sn.identify(blank,100,100,{x:50,y:50},9,()=>true),null);
+a.equal(sn.identify(img,100,100,{x:61,y:52},9),null);
+// Existing source detail can recover a fit lost in the analysis raster;
+// normalize the centre and radius back to the 600 × 440 logical grid.
+const full=new Uint8ClampedArray(200*200*4);
+for(let y=0;y<200;y++)for(let x=0;x<200;x++)full.fill(Math.hypot(x-100,y-100)<=18?180:50,(y*200+x)*4,(y*200+x)*4+3);
+let reads=0;
+const detail={width:200,height:200,data:()=>{reads++;return full;}};
+const recovered=sn.identify(blank,100,100,{x:53,y:51},9,()=>false,detail);
+a(recovered&&recovered.reason===null&&Math.hypot(recovered.hit.x-50,recovered.hit.y-50)<=1.5&&Math.abs(recovered.hit.r-9)<=1.5);
+a.equal(reads,1);
+sn.identify(img,100,100,{x:50,y:50},9,()=>false,detail);a.equal(reads,1);
+a.equal(sn.identify(blank,100,100,{x:20,y:20},9,()=>false,detail),null);
+console.log('High-detail recovery, terrain conflict review, uncertain foreground and blank floor passed.');
+
 // Marker order is arbitrary; geometry and tag IDs establish a stable orientation.
 {
   const {markers}=require('../battlefield-tracking.js').calibration;

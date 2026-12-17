@@ -441,6 +441,63 @@ with sync_playwright() as p:
     high.get_by_text('Resolve Shoot',exact=True).wait_for()
     assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
     assert high.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    # An actual visible body with no reliable circular rim must not leave
+    # the player stuck: review the proposed centre, confirm, and auto-advance.
+    # The proposal never counts as an identification, and a new tap or model
+    # navigation cancels it.
+    high.evaluate("""async data=>{
+        const im=new Image();im.src='data:image/png;base64,'+data;await im.decode();
+        const src=document.createElement('canvas');src.width=300;src.height=300;
+        const ctx=src.getContext('2d');ctx.drawImage(im,0,0);
+        ctx.fillStyle='#1e1e1e';ctx.fillRect(88,88,24,24);
+        ctx.fillStyle='#e0e0e0';ctx.fillRect(97,97,6,6);
+        const blob=await new Promise(r=>src.toBlob(r,'image/png'));window.fetch=async()=>new Response(blob,{headers:{'Content-Type':'image/png'}});
+        reconConfig={...reconConfig,token:{}};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""",base64.b64encode(image()).decode())
+    high.get_by_text('Confirm Board Area',exact=True).click()
+    high.evaluate("""() => {
+        const host=document.querySelector('#host'),dialog=document.createElement('dialog');
+        dialog.id='modal';dialog.className='modal';
+        dialog.innerHTML='<div id="modalBody"><div class="modal-inner"><h2 id="modalTitle">Battlefield Recon</h2></div></div>';
+        document.body.append(dialog);dialog.querySelector('.modal-inner').append(host);dialog.showModal();
+        document.documentElement.dataset.ui='tomb';
+    }""")
+    pending=high.get_by_text('Confirm Miniature Position',exact=True)
+    tap_high(35,35)
+    assert pending.count()==0
+    assert high.locator('.rt-identify-progress').inner_text()=='0/2 identified'
+    tap_high(93,73)
+    assert pending.is_visible(),high.locator('.rt-status').inner_text()
+    assert 'Base fit uncertain' in high.locator('.rt-status').inner_text()
+    assert high.evaluate("""()=>{
+        const button=[...document.querySelectorAll('.rt-controls button')].find(b=>b.textContent==='Confirm Miniature Position');
+        return button.getBoundingClientRect().bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth;
+    }""")
+
+    assert high.locator('.rt-identify-progress').inner_text()=='0/2 identified'
+    tap_high(35,35)
+    assert pending.count()==0
+    tap_high(93,73)
+    assert pending.is_visible()
+    high.get_by_role('button',name='Next miniature').click()
+    assert pending.count()==0
+    assert high.locator('.rt-identify-progress').inner_text()=='0/2 identified'
+    high.get_by_role('button',name='Previous miniature').click()
+    tap_high(93,73)
+    pending.click()
+    assert pending.count()==0
+    assert high.locator('.rt-identify-progress').inner_text()=='1/2 identified'
+    tap_high(93,73)
+    assert 'already identified' in high.locator('.rt-status').inner_text()
+    assert pending.count()==0
+    tap_high(150,73)
+    assert high.locator('.rt-identify-progress').inner_text()=='2/2 identified'
+    high.get_by_text('Confirm Operative Positions',exact=True).click()
+    high.locator('.rt-check input').check()
+    high.get_by_text('Assess Battlefield',exact=True).click()
+    high.get_by_text('Resolve Shoot',exact=True).click()
+    assert high.evaluate("accepted.target==='p:b'")
     assert not errors,errors
     # Launch in the Scriptable mode with simulated native JPEG delivery.
     native=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
