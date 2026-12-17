@@ -758,11 +758,22 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
-    host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
+    host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
     const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
     const connection=window.TombWorldCamera.settings(get('.rt-camera'),()=>void captureCamera());
+    // Keep the collapsed connection control beside Refresh, but show the
+    // photograph and its confirmation controls before an expanded settings panel.
+    function placeConnection(){
+      const previous=connection.open?work:refresh;
+      if(previous.nextElementSibling===connection)return;
+      const focused=connection.contains(document.activeElement)?document.activeElement:null;
+      previous.after(connection);
+      focused?.focus({preventScroll:true});
+    }
+    connection.addEventListener('toggle',placeConnection);
+    placeConnection();
     function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;}
     if(config.setup&&config.settings){
       const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';

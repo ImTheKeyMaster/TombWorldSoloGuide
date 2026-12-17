@@ -34,11 +34,23 @@ with sync_playwright() as p:
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert page.evaluate("captureCount>=3")
+    # Mobile capture displays the photo directly below the compact refresh row.
+    assert page.evaluate("""()=>{
+        const box=q=>document.querySelector(q).getBoundingClientRect();
+        const refresh=box('.rt-refresh'),connection=box('.rt-camera-settings'),photo=box('.recon-frame');
+        return connection.x>=refresh.right&&Math.abs(refresh.top-connection.top)<6&&photo.top>=refresh.bottom;
+    }""")
     # The settings stay open and provide immediate feedback on direct connection,
     # including a browser-blocked request, followed by a successful retry.
     page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;throw Error('Failed to fetch')}}""")
     page.get_by_text('Camera Connection',exact=True).click()
     connection=page.locator('.rt-camera-settings')
+    # Opening the complete connection panel must not put it ahead of the photo.
+    page.wait_for_function("""()=>{
+        const box=q=>document.querySelector(q).getBoundingClientRect();
+        const refresh=box('.rt-refresh'),photo=box('.recon-frame'),controls=box('.rt-controls'),settings=box('.rt-camera-settings');
+        return photo.top>=refresh.bottom&&photo.top-refresh.bottom<12&&settings.top>=controls.bottom&&photo.width>250;
+    }""")
     feedback=connection.locator('.rt-camera-config-status')
     assert connection.locator('input[type=url]').input_value()=='http://10.10.10.1:8080/?action=snapshot&n=21'
     connection.locator('input[type=url]').fill('http://10.10.10.1/')
@@ -350,6 +362,13 @@ with sync_playwright() as p:
     assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
     assert stability.locator('.rt-work').is_hidden()
     assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")
+    # The uncertain capture opens connection details automatically; the photo
+    # and its manual confirmation must still be above those details.
+    stability.wait_for_function("""()=>{
+        const box=q=>document.querySelector(q).getBoundingClientRect();
+        return box('.rt-capture-preview').top>=box('.rt-refresh').bottom&&
+            box('.rt-camera-settings').top>=box('.rt-capture-preview').bottom;
+    }""")
     assert stability.evaluate("document.documentElement.scrollWidth<=innerWidth")
     stability.get_by_text('Use This Photo',exact=True).click()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
