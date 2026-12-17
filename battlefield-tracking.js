@@ -922,7 +922,7 @@ function trackingUI(){
     if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[],capture:null};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
-    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false,pendingPlacement=null;
+    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
     let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
@@ -1061,14 +1061,20 @@ function trackingUI(){
       return {id:w.id,t:len?Math.max(0,Math.min(1,((p.x-w.a.x)*dx+(p.y-w.a.y)*dy)/len)):0};
     }
     function showLoupe(e){
-      if(dragging?.kind!=='piece'||!terrainLocked||stage!=='terrain'||!mapLayout){hideLoupe();return;}
-      const piece=dragging.piece;
-      // Magnify the actual edited marker, including an off-center grab or a
-      // piece constrained by the edge of the board, not just the fingertip.
-      let center=piece.kind==='terrain'?mapLayout.terrain.find(t=>t.id===piece.id):null;
-      if(piece.kind==='walls'){
-        const anchor=dragging.anchor,w=mapLayout.wallPieces.find(w=>w.id===anchor?.id);
-        if(w)center={x:w.a.x+(w.b.x-w.a.x)*anchor.t,y:w.a.y+(w.b.y-w.a.y)*anchor.t};
+      let center=null;
+      if(dragging?.kind==='identify'&&stage==='identify'&&selected===dragging.key){
+        // Aim at the finger's current position; selection happens only on release.
+        const p=canvasPoint(e);
+        if(board&&core.inside(p,board))center=p;
+      }else if(dragging?.kind==='piece'&&terrainLocked&&stage==='terrain'&&mapLayout){
+        const piece=dragging.piece;
+        // Magnify the actual edited marker, including an off-center grab or a
+        // piece constrained by the edge of the board, not just the fingertip.
+        center=piece.kind==='terrain'?mapLayout.terrain.find(t=>t.id===piece.id):null;
+        if(piece.kind==='walls'){
+          const anchor=dragging.anchor,w=mapLayout.wallPieces.find(w=>w.id===anchor?.id);
+          if(w)center={x:w.a.x+(w.b.x-w.a.x)*anchor.t,y:w.a.y+(w.b.y-w.a.y)*anchor.t};
+        }
       }
       if(!center){hideLoupe();return;}
       const viewport=window.visualViewport,
@@ -1111,6 +1117,7 @@ function trackingUI(){
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
+      canvas.classList.toggle('rt-identify-mode',stage==='identify');
       if(!frame)return;
       draw(canvas,frame,positions,models,board,stage==='identify'&&mapLayout?[]:walls,stage==='identify'&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,stage==='identify'?selected:null);
       if(stage==='identify'&&pendingPlacement){
@@ -1173,7 +1180,7 @@ function trackingUI(){
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
         const current=models.find(m=>m.key===selected);
         showIdentity(current,missing);
-        tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':'Tap this miniature on the photo.');
+        tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':'Tap or slide to select this miniature.');
         if(pendingPlacement?.key===selected){
           tell(pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
           controls.append(button('Confirm Miniature Position',()=>{
@@ -1505,15 +1512,21 @@ function trackingUI(){
     };
     if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}
+    // Identification commits on pointer release and can immediately resize the
+    // dialog. Cancel the compatibility click at touchstart so it cannot act on
+    // a different control after the layout changes. Pointer events still run.
+    canvas.addEventListener('touchstart',e=>{if(stage==='identify'&&frame&&live()&&e.cancelable)e.preventDefault();},{passive:false});
     canvas.addEventListener('pointerdown',e=>{
-      suppressMapClick=false;
       if(!frame||!live()||dragging||e.button!==0)return;
+      suppressCanvasClick=false;
       const p=canvasPoint(e),radius=Math.max(15,frame.width/23);
       if(stage==='crop'&&crop){
         const corners=[['nw',crop.x,crop.y],['ne',crop.x+crop.w,crop.y],['se',crop.x+crop.w,crop.y+crop.h],['sw',crop.x,crop.y+crop.h]];
         const handle=corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0]||(p.x>=crop.x&&p.x<=crop.x+crop.w&&p.y>=crop.y&&p.y<=crop.y+crop.h?'move':null);
         if(!handle)return;
         e.preventDefault();dragging={kind:'crop',handle,p,rect:{...crop},id:e.pointerId};
+      }else if(stage==='identify'&&selected&&board&&core.inside(p,board)){
+        dragging={kind:'identify',key:selected,p,id:e.pointerId};
       }else if(stage==='terrain'&&mapLayout){
         if(terrainLocked){
           const piece=movableAt(p);
@@ -1529,17 +1542,19 @@ function trackingUI(){
         }
       }else return;
       canvas.setPointerCapture(e.pointerId);
-      if(dragging.kind==='piece')showLoupe(e);
+      if(['piece','identify'].includes(dragging.kind))showLoupe(e);
     });
     canvas.addEventListener('pointermove',e=>{
       if(dragging?.id!==e.pointerId||!live())return;
       const p=canvasPoint(e),dx=p.x-dragging.p.x,dy=p.y-dragging.p.y;
-      if(dragging.kind==='crop'&&stage==='crop'){
+      if(dragging.kind==='identify'){
+        showLoupe(e);
+      }else if(dragging.kind==='crop'&&stage==='crop'){
         crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
       }else if(stage==='terrain'&&['map','piece','terrain-tap'].includes(dragging.kind)){
         // Keep a tap distinct from dragging, including taps directly on doors.
         if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width){if(dragging.kind==='piece')showLoupe(e);return;}
-        dragging.moved=true;suppressMapClick=true;
+        dragging.moved=true;suppressCanvasClick=true;
         if(dragging.kind==='terrain-tap')return;
         if(dragging.kind==='piece')mapEdits=maps.dragPiece(board,dragging.layout,dragging.edits,dragging.piece.kind,dragging.piece.id,dx,dy);
         else mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
@@ -1547,7 +1562,18 @@ function trackingUI(){
         if(dragging.kind==='piece')showLoupe(e);
       }
     });
-    const endDrag=e=>{if(dragging?.id===e.pointerId){if(dragging.kind!=='crop'&&dragging.moved)suppressMapClick=true;dragging=null;hideLoupe();}};
+    const endDrag=e=>{
+      if(dragging?.id!==e.pointerId)return;
+      const gesture=dragging;dragging=null;hideLoupe();
+      if(gesture.kind==='identify'){
+        // Pointer capture delivers the final position even outside the photo.
+        // Ignore cancelled gestures, stale selections, and the following click.
+        suppressCanvasClick=true;
+        if(e.type==='pointerup'&&frame&&live()&&stage==='identify'&&selected===gesture.key&&board){
+          const p=canvasPoint(e);if(core.inside(p,board))identifyAt(p);
+        }
+      }else if(gesture.kind!=='crop'&&gesture.moved)suppressCanvasClick=true;
+    };
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
     const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
     function commitPlacement(hit){
@@ -1559,26 +1585,28 @@ function trackingUI(){
       const index=models.indexOf(m);
       selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;update();
     }
+    function identifyAt(p){
+      const m=models.find(m=>m.key===selected);if(!m)return;
+      const r=Math.max(5,Math.round((m.base||32)/50.8*(board.x1-board.x0)/board.width));
+      const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
+      const blocked=q=>mapped&&snapping.terrainBlocked(q,r,walls,mapLayout?.terrain||[]);
+      const detail=detailFor(frame),hi=detail!==frame?{width:detail.width,height:detail.height,data:()=>detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data}:null;
+      const result=snapping.identify(data,frame.width,frame.height,p,r,blocked,hi);
+      const hadPending=Boolean(pendingPlacement);pendingPlacement=null;
+      if(!result){if(hadPending)update();tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
+      const {hit,reason}=result;
+      if(alreadyAssigned(hit)){if(hadPending)update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}
+      if(reason){pendingPlacement={key:selected,hit,reason};update();return;}
+      commitPlacement(hit);
+    }
     canvas.onclick=e=>{
       if(!frame||!live())return;
-      if(suppressMapClick){suppressMapClick=false;return;}
+      if(suppressCanvasClick){suppressCanvasClick=false;return;}
       const p=canvasPoint(e);
       if(stage==='crop')return;
       if(!board||!core.inside(p,board))return;
-      if(stage==='identify'){
-        const m=models.find(m=>m.key===selected);if(!m)return;
-        const r=Math.max(5,Math.round((m.base||32)/50.8*(board.x1-board.x0)/board.width));
-        const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
-        const blocked=q=>mapped&&snapping.terrainBlocked(q,r,walls,mapLayout?.terrain||[]);
-        const detail=detailFor(frame),hi=detail!==frame?{width:detail.width,height:detail.height,data:()=>detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data}:null;
-        const result=snapping.identify(data,frame.width,frame.height,p,r,blocked,hi);
-        const hadPending=Boolean(pendingPlacement);pendingPlacement=null;
-        if(!result){if(hadPending)update();tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
-        const {hit,reason}=result;
-        if(alreadyAssigned(hit)){if(hadPending)update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}
-        if(reason){pendingPlacement={key:selected,hit,reason};update();return;}
-        commitPlacement(hit);
-      }else if(stage==='terrain'&&mapLayout&&terrainLocked){const door=mapLayout.doors.reduce((best,d)=>core.dist(d,p)<12&&(!best||core.dist(d,p)<core.dist(best,p))?d:best,null);if(door){openDoors=door.open?openDoors.filter(id=>id!==door.id):[...openDoors,door.id];refreshMap();update();}}
+      if(stage==='identify')identifyAt(p);
+      else if(stage==='terrain'&&mapLayout&&terrainLocked){const door=mapLayout.doors.reduce((best,d)=>core.dist(d,p)<12&&(!best||core.dist(d,p)<core.dist(best,p))?d:best,null);if(door){openDoors=door.open?openDoors.filter(id=>id!==door.id):[...openDoors,door.id];refreshMap();update();}}
       else if(stage==='wall'){if(!wallStart){wallStart=p;update();}else{if(core.dist(wallStart,p)<4)return;walls.push([wallStart,p]);mapped=false;wallStart=null;stage='terrain';update();}}
       else if(stage==='objective'){objectives.push(p);stage='terrain';update();}
     };
