@@ -94,12 +94,76 @@ for(let rotation=0;rotation<4;rotation++)for(let mission=1;mission<=6;mission++)
     a(Math.abs((corner.includes('w')?after.x+after.w-rect.x-rect.w:after.x-rect.x))<1e-8);
     a(Math.abs((corner.includes('n')?after.y+after.h-rect.y-rect.h:after.y-rect.y))<1e-8);
     const limited=c.maps.dragFit(mb,bounds,initial,corner,10000,-10000);
-    a(limited.sx>=.65&&limited.sx<=1.35&&limited.sy>=.65&&limited.sy<=1.35&&Math.abs(limited.dx)<=.25&&Math.abs(limited.dy)<=.25);
+    a(limited.sx>=.65&&limited.sx<=1.65&&limited.sy>=.65&&limited.sy<=1.65&&Math.abs(limited.dx)<=.25&&Math.abs(limited.dy)<=.25);
   }
   const before=c.maps.geometry(mission,mb,rotation,[0]),after=c.maps.geometry(mission,mb,rotation,[0],moved);
   a(after.doors[0].open);a(Math.abs(after.doors[0].x-before.doors[0].x-22)<1e-8);
 }
 console.log('Mission overlay handle movement, independent scaling and hatchway preservation passed.');
+
+// Individual terrain edits live in mission coordinates, survive global
+// alignment/rotation, and change the same geometry the tactical engine uses.
+const landscape={x0:0,y0:0,x1:600,y1:440,width:30,height:22},identityFit={sx:1,sy:1,dx:0,dy:0};
+const beforeTerrain=c.maps.geometry(1,landscape,0,[],identityFit);
+const floating=beforeTerrain.wallPieces.find(p=>p.floating);
+a(floating&&floating.id===8);
+const editWall=c.maps.dragPiece(landscape,beforeTerrain,{},'walls',floating.group,50,-25);
+const movedWall=c.maps.geometry(1,landscape,0,[],identityFit,editWall);
+for(const p of movedWall.wallPieces){
+  const old=beforeTerrain.wallPieces[p.id];
+  a(Math.abs(p.a.x-old.a.x-(p.floating?50:0))<1e-7);
+  a(Math.abs(p.a.y-old.a.y-(p.floating?-25:0))<1e-7);
+}
+a.deepEqual(c.maps.dragPiece(landscape,beforeTerrain,{},'walls',0,20,20),{});
+const movedScatter=c.maps.dragPiece(landscape,movedWall,editWall,'terrain',0,30,20);
+const afterTerrain=c.maps.geometry(1,landscape,0,[0],identityFit,movedScatter);
+a(afterTerrain.doors[0].open);
+a(Math.abs(afterTerrain.terrain[0].x-beforeTerrain.terrain[0].x-30)<1e-7);
+a(Math.abs(afterTerrain.terrain[0].y-beforeTerrain.terrain[0].y-20)<1e-7);
+a.deepEqual(afterTerrain.wallPieces,movedWall.wallPieces);
+const rotatedOriginal=c.maps.geometry(1,landscape,1),rotatedEdited=c.maps.geometry(1,landscape,1,[],identityFit,movedScatter);
+a(Math.abs(rotatedEdited.wallPieces[8].a.x-rotatedOriginal.wallPieces[8].a.x-25*600/440)<1e-7);
+a(Math.abs(rotatedEdited.wallPieces[8].a.y-rotatedOriginal.wallPieces[8].a.y-50*440/600)<1e-7);
+const globallyMoved=c.maps.geometry(1,landscape,0,[],{...identityFit,dx:.05,dy:.04},movedScatter);
+a(Math.abs(globallyMoved.terrain[0].x-afterTerrain.terrain[0].x-30)<1e-7);
+a(Math.abs(globallyMoved.wallPieces[8].a.y-afterTerrain.wallPieces[8].a.y-17.6)<1e-7);
+const lShape=c.maps.geometry(5,landscape),group=lShape.wallPieces.filter(p=>p.floating);
+a.equal(group.length,2);a.equal(group[0].group,group[1].group);
+const draggedL=c.maps.geometry(5,landscape,0,[],identityFit,c.maps.dragPiece(landscape,lShape,{},'walls',group[0].group,10,10));
+for(const p of group)a(Math.abs(draggedL.wallPieces[p.id].a.x-p.a.x-10)<1e-7);
+const sarcophagus=c.maps.geometry(4,landscape),linked=sarcophagus.terrain.find(p=>Math.hypot(p.x-sarcophagus.objectives[0].x,p.y-sarcophagus.objectives[0].y)<1);
+const movedSarcophagus=c.maps.geometry(4,landscape,0,[],identityFit,c.maps.dragPiece(landscape,sarcophagus,{},'terrain',linked.id,20,15));
+a(Math.abs(movedSarcophagus.objectives[0].x-sarcophagus.objectives[0].x-20)<1e-7);
+a(Math.abs(movedSarcophagus.objectives[0].y-sarcophagus.objectives[0].y-15)<1e-7);
+// A shifted floating wall really changes line of sight, not only its overlay.
+const wallA=floating.a,wallB=floating.b,middle={x:(wallA.x+wallB.x)/2,y:(wallA.y+wallB.y)/2};
+const shotPositions={'n:a':{x:middle.x,y:middle.y-30,r:10},'p:b':{x:middle.x,y:middle.y+30,r:10}};
+const shotModels=[{key:'n:a',side:'npo',ready:true,ap:2,base:32,canShoot:true,range:12,wounds:9},{key:'p:b',side:'player',base:32,order:'Engage',wounds:5}];
+const shot={board:landscape,positions:shotPositions,models:shotModels,mapped:true,actionOrder:()=>['Shoot']};
+a.equal(c.plan({...shot,walls:beforeTerrain.walls}),null);
+const cleared=c.maps.geometry(1,landscape,0,[],identityFit,c.maps.dragPiece(landscape,beforeTerrain,{},'walls',floating.group,0,-75));
+a.equal(c.plan({...shot,walls:cleared.walls})?.id,'shoot');
+// A 39% vertical stretch plus a moved float must align using fixed walls.
+// Render a camera-like raster with thick wall edges and a separate glare patch.
+const trueFit={sx:.865,sy:1.39,dx:0,dy:.004};
+const expected=c.maps.geometry(1,landscape,1,[],trueFit),movedFloat=expected.wallPieces.find(p=>p.floating);
+const real=c.maps.geometry(1,landscape,1,[],trueFit,c.maps.dragPiece(landscape,expected,{},'walls',movedFloat.group,-90,0));
+const raster=new Uint8ClampedArray(600*440*4).fill(55);
+for(let y=0;y<440;y++)for(let x=0;x<600;x++){
+ const pixel={x,y},wall=real.wallPieces.some(p=>c.segmentDistance(pixel,p.a,p.b)<=5);
+ const scatter=real.terrain.some(p=>Math.hypot(x-p.x,y-p.y)<=p.r*.6);
+ const v=wall?190:scatter?120:55;
+ raster.fill(v,(y*600+x)*4,(y*600+x)*4+3);
+}
+// Glare should not make alignment lock onto one bright edge.
+for(let y=275;y<440;y++)for(let x=515;x<600;x++)raster.fill(245,(y*600+x)*4,(y*600+x)*4+3);
+const fit=c.maps.alignment(1,landscape,raster,600,440);
+a.equal(fit.rotation,1,JSON.stringify(fit));a(Math.abs(fit.fit.sy-trueFit.sy)<.07,JSON.stringify(fit));
+a(Math.abs(fit.fit.sx-trueFit.sx)<.07,JSON.stringify(fit));
+a(Math.abs(fit.fit.dy-trueFit.dy)<.04,JSON.stringify(fit));
+const forced=c.maps.alignment(1,landscape,raster,600,440,1);
+a.equal(forced.rotation,1);a(Math.abs(forced.fit.sy-trueFit.sy)<.07);
+console.log('Fixed-wall auto-alignment and persistent individual wall/scatter geometry passed.');
 
 // Experimental Recon ignores orders, but does not ignore walls or range.
 for(const order of ['Unknown','Conceal','Engage']){

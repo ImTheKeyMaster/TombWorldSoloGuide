@@ -541,39 +541,128 @@ function mapCore(){
     '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254],[740,148],[673,322],[812,322],[877,391],[945,458],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40],[943,532,40]],objectives:[]},
     '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264],[588,128],[648,332],[588,401],[451,533],[524,604],[657,604],[928,604],[178,804],[451,806]],terrain:[[454,131,27],[727,196,27],[510,261,40],[649,539,40],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
   };
-  function geometry(number,board,rotation=0,open=[],fit={sx:1,sy:1,dx:0,dy:0}){
-    const l=layouts[String(number).padStart(2,'0')];if(!l||!board)return null;
-    const W=board.x1-board.x0,H=board.y1-board.y0;
-    const point=(x,y)=>{
-      let u=(x-45)/990,v=(y-45)/840;
+  // A connected room network is fixed; disconnected wall components can
+  // move as a unit. Determine connections in the original mission coordinates.
+  const distanceToSegment=(x,y,[a,b,c,d])=>{
+    const dx=c-a,dy=d-b,len=dx*dx+dy*dy,t=len?Math.max(0,Math.min(1,((x-a)*dx+(y-b)*dy)/len)):0;
+    return Math.hypot(x-a-dx*t,y-b-dy*t);
+  };
+  function wallGroups(layout){
+    const walls=layout.walls,groups=[],seen=new Set(),touch=(a,b)=>
+      Math.max(Math.min(a[0],a[2]),Math.min(b[0],b[2]))<=Math.min(Math.max(a[0],a[2]),Math.max(b[0],b[2]))+4&&
+      Math.max(Math.min(a[1],a[3]),Math.min(b[1],b[3]))<=Math.min(Math.max(a[1],a[3]),Math.max(b[1],b[3]))+4;
+    for(let i=0;i<walls.length;i++){
+      if(seen.has(i))continue;
+      const members=[i];seen.add(i);
+      for(let j=0;j<members.length;j++)for(let k=0;k<walls.length;k++)if(!seen.has(k)&&touch(walls[members[j]],walls[k])){seen.add(k);members.push(k);}
+      groups.push({id:i,members,length:members.reduce((v,k)=>v+Math.hypot(walls[k][2]-walls[k][0],walls[k][3]-walls[k][1]),0)});
+    }
+    const fixed=groups.reduce((a,b)=>a.length>=b.length?a:b);
+    return walls.map((_,i)=>{const group=groups.find(g=>g.members.includes(i));return {group:group.id,floating:group!==fixed};});
+  }
+  const wallMetadata=Object.fromEntries(Object.entries(layouts).map(([key,l])=>[key,wallGroups(l)]));
+  const rotateDelta=(u,v,rotation)=>{for(let k=0;k<(rotation%4+4)%4;k++)[u,v]=[-v,u];return {u,v};};
+  function geometry(number,board,rotation=0,open=[],fit={sx:1,sy:1,dx:0,dy:0},edits={}){
+    const key=String(number).padStart(2,'0'),l=layouts[key];if(!l||!board)return null;
+    const W=board.x1-board.x0,H=board.y1-board.y0,meta=wallMetadata[key];
+    // Per-piece translation is stored in unrotated, unfitted mission space.
+    // A global rotation, scale or translation therefore carries the edits.
+    const point=(x,y,offset)=>{
+      let u=(x-45)/990+(offset?.u||0),v=(y-45)/840+(offset?.v||0);
       for(let k=0;k<(rotation%4+4)%4;k++)[u,v]=[1-v,u];
       return {x:board.x0+W*(.5+(u-.5)*fit.sx+fit.dx),y:board.y0+H*(.5+(v-.5)*fit.sy+fit.dy)};
     };
-    const doors=l.doors.map(([x,y],id)=>({...point(x,y),id,open:open.includes(id)}));
+    const wallOffset=i=>meta[i]?.floating?edits.walls?.[meta[i].group]:null;
+    const wallPieces=l.walls.map(([x,y,xx,yy],id)=>({id,...meta[id],a:point(x,y,wallOffset(id)),b:point(xx,yy,wallOffset(id))}));
+    const doors=l.doors.map(([x,y],id)=>{
+      // Bind each hatchway to its original wall, so the same gap moves with
+      // a floating wall and cannot migrate onto another nearby wall.
+      const wallIds=l.walls.map((w,i)=>distanceToSegment(x,y,w)<=5?i:null).filter(i=>i!==null);
+      return {...point(x,y,wallOffset(wallIds[0])),id,wallIds,open:open.includes(id)};
+    });
     const walls=[];
-    for(const [x,y,xx,yy] of l.walls){
-      const a=point(x,y),b=point(xx,yy),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
-      const gaps=doors.filter(d=>d.open&&Math.abs((d.x-a.x)*dy-(d.y-a.y)*dx)/len<2).map(d=>((d.x-a.x)*dx+(d.y-a.y)*dy)/len).filter(t=>t>0&&t<len).sort((a,b)=>a-b);
+    for(const {a,b,id} of wallPieces){
+      const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+      const gaps=doors.filter(d=>d.open&&d.wallIds.includes(id)&&Math.abs((d.x-a.x)*dy-(d.y-a.y)*dx)/len<3).map(d=>((d.x-a.x)*dx+(d.y-a.y)*dy)/len).filter(t=>t>0&&t<len).sort((a,b)=>a-b);
       let start=0;const half=1.05*W/board.width;
       for(const t of [...gaps,len+half]){const end=Math.min(len,t-half);if(end>start)walls.push([{x:a.x+dx*start/len,y:a.y+dy*start/len},{x:a.x+dx*end/len,y:a.y+dy*end/len}]);start=Math.max(start,t+half);}
     }
-    const terrain=l.terrain.map(([x,y,r])=>({...point(x,y),r:r/990*W}));
-    const objectives=l.objectives.map(([x,y,label])=>({...point(x,y),label}));
-    return {walls,doors,terrain,objectives,rotation,fit};
+    const terrain=l.terrain.map(([x,y,r],id)=>({...point(x,y,edits.terrain?.[id]),id,r:r/990*W}));
+    const objectives=l.objectives.map(([x,y,label])=>{
+      const id=l.terrain.findIndex(([tx,ty])=>Math.hypot(x-tx,y-ty)<=3);
+      return {...point(x,y,id>=0?edits.terrain?.[id]:null),label};
+    });
+    return {walls,wallPieces,doors,terrain,objectives,rotation,fit};
   }
-  function alignment(number,board,data,w,h){
-    if(!layouts[String(number).padStart(2,'0')])return null;
-    const gray=new Float32Array(w*h);for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+data[i*4+1]+data[i*4+2])/3;
-    const sample=(x,y)=>gray[Math.max(0,Math.min(h-1,Math.round(y)))*w+Math.max(0,Math.min(w-1,Math.round(x)))];
-    const edge=(p,n,offset)=>Math.abs(sample(p.x+n.x*offset,p.y+n.y*offset)-sample(p.x+n.x*(offset+2),p.y+n.y*(offset+2)));
-    let best=null;
-    for(let rotation=0;rotation<4;rotation++)for(const sx of [.9,1,1.1])for(const sy of [.9,1,1.1])for(const dx of [-.04,0,.04])for(const dy of [-.04,0,.04]){
-      const fit={sx,sy,dx,dy},g=geometry(number,board,rotation,[],fit);let sum=0,count=0;
-      for(const [a,b] of g.walls){const len=Math.hypot(b.x-a.x,b.y-a.y),n={x:-(b.y-a.y)/len,y:(b.x-a.x)/len};for(let t=10;t<len-10;t+=12){const p={x:a.x+(b.x-a.x)*t/len,y:a.y+(b.y-a.y)*t/len};if(p.x<15||p.x>w-15||p.y<15||p.y>h-15)continue;let e=0;for(const k of [-6,-4,-2,0,2,4,6])e=Math.max(e,edge(p,n,k));sum+=e-.5*(edge(p,n,12)+edge(p,n,-12));count++;}}
-      const score=count?sum/count-2*(Math.abs(sx-1)+Math.abs(sy-1)):0;
-      if(!best||score>best.score)best={rotation,fit,score};
+  function dragPiece(board,layout,edits,kind,id,dx,dy){
+    let points;
+    if(kind==='walls')points=layout.wallPieces.filter(p=>p.floating&&p.group===id).flatMap(p=>[p.a,p.b]);
+    else if(kind==='terrain'){
+      const t=layout.terrain.find(p=>p.id===id);
+      if(t){const r=t.r*.65;points=[{x:t.x-r,y:t.y-r},{x:t.x+r,y:t.y+r}];}
     }
-    return best;
+    if(!points?.length)return edits;
+    const clamp=(v,min,max)=>min>max?0:Math.max(min,Math.min(max,v));
+    dx=clamp(dx,board.x0-Math.min(...points.map(p=>p.x)),board.x1-Math.max(...points.map(p=>p.x)));
+    dy=clamp(dy,board.y0-Math.min(...points.map(p=>p.y)),board.y1-Math.max(...points.map(p=>p.y)));
+    const {u,v}=rotateDelta(dx/((board.x1-board.x0)*layout.fit.sx),dy/((board.y1-board.y0)*layout.fit.sy),-layout.rotation);
+    const old=edits[kind]?.[id]||{u:0,v:0};
+    return {...edits,[kind]:{...edits[kind],[id]:{u:old.u+u,v:old.v+v}}};
+  }
+  function alignment(number,board,data,w,h,forcedRotation=null){
+    const key=String(number).padStart(2,'0'),l=layouts[key];if(!l||data.length!==w*h*4)return null;
+    const gray=new Float32Array(w*h);for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]+data[i*4+1]+data[i*4+2])/3;
+    // Pair edges on opposite sides of a wall instead of locking onto one
+    // bright edge or glare patch. Cache scores to keep the wider search cheap.
+    const sample=(x,y)=>gray[Math.max(0,Math.min(h-1,y))*w+Math.max(0,Math.min(w-1,x))];
+    const evidence=(x,y,nx,ny)=>{
+      let best=0;
+      for(let rad=3;rad<=11;rad+=2){
+        const a=Math.abs(sample(x-nx*(rad+1),y-ny*(rad+1))-sample(x-nx*(rad-1),y-ny*(rad-1)));
+        const b=Math.abs(sample(x+nx*(rad+1),y+ny*(rad+1))-sample(x+nx*(rad-1),y+ny*(rad-1)));
+        best=Math.max(best,Math.min(65,Math.min(a,b))+.32*Math.min(75,Math.max(a,b)));
+      }
+      return best;
+    };
+    const edges=[new Float32Array(w*h),new Float32Array(w*h)];
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){edges[0][y*w+x]=evidence(x,y,1,0);edges[1][y*w+x]=evidence(x,y,0,1);}
+    const W=board.x1-board.x0,H=board.y1-board.y0;
+    const fixed=l.walls.filter((_,i)=>!wallMetadata[key][i].floating);
+    let best=null;
+    const rotations=forcedRotation===null?[0,1,2,3]:[(forcedRotation%4+4)%4];
+    for(const rotation of rotations){
+      // Normalized fixed segments only: movable walls and scatter cannot
+      // bias the global fit, even when their physical positions differ.
+      const point=(x,y)=>{let u=(x-45)/990,v=(y-45)/840;for(let k=0;k<rotation;k++)[u,v]=[1-v,u];return {u:u-.5,v:v-.5};};
+      const segments=fixed.map(([x,y,xx,yy])=>[point(x,y),point(xx,yy)]);
+      let local=null;
+      function evaluate(fit){
+        if(fit.sx<.65||fit.sx>1.65||fit.sy<.65||fit.sy>1.65||Math.abs(fit.dx)>.25||Math.abs(fit.dy)>.25)return;
+        const p=q=>({x:board.x0+W*(.5+q.u*fit.sx+fit.dx),y:board.y0+H*(.5+q.v*fit.sy+fit.dy)});
+        let sum=0,count=0;
+        for(const [u,v] of segments){
+          const a=p(u),b=p(v),len=Math.hypot(b.x-a.x,b.y-a.y),vertical=Math.abs(b.x-a.x)<1,field=edges[vertical?0:1];
+          let val=0,n=0,possible=0;
+          for(let t=10;t<len-10;t+=9){
+            possible++;const x=Math.round(a.x+(b.x-a.x)*t/len),y=Math.round(a.y+(b.y-a.y)*t/len);
+            if(x<4||x>w-5||y<4||y>h-5)continue;
+            val+=field[y*w+x];n++;
+          }
+          if(possible){sum+=val/Math.max(n,possible*.75);count++;}
+        }
+        const score=(count?sum/count:0)-1.5*(Math.abs(fit.sx-1)+Math.abs(fit.sy-1))-2*(Math.abs(fit.dx)+Math.abs(fit.dy));
+        if(!local||score>local.score)local={rotation,fit,score};
+      }
+      const scales=[.7,.85,1,1.15,1.3,1.45,1.6],shifts=[-.12,-.06,0,.06,.12];
+      for(const sx of scales)for(const sy of scales)for(const dx of shifts)for(const dy of shifts)evaluate({sx,sy,dx,dy});
+      for(const [step,shift] of [[.06,.024],[.025,.01],[.01,.004]]){
+        const f={...local.fit};
+        for(const sx of [-1,0,1])for(const sy of [-1,0,1])for(const dx of [-1,0,1])for(const dy of [-1,0,1])evaluate({sx:f.sx+sx*step,sy:f.sy+sy*step,dx:f.dx+dx*shift,dy:f.dy+dy*shift});
+      }
+      if(!best||local.score>best.score)best=local;
+    }
+    // No visible structural evidence is not permission to distort the map.
+    return best.score<6?{rotation:forcedRotation===null?0:rotations[0],fit:{sx:1,sy:1,dx:0,dy:0},score:best.score}:best;
   }
   // Use fixed reference bounds from the unscaled terrain, independent of
   // hatchway state. The mission overlay can stretch independently in X/Y;
@@ -596,7 +685,7 @@ function mapCore(){
     if(handle==='move')return {...fit,dx:clamp(fit.dx+dx/W,-.25,.25),dy:clamp(fit.dy+dy/H,-.25,.25)};
     function axis(lo,hi,s,d,delta,lower){
       const anchor=(lower?hi:lo)-.5;
-      let min=.65,max=1.35;
+      let min=.65,max=1.65;
       if(Math.abs(anchor)>1e-9){
         const a=s+(d-.25)/anchor,b=s+(d+.25)/anchor;
         min=Math.max(min,Math.min(a,b));max=Math.min(max,Math.max(a,b));
@@ -608,7 +697,7 @@ function mapCore(){
     const [sy,y]=axis(bounds.t,bounds.b,fit.sy,fit.dy,dy/H,handle.includes('n'));
     return {sx,sy,dx:x,dy:y};
   }
-  return {geometry,alignment,fitBounds,fitRect,dragFit};
+  return {geometry,alignment,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -829,10 +918,11 @@ function trackingUI(){
   }
   function open(host,config){
     if(!host||!config||document.documentElement.dataset.experimental!=='on')return;
-    if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),meta:{},mapRotation:0,mapFit:null,openDoors:[],capture:null};}
+    if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),meta:{},mapRotation:0,mapFit:null,mapEdits:{},openDoors:[],capture:null};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false,pendingPlacement=null;
+    let mapEdits=s.mapEdits||{},layoutEdited=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
@@ -922,7 +1012,7 @@ function trackingUI(){
       // pixels still show the original board until the next real capture.
       const confirmed={...positions};
       if(isMove(plan)&&plan.destination)confirmed[plan.actor]={...positions[plan.actor],...plan.destination};
-      continuation={token:config.token,turn:config.turn,actor:plan.actor,action:plan.id,frame,board:{...board},positions:confirmed,models,walls,objectives,mapped,rotation,mapFit,openDoors:[...openDoors]};
+      continuation={token:config.token,turn:config.turn,actor:plan.actor,action:plan.id,frame,board:{...board},positions:confirmed,models,walls,objectives,mapped,rotation,mapFit,mapEdits,openDoors:[...openDoors]};
       config.accept({...plan,movementConfirmed:isMove(plan),confirmedFollowUp:combined()?nextPlan:null},core.rangeSnapshot(board,confirmed,models));
     }
     const button=(label,fn,kind='secondary')=>{const b=document.createElement('button');b.type='button';b.className='btn '+kind;b.textContent=label;b.onclick=fn;return b;};
@@ -939,7 +1029,22 @@ function trackingUI(){
       return {bounds,left,right,top,bottom,corners:[['nw',left,top],['ne',right,top],['se',right,bottom],['sw',left,bottom]]};
     }
     function invalidateAlignment(){
-      refreshMap();
+      layoutEdited=true;refreshMap();
+    }
+    function reviewTerrain(){
+      pendingPlacement=null;plan=null;nextPlan=null;stage='terrain';update();
+    }
+    function movableAt(p){
+      const reach=Math.max(10,frame.width/55),candidates=[];
+      for(const t of mapLayout.terrain){
+        const d=core.dist(p,t),r=Math.max(reach,t.r*.65+4);
+        if(d<=r)candidates.push({kind:'terrain',id:t.id,rank:d/r});
+      }
+      for(const w of mapLayout.wallPieces.filter(w=>w.floating)){
+        const d=core.segmentDistance(p,w.a,w.b);
+        if(d<=reach)candidates.push({kind:'walls',id:w.group,rank:d/reach});
+      }
+      return candidates.sort((a,b)=>a.rank-b.rank)[0]||null;
     }
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
@@ -952,8 +1057,13 @@ function trackingUI(){
       }
       if(mapLayout&&stage==='terrain'){
         const c=canvas.getContext('2d');c.font='bold 11px system-ui';c.textAlign='center';
+        for(const w of mapLayout.wallPieces.filter(w=>w.floating)){
+          const x=(w.a.x+w.b.x)/2,y=(w.a.y+w.b.y)/2;
+          c.fillStyle='#f0c66a';c.strokeStyle='#06100c';c.lineWidth=1.5;c.beginPath();c.arc(x,y,4,0,Math.PI*2);c.fill();c.stroke();
+        }
         for(const p of mapLayout.terrain){c.strokeStyle='#eacb83';c.lineWidth=1.3;c.setLineDash([3,3]);c.beginPath();c.arc(p.x,p.y,Math.max(5,p.r*.65),0,Math.PI*2);c.stroke();}c.setLineDash([]);
         for(const p of mapLayout.doors){c.fillStyle=p.open?'#76f5a8':'#f0c66a';c.fillRect(p.x-4,p.y-4,8,8);}
+        canvas.dataset.terrainPieces=JSON.stringify({walls:mapLayout.wallPieces,terrain:mapLayout.terrain,doors:mapLayout.doors,fit:mapLayout.fit,rotation:mapLayout.rotation});
         const h=alignmentHandles();
         if(h){
           c.save();c.strokeStyle='#8ff5ca';c.lineWidth=1.5;c.setLineDash([6,5]);c.strokeRect(h.left,h.top,h.right-h.left,h.bottom-h.top);c.setLineDash([]);
@@ -965,7 +1075,7 @@ function trackingUI(){
           c.restore();
           canvas.dataset.alignmentHandles=JSON.stringify(h.corners);
         }
-      }else delete canvas.dataset.alignmentHandles;
+      }else{delete canvas.dataset.alignmentHandles;delete canvas.dataset.terrainPieces;}
       if(stage!=='crop'||!crop)return;
       const ctx=canvas.getContext('2d'),{x,y,w,h}=crop;
       ctx.fillStyle='rgba(3,12,8,.45)';ctx.beginPath();ctx.rect(0,0,frame.width,frame.height);ctx.rect(x,y,w,h);ctx.fill('evenodd');
@@ -976,10 +1086,10 @@ function trackingUI(){
         ctx.beginPath();ctx.arc(px,py,radius,0,Math.PI*2);ctx.fillStyle='#8ff5ca';ctx.fill();
       }
     };
-    function refreshMap(realign=false){
+    function refreshMap(realign=false,forcedRotation=null){
       if(!config.missionNumber||!frame||!board)return;
-      if(realign||!mapFit){const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;const found=maps.alignment(config.missionNumber,board,data,frame.width,frame.height);if(!found)return;rotation=found.rotation;mapFit=found.fit;}
-      mapLayout=maps.geometry(config.missionNumber,board,rotation,openDoors,mapFit);
+      if(realign||!mapFit){const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;const found=maps.alignment(config.missionNumber,board,data,frame.width,frame.height,forcedRotation);if(!found)return;rotation=found.rotation;mapFit=found.fit;}
+      mapLayout=maps.geometry(config.missionNumber,board,rotation,openDoors,mapFit,mapEdits);
       if(mapLayout){walls=mapLayout.walls;objectives=mapLayout.objectives;mapped=false;}
     }
     function update(){
@@ -1005,14 +1115,15 @@ function trackingUI(){
             if(!live()||pendingPlacement?.key!==selected)return;
             commitPlacement(pendingPlacement.hit);
           },'primary'));
+          if(pendingPlacement.reason==='terrain'&&mapLayout)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
         if(current&&!current.base){const label=document.createElement('label');label.className='rt-metadata';label.textContent='Base diameter (mm)';const input=document.createElement('input');input.type='number';input.min='10';input.max='100';input.placeholder='e.g. 32';input.onchange=()=>{const v=Number(input.value);if(v>=10&&v<=100){current.base=v;update();}};label.append(input);controls.append(label);}
         if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped)assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
-          tell('Drag inside the frame to move the layout. Drag a corner to resize it. Tap hatchways to toggle open or closed, then confirm the layout.');
-          const note=document.createElement('p');note.className='rt-metadata';note.textContent='Amber: walls, terrain and closed hatchways. Green squares: open hatchways.';controls.append(note);
-          controls.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;mapFit={sx:1,sy:1,dx:0,dy:0};openDoors=[];refreshMap();update();},'ghost'),button('Auto-align Mission Layout',()=>{openDoors=[];refreshMap(true);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():resetCalibration,'ghost'));
+          tell('Drag floating walls or scatter circles to move them. Drag the frame or corners to align the layout. Tap hatchways to toggle.');
+          const note=document.createElement('p');note.className='rt-metadata';note.textContent='Amber: walls, scatter and closed hatchways. Green squares: open hatchways.';controls.append(note);
+          controls.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;openDoors=[];layoutEdited=true;refreshMap(true,rotation);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():resetCalibration,'ghost'));
         }else{
           tell(config.setup?'No verified mission layout is available. Mark blocking terrain.':'No verified mission layout is available. Use the manual guide or mark blocking terrain.');
           const group=document.createElement('div');group.className='rt-actions';
@@ -1077,7 +1188,7 @@ function trackingUI(){
           if(skipped.length){
             const note=document.createElement('p');note.textContent='Higher-priority routes not found: '+skipped.map(s=>s.action+' ('+s.reason+')').join('; ');explanations.append(note);
           }
-          details.append(explanations);controls.append(details);
+          details.append(explanations);if(mapLayout&&!reused)details.append(button('Adjust Terrain',reviewTerrain,'ghost'));controls.append(details);
         }
       }
       repaint();reportResolution();
@@ -1141,12 +1252,12 @@ function trackingUI(){
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
       if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
-        const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit):null;
+        const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
         const comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
           if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();}
-          mapped=Boolean(s.mapped&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
+          mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
           const matches=core.track(s.positions,data,out.width,out.height,board,models,changed);
@@ -1167,9 +1278,9 @@ function trackingUI(){
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
       if(!mapped){tell('Confirm that the terrain matches the physical board before proceeding.');return;}
-      if(!reused){s.meta=Object.fromEntries(models.map(m=>[m.key,{base:m.base}]));s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.openDoors=[...openDoors];s.capture=capture;}
+      if(!reused){s.meta=Object.fromEntries(models.map(m=>[m.key,{base:m.base}]));s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.capture=capture;layoutEdited=false;}
       if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
-      const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit);
+      const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit,mapEdits);
       const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true};
       diagnostics=[];plan=core.plan({...input,diagnostics});nextPlan=null;
       if(plan){
@@ -1270,9 +1381,14 @@ function trackingUI(){
         e.preventDefault();dragging={kind:'crop',handle,p,rect:{...crop},id:e.pointerId};
       }else if(stage==='terrain'&&mapLayout){
         const h=alignmentHandles();if(!h)return;
-        const handle=h.corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0]||(p.x>=h.left&&p.x<=h.right&&p.y>=h.top&&p.y<=h.bottom?'move':null);
-        if(!handle)return;
-        dragging={kind:'map',handle,p,bounds:h.bounds,fit:{...mapFit},id:e.pointerId,moved:false};
+        const corner=h.corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0];
+        const piece=!corner&&movableAt(p);
+        if(piece)dragging={kind:'piece',piece,p,layout:mapLayout,edits:mapEdits,id:e.pointerId,moved:false};
+        else{
+          const handle=corner||(p.x>=h.left&&p.x<=h.right&&p.y>=h.top&&p.y<=h.bottom?'move':null);
+          if(!handle)return;
+          dragging={kind:'map',handle,p,bounds:h.bounds,fit:{...mapFit},id:e.pointerId,moved:false};
+        }
       }else return;
       canvas.setPointerCapture(e.pointerId);
     });
@@ -1281,15 +1397,16 @@ function trackingUI(){
       const p=canvasPoint(e),dx=p.x-dragging.p.x,dy=p.y-dragging.p.y;
       if(dragging.kind==='crop'&&stage==='crop'){
         crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
-      }else if(dragging.kind==='map'&&stage==='terrain'){
+      }else if((dragging.kind==='map'||dragging.kind==='piece')&&stage==='terrain'){
         // Keep a tap distinct from dragging, including taps directly on doors.
         if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width)return;
         dragging.moved=true;suppressMapClick=true;
-        mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
+        if(dragging.kind==='piece')mapEdits=maps.dragPiece(board,dragging.layout,dragging.edits,dragging.piece.kind,dragging.piece.id,dx,dy);
+        else mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
         invalidateAlignment();repaint();
       }
     });
-    const endDrag=e=>{if(dragging?.id===e.pointerId){if(dragging.kind==='map'&&dragging.moved)suppressMapClick=true;dragging=null;}};
+    const endDrag=e=>{if(dragging?.id===e.pointerId){if((dragging.kind==='map'||dragging.kind==='piece')&&dragging.moved)suppressMapClick=true;dragging=null;}};
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
     const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
     function commitPlacement(hit){
