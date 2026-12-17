@@ -662,7 +662,7 @@ with sync_playwright() as p:
         const ctx=src.getContext('2d');ctx.drawImage(im,0,0);
         ctx.fillStyle='#1e1e1e';ctx.fillRect(88,88,24,24);
         ctx.fillStyle='#e0e0e0';ctx.fillRect(97,97,6,6);
-        const blob=await new Promise(r=>src.toBlob(r,'image/png'));window.fetch=async()=>new Response(blob,{headers:{'Content-Type':'image/png'}});
+        const blob=await new Promise(r=>src.toBlob(r,'image/png'));window.highCaptureCount=0;window.fetch=async()=>{highCaptureCount++;return new Response(blob,{headers:{'Content-Type':'image/png'}});};
         reconConfig={...reconConfig,token:{}};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""",base64.b64encode(image()).decode())
@@ -687,10 +687,17 @@ with sync_playwright() as p:
     }""")
 
     assert high.locator('.rt-identify-progress').inner_text()=='0/2 identified'
-    tap_high(35,35)
-    assert pending.count()==0
-    tap_high(93,73)
-    assert pending.is_visible()
+    capture_count=high.evaluate('highCaptureCount')
+    # Adding/removing the proposal changes the dialog height. A touch must not
+    # also produce a compatibility click that starts another camera capture.
+    for _ in range(3):
+        tap_high(35,35)
+        assert pending.count()==0
+        assert canvas_high.is_visible()
+        assert high.evaluate('highCaptureCount')==capture_count
+        tap_high(93,73)
+        assert pending.is_visible()
+        assert high.evaluate('highCaptureCount')==capture_count
     high.get_by_role('button',name='Next miniature').click()
     assert pending.count()==0
     assert high.locator('.rt-identify-progress').inner_text()=='0/2 identified'

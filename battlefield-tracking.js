@@ -1512,6 +1512,10 @@ function trackingUI(){
     };
     if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}
+    // Identification commits on pointer release and can immediately resize the
+    // dialog. Cancel the compatibility click at touchstart so it cannot act on
+    // a different control after the layout changes. Pointer events still run.
+    canvas.addEventListener('touchstart',e=>{if(stage==='identify'&&frame&&live()&&e.cancelable)e.preventDefault();},{passive:false});
     canvas.addEventListener('pointerdown',e=>{
       if(!frame||!live()||dragging||e.button!==0)return;
       suppressCanvasClick=false;
