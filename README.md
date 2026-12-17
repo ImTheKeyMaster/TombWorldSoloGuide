@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.12
+# Tomb World Battle Guide v10.2.13
+
+## v10.2.13
+
+- Experimental Recon: center and fit the full board photo at the top of the tactical decision screen, condense the action and AP summary, prioritize confirmation controls, and keep tactical explanations in an expandable section. Calibration, camera capture and Standard mode are unchanged.
 
 ## v10.2.12
 
