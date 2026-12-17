@@ -19,8 +19,9 @@ setSource('http://10.10.10.1/stream');assert.equal(getSource(),'http://10.10.10.
   vm.runInNewContext(fs.readFileSync(require.resolve('../camera-feed.js'),'utf8'),sandbox);
   const native=sandbox.window.TombWorldCamera;
   const capture=native.frame();const id=native.takeNativeRequest();assert.ok(id);assert.equal(native.takeNativeRequest(),null);
-  assert.equal(native.finishNativeRequest(id,'/9j/2Q==',null),true);const result=await capture;assert.equal(result.width,640);assert.equal(result.height,480);
+  assert.equal(native.finishNativeRequest(id,'/9j/2Q==',null),true);const result=await capture;assert.equal(result.width,640);assert.equal(result.height,480);assert.equal(result.sourceWidth,640);assert.equal(result.sourceHeight,480);
   assert.equal(native.finishNativeRequest(id,'/9j/2Q==',null),false);
+  const reduced=native.frame(undefined,320);native.finishNativeRequest(native.takeNativeRequest(),'/9j/2Q==',null);const small=await reduced;assert.equal(small.width,320);assert.equal(small.height,240);assert.equal(small.sourceWidth,640);assert.equal(small.sourceHeight,480);
   const failure=native.frame();const failedId=native.takeNativeRequest();native.finishNativeRequest(failedId,null,'Camera unreachable');await assert.rejects(failure,/Camera unreachable/);
   const controller=new AbortController(),aborted=native.frame(controller.signal);const abortedId=native.takeNativeRequest();controller.abort();await assert.rejects(aborted,/cancelled/);assert.equal(native.finishNativeRequest(abortedId,'/9j/2Q==',null),false);
   const invalid=native.frame();native.finishNativeRequest(native.takeNativeRequest(),'not-a-jpeg',null);await assert.rejects(invalid,/Invalid or oversized/);
