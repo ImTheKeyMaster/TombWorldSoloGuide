@@ -131,8 +131,8 @@ try:
         assert page.get_by_text("Skip Recon Setup",exact=True).count()==0
         # Even when the camera is unavailable, settings remain accessible.
         connection=page.locator(".rt-camera-settings")
-        if connection.get_attribute("open") is None:
-            connection.locator("summary").click()
+        connection.locator(".rt-camera-config-status[data-state=error]").wait_for(state="visible")
+        assert connection.get_attribute("open") is not None
         connection.get_by_role("button",name="Game Menu",exact=True).click()
         assert page.locator("#modalTitle").inner_text()=="Game Menu"
         toggle.click()
