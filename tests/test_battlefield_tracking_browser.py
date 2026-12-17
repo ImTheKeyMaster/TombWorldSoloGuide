@@ -75,7 +75,7 @@ with sync_playwright() as p:
     page.get_by_text('Camera Connection',exact=True).click()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
 
-    canvas=page.locator("canvas")
+    canvas=page.locator(".recon-frame canvas")
     def tap(x,y):
         b=canvas.bounding_box()
         canvas.click(position={"x":b["width"]*x/300,"y":b["height"]*y/300})
@@ -204,6 +204,15 @@ with sync_playwright() as p:
     page.locator(".rt-check input").check()
     page.get_by_text("Finish Recon Setup",exact=True).click()
     assert page.evaluate("window.setupDone===true")
+    # Exercise the terrain magnifier in the production dialog, including
+    # its scrolling and clipping rules rather than a bare photo fixture.
+    page.evaluate("""() => {
+        const host=document.querySelector('#host'),dialog=document.createElement('dialog');
+        dialog.id='modal';dialog.className='modal';
+        dialog.innerHTML='<div id="modalBody"><div class="modal-inner"><h2 id="modalTitle">Battlefield Recon</h2></div></div>';
+        document.body.append(dialog);dialog.querySelector('.modal-inner').append(host);dialog.showModal();
+        document.documentElement.dataset.ui='tomb';
+    }""")
     # A real mission ID loads a geometry overlay rather than manual marking controls.
     page.evaluate("reconConfig={...reconConfig,token:{},missionNumber:'01'};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text('Confirm Board Area',exact=True).click()
@@ -229,19 +238,47 @@ with sync_playwright() as p:
         box=canvas.bounding_box();size=logical_size()
         return box["x"]+box["width"]*x/size[0],box["y"]+box["height"]*y/size[1]
     touch=page.context.new_cdp_session(page)
-    def drag_map(x,y,dx,dy,*,finger=False):
+    loupe=page.locator('.rt-drag-loupe')
+    def check_loupe(expected_center,px,py):
+        assert loupe.is_visible()
+        box=loupe.bounding_box()
+        assert box['width']>=100 and box['height']==box['width']
+        width,height=page.viewport_size['width'],page.viewport_size['height']
+        assert box['x']>=0 and box['y']>=0 and box['x']+box['width']<=width and box['y']+box['height']<=height, box
+        assert not (box['x']-20<px<box['x']+box['width']+20 and box['y']-20<py<box['y']+box['height']+20), (box,px,py)
+        assert loupe.evaluate("(el)=>getComputedStyle(el).pointerEvents==='none'")
+        x,y=expected_center()
+        assert abs(float(loupe.get_attribute('data-center-x'))-x)<.01
+        assert abs(float(loupe.get_attribute('data-center-y'))-y)<.01
+        # A real image preview shows the wall/terrain overlay, not a blank popup.
+        assert loupe.evaluate("""el=>{
+            const p=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+            let count=0;for(let i=0;i<p.length;i+=4)if(p[i]>150&&p[i+1]>100&&p[i+1]<p[i]&&p[i+2]<p[i+1]-20)count++;
+            return count>3;
+        }""")
+    def drag_map(x,y,dx,dy,*,finger=False,expected_center=None):
         canvas.scroll_into_view_if_needed()
         px,py=screen_point(x,y);ex,ey=screen_point(x+dx,y+dy)
         if not finger:
             page.mouse.move(px,py);page.mouse.down()
-            page.mouse.move(ex,ey,steps=6);page.mouse.up()
+            if expected_center: check_loupe(expected_center,px,py)
+            else: assert not loupe.is_visible()
+            page.mouse.move(ex,ey,steps=6)
+            if expected_center: check_loupe(expected_center,ex,ey)
+            page.mouse.up();assert not loupe.is_visible()
             return
         # Real Chromium touch input exercises pointer capture and click
         # suppression, not just the desktop mouse path.
         touch.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":px,"y":py}]})
+        if expected_center: check_loupe(expected_center,px,py)
+        else: assert not loupe.is_visible()
         for i in range(1,7):
-            touch.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":px+(ex-px)*i/6,"y":py+(ey-py)*i/6}]})
+            tx,ty=px+(ex-px)*i/6,py+(ey-py)*i/6
+            touch.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":tx,"y":ty}]})
+            if expected_center: check_loupe(expected_center,tx,ty)
+            else: assert not loupe.is_visible()
         touch.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+        assert not loupe.is_visible()
     before=handles()
     assert len(before)==4 and canvas.evaluate("(el)=>getComputedStyle(el).touchAction")=="none"
     canvas.scroll_into_view_if_needed()
@@ -290,7 +327,10 @@ with sync_playwright() as p:
     floating=next(w for w in original['walls'] if w['floating'])
     x=(floating['a']['x']+floating['b']['x'])/2
     y=(floating['a']['y']+floating['b']['y'])/2
-    drag_map(x,y,20,-15,finger=True)
+    def wall_center():
+        w=pieces()['walls'][floating['id']]
+        return (w['a']['x']+w['b']['x'])/2,(w['a']['y']+w['b']['y'])/2
+    drag_map(x,y,20,-15,finger=True,expected_center=wall_center)
     wall_adjusted=pieces()
     assert abs(wall_adjusted['walls'][floating['id']]['a']['x']-floating['a']['x'])>5, (floating,wall_adjusted)
     assert [w for w in wall_adjusted['walls'] if not w['floating']]==[w for w in original['walls'] if not w['floating']]
@@ -308,11 +348,21 @@ with sync_playwright() as p:
                 targets.append((t,p))
     assert targets, (reach,wall_adjusted)
     t,p=targets[0]
-    drag_map(*p,20,12,finger=True)
+    def scatter_center():
+        marker=pieces()['terrain'][t['id']]
+        return marker['x'],marker['y']
+    drag_map(*p,20,12,finger=True,expected_center=scatter_center)
     edited=pieces()
     assert abs(edited['terrain'][t['id']]['x']-t['x'])>5
     assert [q for q in edited['terrain'] if q['id']!=t['id']]==[q for q in wall_adjusted['terrain'] if q['id']!=t['id']]
     assert edited['walls']==wall_adjusted['walls'] and edited['fit']==original['fit']
+    # A canceled touch also removes the magnifier without moving a marker.
+    canvas.scroll_into_view_if_needed()
+    xy=screen_point(*scatter_center())
+    touch.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":xy[0],"y":xy[1]}]})
+    check_loupe(scatter_center,*xy)
+    touch.send("Input.dispatchTouchEvent",{"type":"touchCancel","touchPoints":[]})
+    assert not loupe.is_visible() and pieces()==edited
     # Hatchway taps still work when locked, including after a touch drag.
     door=next(d for d in edited['doors'] if 20<d['x']<W-20 and 20<d['y']<H-20)
     canvas.scroll_into_view_if_needed()
@@ -345,6 +395,7 @@ with sync_playwright() as p:
     restored=pieces()
     assert canvas.get_attribute('data-terrain-locked')=='true'
     assert restored['walls']==edited['walls'] and restored['terrain']==edited['terrain'] and restored['doors']==edited['doors'], (restored,edited)
+    page.evaluate("()=>{const dialog=document.querySelector('#modal');dialog.close();document.body.append(document.querySelector('#host'));dialog.remove();delete document.documentElement.dataset.ui;}")
     # A blocked assessment must explain its cause and allow direct roster correction.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actionOrder:()=>['Overcharge']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
@@ -519,7 +570,7 @@ with sync_playwright() as p:
         const values=Array.from(row).filter((_,i)=>i%4===0);
         return Math.max(...values)-Math.min(...values)>100;
     }""")
-    canvas_high=high.locator('canvas')
+    canvas_high=high.locator('.recon-frame canvas')
     def tap_high(x,y):
         b=canvas_high.bounding_box()
         canvas_high.tap(position={"x":b["width"]*x/300,"y":b["height"]*y/300})
