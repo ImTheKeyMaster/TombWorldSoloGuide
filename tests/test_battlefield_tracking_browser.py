@@ -214,17 +214,17 @@ with sync_playwright() as p:
     assert page.locator('.rt-check input').count()==0
     assert page.get_by_text('Adjust mission alignment',exact=True).count()==0
     assert page.get_by_text('Rotate Mission Layout 90°',exact=True).count()==1
-    assert page.get_by_text('Auto-align Mission Layout',exact=True).count()==1
+    assert page.get_by_text('Auto-align Mission Layout',exact=True).count()==0
     # Drag a mission corner and then translate the whole overlay on the photo.
     import json
-    # Reset the synthetic image's auto-alignment to a deterministic, in-frame fit.
+    # Rotate refits the selected orientation automatically.
     page.get_by_text('Rotate Mission Layout 90°',exact=True).click()
     canvas.scroll_into_view_if_needed()
     def handles():
         return json.loads(canvas.get_attribute("data-alignment-handles"))
     def drag_map(x,y,dx,dy):
         box=canvas.bounding_box()
-        size=canvas.evaluate("(el)=>[el.width,el.height]")
+        size=canvas.evaluate("(el)=>{const t=el.getContext('2d').getTransform();return [el.width/t.a,el.height/t.d]}")
         px=box["x"]+box["width"]*x/size[0]
         py=box["y"]+box["height"]*y/size[1]
         page.mouse.move(px,py);page.mouse.down()
@@ -237,17 +237,57 @@ with sync_playwright() as p:
     assert resized[0][1]>before[0][1] and resized[0][2]>before[0][2], (before,resized,canvas.bounding_box())
     assert abs(resized[2][1]-before[2][1])<1 and abs(resized[2][2]-before[2][2])<1
     assert page.locator('.rt-check input').count()==0
-    cx=(resized[0][1]+resized[2][1])/2;cy=(resized[0][2]+resized[2][2])/2
+    import math
+    def pieces():
+        return json.loads(canvas.get_attribute('data-terrain-pieces'))
+    def gap(p,a,b):
+        dx,dy=b['x']-a['x'],b['y']-a['y']
+        t=max(0,min(1,((p[0]-a['x'])*dx+(p[1]-a['y'])*dy)/(dx*dx+dy*dy)))
+        return math.hypot(p[0]-a['x']-dx*t,p[1]-a['y']-dy*t)
+    def free(p,layout,frame):
+        return (all(math.hypot(p[0]-x,p[1]-y)>35 for _,x,y in frame)
+                and all(math.hypot(p[0]-t['x'],p[1]-t['y'])>max(18,t['r']*.65+5) for t in layout['terrain'])
+                and all(gap(p,w['a'],w['b'])>18 for w in layout['walls'] if w['floating']))
+    cx,cy=next((resized[0][1]+fx*(resized[2][1]-resized[0][1]),resized[0][2]+fy*(resized[2][2]-resized[0][2]))
+               for fx in [.5,.35,.65,.25,.75] for fy in [.3,.5,.65,.2,.8]
+               if free((resized[0][1]+fx*(resized[2][1]-resized[0][1]),resized[0][2]+fy*(resized[2][2]-resized[0][2])),pieces(),resized))
     drag_map(cx,cy,20,10)
     translated=handles()
     assert translated[0][1]>resized[0][1] and translated[0][2]>resized[0][2]
     assert page.locator('.rt-check input').count()==0
+    # Float and scatter are independent of the global mission frame.
+    original=pieces()
+    floating=next(w for w in original['walls'] if w['floating'])
+    x=(floating['a']['x']+floating['b']['x'])/2
+    y=(floating['a']['y']+floating['b']['y'])/2
+    drag_map(x,y,20,-15)
+    wall_adjusted=pieces()
+    assert abs(wall_adjusted['walls'][floating['id']]['a']['x']-floating['a']['x'])>5, (floating,wall_adjusted)
+    assert [w for w in wall_adjusted['walls'] if not w['floating']]==[w for w in original['walls'] if not w['floating']]
+    assert wall_adjusted['terrain']==original['terrain'] and handles()==translated
+    t=next(t for t in wall_adjusted['terrain'] if all(math.hypot(t['x']-x,t['y']-y)>35 for _,x,y in translated))
+    drag_map(t['x'],t['y'],20,12)
+    edited=pieces()
+    assert abs(edited['terrain'][t['id']]['x']-t['x'])>5
+    assert [q for q in edited['terrain'] if q['id']!=t['id']]==[q for q in wall_adjusted['terrain'] if q['id']!=t['id']]
+    assert edited['walls']==wall_adjusted['walls'] and handles()==translated
     # Confirmation is one click after adjustment, with no redundant checkbox.
     assert page.get_by_text("Adjust mission alignment",exact=True).count()==0
     assert page.get_by_text("← Left",exact=True).count()==0
     page.get_by_text('Confirm Mission Layout',exact=True).click()
     assert page.locator('.rt-identify').is_visible()
     assert page.locator('select[aria-label="Operative to identify"]').count()==0
+    # Complete setup and reopen with the same token; corrections must survive scans.
+    tap(93,73)
+    if page.get_by_text('Confirm Miniature Position',exact=True).count(): page.get_by_text('Confirm Miniature Position',exact=True).click()
+    tap(150,73)
+    if page.get_by_text('Confirm Miniature Position',exact=True).count(): page.get_by_text('Confirm Miniature Position',exact=True).click()
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Board Area',exact=True).click()
+    page.get_by_text('Finish Recon Setup',exact=True).wait_for()
+    restored=pieces()
+    assert restored['walls']==edited['walls'] and restored['terrain']==edited['terrain'], (restored,edited)
     # A blocked assessment must explain its cause and allow direct roster correction.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actionOrder:()=>['Overcharge']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()

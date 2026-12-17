@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.17
+# Tomb World Battle Guide v10.2.18
+
+## v10.2.18
+
+- Experimental Recon: automatically fit the mission overlay to fixed walls with independent horizontal/vertical scale and coarse-to-fine edge alignment, including after manual rotation. Remove the redundant auto-align button. Drag disconnected wall components or scatter circles individually, retaining corrected terrain and hatchways for subsequent scans and tactical planning. A terrain conflict can reopen the layout without losing identified miniatures.
 
 ## v10.2.17
 
