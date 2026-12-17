@@ -710,7 +710,44 @@ function snapCore(){
     }
     return best;
   }
-  return {snap,terrainBlocked};
+  // If a circular fit fails, a locally distinct foreground patch can still
+  // support an explicitly confirmed placement. A blank floor tap cannot.
+  function visibleForeground(data,w,h,tap,r){
+    const sample=(x,y)=>{x=Math.round(x);y=Math.round(y);return x<0||y<0||x>=w||y>=h?null:(y*w+x)*4;};
+    const bg=rays.flatMap(([dx,dy])=>[1.4,1.75].map(d=>sample(tap.x+dx*r*d,tap.y+dy*r*d))).filter(i=>i!==null);
+    if(bg.length<24)return false;
+    const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)];
+    const background=[0,1,2].map(channel=>median(bg.map(i=>data[i+channel])));
+    const foreground=(x,y)=>{
+      const i=sample(x,y);return i!==null&&Math.max(...background.map((v,k)=>Math.abs(v-data[i+k])))>=18;
+    };
+    let hits=0,total=0,center=0;
+    for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)if(foreground(tap.x+x,tap.y+y))center++;
+    const radius=Math.max(2,r*.45);
+    for(let y=Math.ceil(-radius);y<=radius;y++)for(let x=Math.ceil(-radius);x<=radius;x++){
+      if(x*x+y*y>radius*radius)continue;
+      total++;if(foreground(tap.x+x,tap.y+y))hits++;
+    }
+    return center>=15&&hits>=total*.6;
+  }
+  // Fit the actual image independently of the estimated mission overlay.
+  // Never silently accept a mask conflict; let the player verify the fit.
+  // Retry at the higher display resolution when the analysis image misses.
+  function identify(data,w,h,tap,r,blocked=()=>false,detail=null){
+    let hit=snap(data,w,h,tap,r),detailForeground=false;
+    if(!hit&&detail&&detail.width>w){
+      const sx=detail.width/w,sy=detail.height/h;
+      const full=typeof detail.data==='function'?detail.data():detail.data;
+      const point={x:tap.x*sx,y:tap.y*sy};
+      const fitted=snap(full,detail.width,detail.height,point,r*sx);
+      if(fitted)hit={...fitted,x:fitted.x/sx,y:fitted.y/sy,r:fitted.r/sx,detectedRadius:fitted.detectedRadius/sx,offset:fitted.offset/sx};
+      else detailForeground=visibleForeground(full,detail.width,detail.height,point,r*sx);
+    }
+    if(hit)return {hit,reason:blocked({...tap,r})||blocked(hit)?'terrain':null};
+    if(detailForeground||visibleForeground(data,w,h,tap,r))return {hit:{x:tap.x,y:tap.y,r},reason:'uncertain'};
+    return null;
+  }
+  return {snap,terrainBlocked,identify,visibleForeground};
 }
 function trackingUI(){
   const core=trackingCore(),calibration=calibrationCore(),maps=mapCore(),snapping=snapCore();
@@ -795,7 +832,7 @@ function trackingUI(){
     if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),meta:{},mapRotation:0,mapFit:null,openDoors:[],capture:null};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m,...(s.meta[m.key]?.base&&!m.base?{base:s.meta[m.key].base}:{})}));
-    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false;
+    let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressMapClick=false,pendingPlacement=null;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const tell=t=>status.textContent=t;
@@ -810,7 +847,7 @@ function trackingUI(){
     function selectAdjacentModel(step){
       const index=models.findIndex(m=>m.key===selected),next=models[index+step];
       if(stage!=='identify'||!next)return;
-      selected=next.key;update();
+      selected=next.key;pendingPlacement=null;update();
     }
     prevModel.onclick=()=>selectAdjacentModel(-1);nextModel.onclick=()=>selectAdjacentModel(1);
     function showIdentity(current,missing){
@@ -909,6 +946,10 @@ function trackingUI(){
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
       if(!frame)return;
       draw(canvas,frame,positions,models,board,stage==='identify'&&mapLayout?[]:walls,stage==='identify'&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,stage==='identify'?selected:null);
+      if(stage==='identify'&&pendingPlacement){
+        const ctx=canvas.getContext('2d'),p=pendingPlacement.hit;
+        ctx.save();ctx.setLineDash([4,3]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,p.r+1,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#f0c66a';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
+      }
       if(mapLayout&&stage==='terrain'){
         const c=canvas.getContext('2d');c.font='bold 11px system-ui';c.textAlign='center';
         for(const p of mapLayout.terrain){c.strokeStyle='#eacb83';c.lineWidth=1.3;c.setLineDash([3,3]);c.beginPath();c.arc(p.x,p.y,Math.max(5,p.r*.65),0,Math.PI*2);c.stroke();}c.setLineDash([]);
@@ -958,8 +999,15 @@ function trackingUI(){
         const current=models.find(m=>m.key===selected);
         showIdentity(current,missing);
         tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':'Tap this miniature on the photo.');
+        if(pendingPlacement?.key===selected){
+          tell(pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
+          controls.append(button('Confirm Miniature Position',()=>{
+            if(!live()||pendingPlacement?.key!==selected)return;
+            commitPlacement(pendingPlacement.hit);
+          },'primary'));
+        }
         if(current&&!current.base){const label=document.createElement('label');label.className='rt-metadata';label.textContent='Base diameter (mm)';const input=document.createElement('input');input.type='number';input.min='10';input.max='100';input.placeholder='e.g. 32';input.onchange=()=>{const v=Number(input.value);if(v>=10&&v<=100){current.base=v;update();}};label.append(input);controls.append(label);}
-        if(!missing.length)controls.append(button('Confirm Operative Positions',()=>{if(mapped)assess();else{stage='terrain';update();}},'primary'));
+        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped)assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
           tell('Drag inside the frame to move the layout. Drag a corner to resize it. Tap hatchways to toggle open or closed, then confirm the layout.');
@@ -1037,7 +1085,7 @@ function trackingUI(){
     }
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
-      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;plan=null;dragging=null;frame=raw;autoRectified=false;markerOrder=null;
+      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;plan=null;dragging=null;pendingPlacement=null;frame=raw;autoRectified=false;markerOrder=null;
       const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers||calibration.detect(data,raw.width,raw.height);
       if(markers)markerOrder=markers.map(p=>p.id).join(',');
       if(q){
@@ -1169,7 +1217,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
+      setPlanLayout(false);pendingPlacement=null;identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1243,6 +1291,16 @@ function trackingUI(){
     });
     const endDrag=e=>{if(dragging?.id===e.pointerId){if(dragging.kind==='map'&&dragging.moved)suppressMapClick=true;dragging=null;}};
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
+    const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
+    function commitPlacement(hit){
+      pendingPlacement=null;
+      const m=models.find(m=>m.key===selected);if(!m)return;
+      if(alreadyAssigned(hit)){update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}
+      const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
+      positions[selected]={x:hit.x,y:hit.y,r:hit.r,template:core.patch(data,frame.width,frame.height,hit,hit.r)};
+      const index=models.indexOf(m);
+      selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;update();
+    }
     canvas.onclick=e=>{
       if(!frame||!live())return;
       if(suppressMapClick){suppressMapClick=false;return;}
@@ -1254,12 +1312,14 @@ function trackingUI(){
         const r=Math.max(5,Math.round((m.base||32)/50.8*(board.x1-board.x0)/board.width));
         const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
         const blocked=q=>mapped&&snapping.terrainBlocked(q,r,walls,mapLayout?.terrain||[]);
-        const hit=snapping.snap(data,frame.width,frame.height,p,r,blocked);
-        if(!hit){tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
-        if(Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||r))*.75))){tell('That miniature is already identified. Use the arrows to revisit it.');return;}
-        positions[selected]={x:hit.x,y:hit.y,r:hit.r,template:core.patch(data,frame.width,frame.height,hit,hit.r)};
-        const index=models.indexOf(m);
-        selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;update();
+        const detail=detailFor(frame),hi=detail!==frame?{width:detail.width,height:detail.height,data:()=>detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data}:null;
+        const result=snapping.identify(data,frame.width,frame.height,p,r,blocked,hi);
+        const hadPending=Boolean(pendingPlacement);pendingPlacement=null;
+        if(!result){if(hadPending)update();tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
+        const {hit,reason}=result;
+        if(alreadyAssigned(hit)){if(hadPending)update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}
+        if(reason){pendingPlacement={key:selected,hit,reason};update();return;}
+        commitPlacement(hit);
       }else if(stage==='terrain'&&mapLayout){const door=mapLayout.doors.reduce((best,d)=>core.dist(d,p)<12&&(!best||core.dist(d,p)<core.dist(best,p))?d:best,null);if(door){openDoors=door.open?openDoors.filter(id=>id!==door.id):[...openDoors,door.id];refreshMap();update();}}
       else if(stage==='wall'){if(!wallStart){wallStart=p;update();}else{if(core.dist(wallStart,p)<4)return;walls.push([wallStart,p]);mapped=false;wallStart=null;stage='terrain';update();}}
       else if(stage==='objective'){objectives.push(p);stage='terrain';update();}

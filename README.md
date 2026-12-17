@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.16
+# Tomb World Battle Guide v10.2.17
+
+## v10.2.17
+
+- Experimental Recon: retry a missed miniature fit with the preserved high-detail image. If the fitted base conflicts with the estimated terrain overlay or a visible foreground patch cannot be fitted confidently, show an amber marker for explicit position confirmation without registering an empty tap or advancing the roster. Preserve automatic advancement for confident matches and duplicate-position protection.
 
 ## v10.2.16
 
