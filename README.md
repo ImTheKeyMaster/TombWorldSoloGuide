@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.23
+# Tomb World Battle Guide v10.2.24
+
+## v10.2.24
+
+- Experimental Recon: reuse the 2.5× magnifier while identifying or correcting miniatures. Tap normally or slide to aim and release on the photo; canceling or releasing outside the board leaves the selection unchanged. Existing base snapping and duplicate-position checks remain unchanged; no extra camera frames or relay update required.
 
 ## v10.2.23
 

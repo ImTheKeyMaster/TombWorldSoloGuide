@@ -143,9 +143,48 @@ with sync_playwright() as p:
         assert page.get_by_text('Confirm Operative Positions',exact=True).count()==0
     # Tap off-centre but within the actual base; rendered ring must fit the base.
     page.evaluate("() => {window.rings=[];const arc=CanvasRenderingContext2D.prototype.arc;CanvasRenderingContext2D.prototype.arc=function(x,y,r,...args){rings.push([x,y,r]);return arc.call(this,x,y,r,...args)};}")
-    # Use actual touchscreen input, not a simulated mouse click.
-    b=canvas.bounding_box()
-    canvas.tap(position={"x":b["width"]*97/300,"y":b["height"]*75/300})
+    # Hold and slide on the actual touchscreen to aim at an operative. The
+    # magnifier must stay out of the way and follow the finger without selecting
+    # early, then select once at the release point using the existing rim fit.
+    assert canvas.evaluate("el=>getComputedStyle(el).touchAction==='none'")
+    selection_touch=page.context.new_cdp_session(page)
+    selection_loupe=page.locator('.rt-drag-loupe')
+    def selection_point(x,y):
+        b=canvas.bounding_box()
+        return {"x":b["x"]+b["width"]*x/300,"y":b["y"]+b["height"]*y/300}
+    def selection_gesture(kind,x=None,y=None):
+        selection_touch.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[] if x is None else [selection_point(x,y)]})
+    def check_selection_loupe(x,y):
+        assert selection_loupe.is_visible()
+        box=selection_loupe.bounding_box();finger=selection_point(x,y)
+        assert box['width']>=100 and box['height']==box['width']
+        assert box['x']>=0 and box['y']>=0 and box['x']+box['width']<=390 and box['y']+box['height']<=844
+        assert not (box['x']-20<finger['x']<box['x']+box['width']+20 and box['y']-20<finger['y']<box['y']+box['height']+20)
+        assert selection_loupe.evaluate("el=>getComputedStyle(el).pointerEvents==='none'")
+        assert abs(float(selection_loupe.get_attribute('data-center-x'))-x*2)<2
+        assert abs(float(selection_loupe.get_attribute('data-center-y'))-y*440/300)<2
+        assert progress.inner_text()=='0/2 identified'
+    before_captures=page.evaluate('captureCount')
+    selection_gesture('touchStart',97,75);check_selection_loupe(97,75)
+    selection_gesture('touchCancel')
+    assert not selection_loupe.is_visible() and progress.inner_text()=='0/2 identified'
+    # Release outside the board to cancel without accidentally assigning a base.
+    selection_gesture('touchStart',97,75);check_selection_loupe(97,75)
+    selection_gesture('touchMove',-8,75)
+    assert not selection_loupe.is_visible()
+    selection_gesture('touchEnd')
+    assert progress.inner_text()=='0/2 identified'
+    # Begin on blank floor and slide over the actual miniature.
+    selection_gesture('touchStart',35,35);check_selection_loupe(35,35)
+    selection_gesture('touchMove',97,75);check_selection_loupe(97,75)
+    # Check actual miniature pixels are present in the enlarged photograph.
+    assert selection_loupe.evaluate("""el=>{
+        const data=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+        let count=0;for(let i=0;i<data.length;i+=4)if(data[i+2]>data[i]+30&&data[i+2]>data[i+1]+30)count++;
+        return count>10;
+    }""")
+    selection_gesture('touchEnd')
+    assert not selection_loupe.is_visible() and page.evaluate('captureCount')==before_captures
     assert page.locator('.rt-identify').get_attribute('data-model-key')=='p:b'
     assert page.evaluate("rings.some(([x,y,r])=>Math.abs(x-186)<3&&Math.abs(y-107)<3&&r>=15&&r<=21)")
     assert progress.inner_text()=='1/2 identified'
@@ -157,8 +196,10 @@ with sync_playwright() as p:
     assert identity.get_attribute('data-model-key')=='n:a'
     assert 'correct this miniature' in page.locator('.rt-status').inner_text()
     next_model.click()
-    tap(150,73)
-    assert progress.inner_text()=='2/2 identified'
+    # A regular quick touch still selects exactly once.
+    b=canvas.bounding_box()
+    canvas.tap(position={"x":b["width"]*150/300,"y":b["height"]*73/300})
+    assert not selection_loupe.is_visible() and progress.inner_text()=='2/2 identified'
     prev.click()
     tap(93,73)
     assert progress.inner_text()=='2/2 identified'
