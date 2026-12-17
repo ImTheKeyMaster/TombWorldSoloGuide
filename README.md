@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.19
+# Tomb World Battle Guide v10.2.20
+
+## v10.2.20
+
+- Experimental Recon: show a temporary 2.5× placement magnifier when dragging a movable wall or scatter piece. The preview follows the actual adjusted piece and stays clear of the fingertip, without changing the existing locked layout or adding controls.
 
 ## v10.2.19
 

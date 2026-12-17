@@ -68,3 +68,7 @@ html[data-experimental="off"] .recon-scan-entry,html[data-experimental="off"] [d
 .rt-identify-progress{font-size:.76rem;color:var(--muted);line-height:1.25}
 .rt-identify-nav{display:flex;gap:4px;flex-shrink:0}
 .rt-identify-nav .btn{display:grid;place-items:center;padding:0;width:44px;height:44px;min-height:44px;font-size:1.45rem;line-height:1;border-radius:9px}
+
+/* Temporary magnified terrain placement preview; never intercept gestures. */
+.rt-drag-loupe{position:fixed;z-index:100;display:block;box-sizing:border-box;border:2px solid #8ff5ca;border-radius:17px;box-shadow:0 5px 18px #000b;background:#07140f;pointer-events:none;user-select:none;-webkit-user-select:none}
+.rt-drag-loupe[hidden]{display:none!important}

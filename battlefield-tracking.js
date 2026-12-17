@@ -925,6 +925,9 @@ function trackingUI(){
     let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
+    const loupe=document.createElement('canvas');
+    loupe.className='rt-drag-loupe';loupe.hidden=true;loupe.setAttribute('aria-hidden','true');work.append(loupe);
+    const hideLoupe=()=>{loupe.hidden=true;};
     const tell=t=>status.textContent=t;
     // The numbered portrait is the current identification prompt. Previous
     // and next let the player skip an unclear model or revisit an assignment.
@@ -989,7 +992,7 @@ function trackingUI(){
       placeConnection();
       return true;
     }
-    function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;}
+    function cancelCapture(){seq++;controller?.abort();preview=null;continuation=null;dragging=null;hideLoupe();}
     if(config.setup&&config.settings){
       const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';
       menu.onclick=()=>{cancelCapture();config.settings();};
@@ -1043,9 +1046,64 @@ function trackingUI(){
       }
       for(const w of mapLayout.wallPieces.filter(w=>w.floating)){
         const d=core.segmentDistance(p,w.a,w.b);
-        if(d<=reach)candidates.push({kind:'walls',id:w.group,rank:d/reach});
+        if(d<=reach)candidates.push({kind:'walls',id:w.group,wallId:w.id,rank:d/reach});
       }
       return candidates.sort((a,b)=>a.rank-b.rank)[0]||null;
+    }
+    function loupeAnchor(piece,p){
+      if(piece.kind==='terrain')return null;
+      const w=mapLayout.wallPieces.find(w=>w.id===piece.wallId);
+      if(!w)return null;
+      const dx=w.b.x-w.a.x,dy=w.b.y-w.a.y,len=dx*dx+dy*dy;
+      return {id:w.id,t:len?Math.max(0,Math.min(1,((p.x-w.a.x)*dx+(p.y-w.a.y)*dy)/len)):0};
+    }
+    function showLoupe(e){
+      if(dragging?.kind!=='piece'||!terrainLocked||stage!=='terrain'||!mapLayout){hideLoupe();return;}
+      const piece=dragging.piece;
+      // Magnify the actual edited marker, including an off-center grab or a
+      // piece constrained by the edge of the board, not just the fingertip.
+      let center=piece.kind==='terrain'?mapLayout.terrain.find(t=>t.id===piece.id):null;
+      if(piece.kind==='walls'){
+        const anchor=dragging.anchor,w=mapLayout.wallPieces.find(w=>w.id===anchor?.id);
+        if(w)center={x:w.a.x+(w.b.x-w.a.x)*anchor.t,y:w.a.y+(w.b.y-w.a.y)*anchor.t};
+      }
+      if(!center){hideLoupe();return;}
+      const viewport=window.visualViewport,
+        left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0,
+        vw=viewport?.width||document.documentElement.clientWidth,vh=viewport?.height||window.innerHeight,
+        margin=8,gap=36,size=Math.min(132,vw-2*margin,vh-2*margin);
+      if(size<64){hideLoupe();return;}
+      const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+      let x=e.clientX-size/2,y=e.clientY-gap-size;
+      // Prefer above the hand; choose a clear side when close to the top.
+      if(y<top+margin){
+        y=e.clientY-size/2;
+        if(e.clientX-left>left+vw-e.clientX&&e.clientX-gap-size>=left+margin)x=e.clientX-gap-size;
+        else if(e.clientX+gap+size<=left+vw-margin)x=e.clientX+gap;
+        else if(e.clientX-gap-size>=left+margin)x=e.clientX-gap-size;
+        else{x=e.clientX-size/2;y=e.clientY+gap;}
+      }
+      x=clamp(x,left+margin,left+vw-size-margin);y=clamp(y,top+margin,top+vh-size-margin);
+      loupe.style.left=x+'px';loupe.style.top=y+'px';
+      loupe.style.width=size+'px';loupe.style.height=size+'px';
+      const pixels=Math.round(size*Math.min(3,window.devicePixelRatio||1));
+      if(loupe.width!==pixels||loupe.height!==pixels){loupe.width=pixels;loupe.height=pixels;}
+      const ctx=loupe.getContext('2d'),rect=canvas.getBoundingClientRect(),zoom=2.5;
+      // Crop the already rendered high-resolution photograph and overlays.
+      // The preview is independent of the main canvas and cannot affect input.
+      const sw=canvas.width/rect.width*size/zoom,sh=canvas.height/rect.height*size/zoom;
+      const sx=center.x/frame.width*canvas.width-sw/2,sy=center.y/frame.height*canvas.height-sh/2;
+      // Leave the center fixed at the piece even at an edge of the board.
+      const cx=Math.max(0,sx),cy=Math.max(0,sy),cw=Math.min(canvas.width,sx+sw)-cx,ch=Math.min(canvas.height,sy+sh)-cy;
+      ctx.fillStyle='#07140f';ctx.fillRect(0,0,pixels,pixels);
+      if(cw>0&&ch>0)ctx.drawImage(canvas,cx,cy,cw,ch,(cx-sx)/sw*pixels,(cy-sy)/sh*pixels,cw/sw*pixels,ch/sh*pixels);
+      // Short aiming ticks on the edges leave the center of the photo clear.
+      const mid=pixels/2,tick=pixels*.075,edge=pixels*.06;
+      ctx.strokeStyle='#f2fff7';ctx.lineWidth=Math.max(1,pixels/132);ctx.beginPath();
+      ctx.moveTo(mid,edge);ctx.lineTo(mid,edge+tick);ctx.moveTo(mid,pixels-edge);ctx.lineTo(mid,pixels-edge-tick);
+      ctx.moveTo(edge,mid);ctx.lineTo(edge+tick,mid);ctx.moveTo(pixels-edge,mid);ctx.lineTo(pixels-edge-tick,mid);ctx.stroke();
+      loupe.dataset.centerX=String(center.x);loupe.dataset.centerY=String(center.y);
+      loupe.hidden=false;
     }
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
@@ -1095,6 +1153,7 @@ function trackingUI(){
       if(mapLayout){walls=mapLayout.walls;objectives=mapLayout.objectives;mapped=false;}
     }
     function update(){
+      hideLoupe();
       const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
@@ -1205,6 +1264,7 @@ function trackingUI(){
     }
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
+      hideLoupe();
       positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;frame=raw;autoRectified=false;markerOrder=null;
       const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers||calibration.detect(data,raw.width,raw.height);
       if(markers)markerOrder=markers.map(p=>p.id).join(',');
@@ -1337,7 +1397,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       refresh.disabled=true;cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);pendingPlacement=null;identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
+      setPlanLayout(false);pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1393,7 +1453,7 @@ function trackingUI(){
           const piece=movableAt(p);
           // A miss must never fall back to global alignment. Track empty
           // gestures only to distinguish a hatchway tap from a drag.
-          dragging=piece?{kind:'piece',piece,p,layout:mapLayout,edits:mapEdits,id:e.pointerId,moved:false}:{kind:'terrain-tap',p,id:e.pointerId,moved:false};
+          dragging=piece?{kind:'piece',piece,p,anchor:loupeAnchor(piece,p),layout:mapLayout,edits:mapEdits,id:e.pointerId,moved:false}:{kind:'terrain-tap',p,id:e.pointerId,moved:false};
         }else{
           const h=alignmentHandles();if(!h)return;
           const corner=h.corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0];
@@ -1403,6 +1463,7 @@ function trackingUI(){
         }
       }else return;
       canvas.setPointerCapture(e.pointerId);
+      if(dragging.kind==='piece')showLoupe(e);
     });
     canvas.addEventListener('pointermove',e=>{
       if(dragging?.id!==e.pointerId||!live())return;
@@ -1411,15 +1472,16 @@ function trackingUI(){
         crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
       }else if(stage==='terrain'&&['map','piece','terrain-tap'].includes(dragging.kind)){
         // Keep a tap distinct from dragging, including taps directly on doors.
-        if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width)return;
+        if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width){if(dragging.kind==='piece')showLoupe(e);return;}
         dragging.moved=true;suppressMapClick=true;
         if(dragging.kind==='terrain-tap')return;
         if(dragging.kind==='piece')mapEdits=maps.dragPiece(board,dragging.layout,dragging.edits,dragging.piece.kind,dragging.piece.id,dx,dy);
         else mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
         invalidateAlignment();repaint();
+        if(dragging.kind==='piece')showLoupe(e);
       }
     });
-    const endDrag=e=>{if(dragging?.id===e.pointerId){if(dragging.kind!=='crop'&&dragging.moved)suppressMapClick=true;dragging=null;}};
+    const endDrag=e=>{if(dragging?.id===e.pointerId){if(dragging.kind!=='crop'&&dragging.moved)suppressMapClick=true;dragging=null;hideLoupe();}};
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
     const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
     function commitPlacement(hit){
