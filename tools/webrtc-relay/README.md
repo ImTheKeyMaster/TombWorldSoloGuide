@@ -1,5 +1,7 @@
 # Windows WebRTC camera relay (experimental)
 
+**Recommended for Windows:** [Tomb World Camera Relay desktop app](desktop/README.md) provides a self-contained installer, tray interface, camera settings, pairing controls and uninstall. The command-window package below remains available for rollback.
+
 Use the original Tomb World Solo HTTPS PWA and its existing saved games. The PC
 and phone must be on the same trusted home network, and both need internet
 access for initial/reconnection signaling. No certificates, phone app, VPN,
