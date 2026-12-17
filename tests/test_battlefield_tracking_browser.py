@@ -87,8 +87,15 @@ with sync_playwright() as p:
     page.mouse.down()
     page.mouse.move(b["x"]+b["width"]*.08,b["y"]+b["height"]*.20,steps=5)
     page.mouse.up()
+    # A non-setup scan that needs board calibration also allows live positioning.
     # Reload the same fixture to restore the initial crop after exercising drag.
-    page.locator('.rt-refresh').click()
+    before=page.evaluate('captureCount')
+    page.get_by_text('Live Preview',exact=True).tap()
+    page.get_by_text('Capture Board',exact=True).wait_for()
+    page.locator('.rt-capture-preview img').wait_for(state='visible')
+    page.wait_for_function(f'captureCount>={before+3}')
+    assert page.get_by_text('Confirm Board Area',exact=True).is_hidden()
+    page.get_by_text('Capture Board',exact=True).tap()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     page.get_by_text("Confirm Board Area",exact=True).click()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
@@ -172,6 +179,8 @@ with sync_playwright() as p:
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.
     page.get_by_text("Resolve Shoot",exact=True).wait_for()
+    assert page.locator('.rt-refresh').inner_text()=='Refresh Camera'
+    assert page.get_by_text('Live Preview',exact=True).count()==0
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     assert page.get_by_text("Review Terrain & Assess",exact=True).count()==0
     assert page.locator('.rt-recommendation').is_visible()
@@ -515,6 +524,14 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     page.evaluate("tagFixture([0,2,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert 'layout changed' in page.locator('.rt-status').inner_text()
+    # A changed marker layout in a resumed game must offer the same live preview.
+    before=page.evaluate('captureCount')
+    page.get_by_text('Live Preview',exact=True).tap()
+    page.get_by_text('Capture Board',exact=True).wait_for()
+    page.wait_for_function(f'captureCount>={before+3}')
+    page.get_by_text('Capture Board',exact=True).tap()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert 'layout changed' in page.locator('.rt-status').inner_text()
     # Compact calibration controls still perform the original actions.

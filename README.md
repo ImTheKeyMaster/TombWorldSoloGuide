@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.21
+# Tomb World Battle Guide v10.2.22
+
+## v10.2.22
+
+- Experimental Recon: Live Preview is available whenever the board area needs confirmation, including during resumed games or gameplay recalibration. Capture Board returns to stable still-image capture. Automatic tracking and ordinary gameplay refreshes remain snapshot-only; no Windows Relay update is required.
 
 ## v10.2.21
 

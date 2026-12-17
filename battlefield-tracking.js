@@ -964,7 +964,7 @@ function trackingUI(){
     const resolution=document.createElement('p');resolution.className='rt-camera-resolution';resolution.hidden=true;
     connection.querySelector('.rt-camera-config-status')?.after(resolution);
     let sourceResolution='',positioning=null;
-    const canPosition=()=>config.setup&&['crop','terrain','identify'].includes(stage)&&!Object.keys(positions).length;
+    const canPosition=()=>stage==='crop'||(config.setup&&['terrain','identify'].includes(stage)&&!Object.keys(positions).length);
     function setRefreshAction(label,primary=false){refresh.textContent=label;refresh.classList.toggle('primary',primary);refresh.classList.toggle('secondary',!primary);}
     function reportResolution(){
       resolution.hidden=!sourceResolution;
