@@ -386,8 +386,22 @@ a.equal(c.withinRange(snapshot,'p:a','n:missing',2),null);
   const tracked=c.track(before,afterPhoto,W,H,bounds,roster,new Set(),priorPhoto);
   a(tracked.a&&c.dist(tracked.a,{x:185,y:110})<2);
   a.deepEqual([tracked.b.x,tracked.b.y],[65,70]);
+  const single=c.track(before,afterPhoto,W,H,bounds,roster,new Set(['a']),priorPhoto,()=>false,'a');
+  a(single.a&&c.dist(single.a,{x:185,y:110})<2);
+  a.deepEqual(single.b,before.b,'stationary identity and template remain locked');
+  a.equal(c.track(before,priorPhoto,W,H,bounds,roster,new Set(['a']),priorPhoto,()=>false,'a').a,null,'no changed pixels requires correction');
   // Two indistinguishable new candidates must not be assigned with high confidence.
   render(afterPhoto,140,35,1);
   a.equal(c.track(before,afterPhoto,W,H,bounds,roster,new Set(),priorPhoto).a,null);
+  a.equal(c.track(before,afterPhoto,W,H,bounds,roster,new Set(['a']),priorPhoto,()=>false,'a').a,null);
 }
 console.log('Automatic unexpected movement, rotation, stationary identity and ambiguity checks passed.');
+
+// A model entering the door's observation window must not trigger a fake hatch change.
+{
+  const w=100,h=100,before=new Uint8ClampedArray(w*h*4).fill(40),after=before.slice();
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(Math.hypot(x-50,y-50)<=7)after.fill(190,(y*w+x)*4,(y*w+x)*4+3);
+  a.equal(c.compareBoard(before,after,w,h,{},[{x:50,y:50}],[{x:50,y:50,r:7}]).terrainStable,true);
+  for(let y=38;y<=62;y++)for(let x=38;x<=62;x++)if(Math.hypot(x-50,y-50)>10)after.fill(190,(y*w+x)*4,(y*w+x)*4+3);
+  a.equal(c.compareBoard(before,after,w,h,{},[{x:50,y:50}],[{x:50,y:50,r:7}]).terrainStable,false);
+}

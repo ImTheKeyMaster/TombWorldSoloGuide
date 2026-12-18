@@ -104,15 +104,23 @@ function trackingCore(){
     }
     return variants;
   }
-  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false){
+  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null){
     const results={},claimed=[],motion=motionMap(before,data,w,h);
     const live=roster.filter(m=>old[m.key]);
     const moved=m=>Boolean(motion&&motion(old[m.key],old[m.key].r||7)>.15);
     // Lock unchanged identities before searching for a moved miniature. This
     // prevents an identical-looking model from stealing a stationary model's base.
-    const ordered=[...live].sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
+    // A completed movement identifies exactly which operative can have moved.
+    // Reserve every other confirmed location before searching the changed pixels.
+    if(onlyKey)for(const m of live){
+      if(m.key===onlyKey)continue;
+      const prior=old[m.key];
+      results[m.key]={...prior};claimed.push(results[m.key]);
+    }
+    const ordered=live.filter(m=>!onlyKey||m.key===onlyKey).sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
     for(const m of ordered){
       const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
+      if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
@@ -160,7 +168,7 @@ function trackingCore(){
   }
   // Compare the confirmed board to a newly normalized photo. Local hatchway
   // changes invalidate terrain even if the overall board still matches.
-  function compareBoard(before,after,w,h,positions={},doors=[]){
+  function compareBoard(before,after,w,h,positions={},doors=[],movingBases=[]){
     const offsets=[[],[],[]];
     for(let y=12;y<h-12;y+=13)for(let x=12;x<w-12;x+=13){
       if(Object.values(positions).some(p=>dist(p,{x,y})<(p.r||8)*2))continue;
@@ -178,9 +186,11 @@ function trackingCore(){
       let sum=0,n=0,changed=0;
       for(let y=Math.max(0,Math.round(d.y)-12);y<=Math.min(h-1,Math.round(d.y)+12);y+=2)
         for(let x=Math.max(0,Math.round(d.x)-12);x<=Math.min(w-1,Math.round(d.x)+12);x+=2){
+          // A miniature entering/leaving a doorway is not itself a hatchway change.
+          if(movingBases.some(p=>dist(p,{x,y})<=(p.r||8)*1.4))continue;
           const diff=pixelDelta(x,y);sum+=diff;n++;if(diff>35)changed++;
         }
-      return !n||sum/n>18||changed/n>.2;
+      return n>0&&(sum/n>18||changed/n>.2);
     });
     return {aligned,terrainStable:aligned&&!changedDoors.length};
   }
@@ -944,7 +954,7 @@ function snapCore(){
 }
 function trackingUI(){
   const core=trackingCore(),calibration=calibrationCore(),maps=mapCore(),snapping=snapCore();
-  let session=null,preview=null,continuation=null;
+  let session=null,preview=null;
   // Keep tracking and tactical coordinates on the established 600 × 440
   // grid, while retaining a sharper, aligned photograph when the source allows.
   const detailFrames=new WeakMap();
@@ -1033,11 +1043,13 @@ function trackingUI(){
   function open(host,config){
     if(!host||!config||document.documentElement.dataset.experimental!=='on')return;
     if(config.models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
-    if(!session||session.token!==config.token){continuation=null;session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[],capture:null};}
+    if(!session||session.token!==config.token){session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[],capture:null};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
-    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective||0,rawQuad=null,forceRecalibration=false;
+    let pendingMove=null,postMoveComparison=null;
+    const movingKey=()=>pendingMove?.actor||config.movingKey||null;
+    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??config.defaultPerspective??2,rawQuad=null,forceRecalibration=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><div class="rt-capture-loading" role="status" hidden>Preparing battlefield image…</div><img alt="Latest camera image" hidden><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const loupe=document.createElement('canvas');
@@ -1121,7 +1133,7 @@ function trackingUI(){
       placeConnection();
       return true;
     }
-    function cancelCapture(){seq++;positioning=null;controller?.abort();preview=null;continuation=null;dragging=null;hideLoupe();}
+    function cancelCapture(){seq++;positioning=null;controller?.abort();preview=null;dragging=null;hideLoupe();}
     if(config.setup&&config.settings){
       const menu=document.createElement('button');menu.type='button';menu.className='btn ghost';menu.textContent='Game Menu';
       menu.onclick=()=>{cancelCapture();config.settings();};
@@ -1135,17 +1147,23 @@ function trackingUI(){
     const actionLabel=id=>id==='fall-back'?'Fall Back':id[0].toUpperCase()+id.slice(1);
     const isMove=p=>['reposition','dash','charge','fall-back'].includes(p.id);
     const cost=p=>p.id==='fall-back'?2:1;
-    const combined=()=>Boolean(isMove(plan)&&nextPlan&&nextPlan.actor===plan.actor&&['reposition','dash','charge','shoot','fight'].includes(nextPlan.id)&&cost(plan)+cost(nextPlan)<=models.find(m=>m.key===plan.actor).ap);
+    // Never batch physical movements: every move needs its own photograph.
+    function finishMove(snapshot){
+      const completed=pendingMove;pendingMove=null;
+      if(!completed)return;
+      if(!snapshot)delete s.positions[completed.actor];
+      config.accept({...completed,movementConfirmed:true,confirmedFollowUp:null},snapshot);
+    }
     function confirmPlan(button){
       if(!live()||button.disabled)return;
       button.disabled=true;
       preview={frame,positions,models,board,walls,objectives,plan};
-      // Keep projected positions separate from the photographic templates:
-      // pixels still show the original board until the next real capture.
-      const confirmed={...positions};
-      if(isMove(plan)&&plan.destination)confirmed[plan.actor]={...positions[plan.actor],...plan.destination};
-      continuation={token:config.token,turn:config.turn,actor:plan.actor,action:plan.id,frame,board:{...board},positions:confirmed,models,walls,objectives,mapped,rotation,mapFit,mapEdits,openDoors:[...openDoors]};
-      config.accept({...plan,movementConfirmed:isMove(plan),confirmedFollowUp:combined()?nextPlan:null},core.rangeSnapshot(board,confirmed,models));
+      if(isMove(plan)){
+        pendingMove=plan;nextPlan=null;
+        void captureCamera();
+        return;
+      }
+      config.accept({...plan,movementConfirmed:false,confirmedFollowUp:null},core.rangeSnapshot(board,positions,models));
     }
     const button=(label,fn,kind='secondary')=>{const b=document.createElement('button');b.type='button';b.className='btn '+kind;b.textContent=label;b.onclick=fn;return b;};
     const live=()=>host.isConnected&&document.documentElement.dataset.experimental==='on'&&config.valid();
@@ -1295,11 +1313,11 @@ function trackingUI(){
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='recovery'){
-        tell(config.measure?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
+        tell(config.measure&&!movingKey()?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
         setRefreshAction('Refresh Camera',true);
-        if(!config.measure)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+        if(!config.measure||movingKey())controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
       }else if(stage==='crop'){
-        tell(autoRectified?'Adjust the frame to fit the playable area. Flip the perspective if you sit opposite the camera.':'Perspective not corrected. Retry Live Preview with all four AprilTags visible, or confirm a manual crop if the board is square.');
+        tell(autoRectified?'Adjust the frame to fit the playable area. Flip the perspective if needed.':'Perspective not corrected. Retry Live Preview with all four AprilTags visible, or confirm a manual crop if the board is square.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
         const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
         adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
@@ -1319,7 +1337,7 @@ function trackingUI(){
           },'primary'));
           if(pendingPlacement.reason==='terrain'&&mapLayout)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
-        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||config.measure)assess();else{stage='terrain';update();}},'primary'));
+        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||postMoveComparison||(config.measure&&!movingKey()))assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
           if(!terrainLocked){
@@ -1360,20 +1378,18 @@ function trackingUI(){
         }
         else{
           const a=models.find(m=>m.key===plan.actor),target=models.find(m=>m.key===plan.target);
-          const batch=combined();
-          tell((reused?'Using the same photograph; marked positions reflect confirmed actions. ':'')+(batch&&isMove(nextPlan)?'Complete both marked moves in order, then confirm once.':isMove(plan)?'Move the indicated operative, then confirm completion.':'Resolve the indicated action.'));
+          tell(isMove(plan)?'Move the indicated operative, then confirm to scan its new position.':'Resolve the indicated action.');
           const remaining=Math.max(0,a.ap-cost(plan)),starting=config.startingAp??a.ap;
           const apSummary=starting-a.ap>0?'AP spent: '+(starting-a.ap)+' of '+starting+' · ':'';
           const next=nextPlan?(actionLabel(nextPlan.id)+(nextPlan.distance!=null?' · '+nextPlan.distance.toFixed(1)+'″':'')+(nextPlan.target?' · '+(models.find(m=>m.key===nextPlan.target)?.name||'target'):'')):'';
-          const buttonLabel=batch?'Confirm Activation':isMove(plan)?'Move Complete':plan.id==='shoot'?'Resolve Shoot':plan.id==='fight'?'Resolve Fight':'Resolve '+actionLabel(plan.id);
+          const buttonLabel=isMove(plan)?'Move Complete':plan.id==='shoot'?'Resolve Shoot':plan.id==='fight'?'Resolve Fight':'Resolve '+actionLabel(plan.id);
           const info=document.createElement('div');info.className='rt-plan';
           const intent=plan.intent||(plan.id==='shoot'?'Shoot a priority eligible enemy.':plan.id==='fight'?'Fight a priority enemy in control range.':'Improve the tactical position.');
           const movement=plan.destination?`${plan.distance.toFixed(1)}″${target?` toward ${target.name}`:''}`:target?`Target: ${target.name}`:'';
           info.innerHTML='<strong>'+esc(a?.name)+' · '+esc(actionLabel(plan.id))+'</strong>'+
             (movement?'<p>'+esc(movement)+'</p>':'')+
             '<p class="rt-ap-summary"><b>'+esc(a.ap+' AP · '+remaining+' after '+actionLabel(plan.id))+'</b></p>'+
-            (next?'<p>'+esc('Next: '+next+(batch&&!isMove(nextPlan)?' (automatic)':''))+'</p>':'')+
-            (batch&&isMove(nextPlan)?'<p>Complete both marked moves, then confirm once.</p>':'')+
+            (next?'<p>'+esc('Next: '+next)+'</p>':'')+
             (plan.hatchway?'<p>Later route requires an open hatchway. Verify and resolve opening on the tabletop before crossing.</p>':'')+
             (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
           recommendation.hidden=false;recommendation.append(info);
@@ -1392,7 +1408,7 @@ function trackingUI(){
             (plan.followUp&&!nextPlan?'<p>Potential follow-up: '+esc(plan.followUp)+'</p>':'')+
             (config.completedActions?.length?'<p>Completed: '+esc(config.completedActions.join(', '))+'</p>':'')+
             '<small>Green: movement (dashed for next action). Red: attack target. Amber: future goal or hatchway. Follow the numbered markers in order.</small>';
-          const skipped=[...(plan.skipped||[]),...(batch?nextPlan.skipped||[]:[])];
+          const skipped=plan.skipped||[];
           if(skipped.length){
             const note=document.createElement('p');note.textContent='Higher-priority routes not found: '+skipped.map(s=>s.action+' ('+s.reason+')').join('; ');explanations.append(note);
           }
@@ -1449,9 +1465,9 @@ function trackingUI(){
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
       hideLoupe();
-      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
+      postMoveComparison=null;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
       const reuse=attemptAutomatic===true&&!config.setup&&Boolean(s.frame&&s.board&&s.capture)&&!forceRecalibration;
-      if(config.measure&&!reuse){showScanRecovery();return;}
+      if(config.measure&&!reuse&&!movingKey()){showScanRecovery();return;}
       if(!prepareCalibration(reuse)){showScanRecovery();return;}
       photoFrame.hidden=false;stage='crop';
       if(reuse){
@@ -1491,29 +1507,37 @@ function trackingUI(){
       if(!forceRecalibration&&s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&(s.capture?.perspective||0)===photoRotation&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
-        const comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
+        const key=movingKey();
+        const single=key&&s.mapped&&s.positions[key]&&models.every(m=>s.positions[m.key])?key:null;
+        let comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
           if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();terrainLocked=Boolean(priorLayout&&mapLayout);}
           mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]));
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single);
+          if(single){
+            // Judge hatchway changes only outside the known moving base(s).
+            postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};
+            if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[],[s.positions[single],matches[single]]);
+            mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
+          }
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
           cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'')+(!autoRectified?' · Manual crop':'');
-          if(config.measure){
+          if(config.measure&&!key){
             // Range questions only need verified model coordinates. If a model
             // is uncertain, leave that individual distance to manual confirmation.
             // Preserve the prior full tracking baseline when any identity is missing.
             if(missing.length){if(!comparison.terrainStable)s.mapped=false;config.complete(core.rangeSnapshot(board,positions,models));return true;}
             assess();return true;
           }
-          if(!missing.length&&mapped&&!config.setup){assess();return true;}
+          if(!missing.length&&(mapped||postMoveComparison)&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
-          stage=!mapped?'terrain':missing.length?'identify':'terrain';update();
-          if(!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');
+          stage=key&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
+          if(stage==='terrain'&&!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');
           return true;
         }
       }
@@ -1522,9 +1546,17 @@ function trackingUI(){
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
-      if(!mapped&&!config.measure){tell('Confirm that the terrain matches the physical board before proceeding.');return;}
+      if(postMoveComparison&&!layoutEdited){
+        const {before,data,priorLayout,old,key}=postMoveComparison;
+        const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,priorLayout?.doors||[],[old,positions[key]]);
+        postMoveComparison=null;
+        if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');return;}
+        mapped=Boolean(s.mapped);
+      }
+      if(!mapped&&(!config.measure||movingKey())){stage='terrain';update();return;}
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.capture=capture;layoutEdited=false;}
       forceRecalibration=false;
+      if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
       if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit,mapEdits);
       const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true};
@@ -1533,9 +1565,8 @@ function trackingUI(){
         const actor=models.find(m=>m.key===plan.actor),remaining=actor.ap-cost(plan);
         // Preview the second AP from the expected post-action board. After
         // combat, rebuild the plan from the actual surviving roster.
-        if(remaining>0){
+        if(remaining>0&&!isMove(plan)){
           const projected={...positions};
-          if(isMove(plan)&&plan.destination)projected[actor.key]={...positions[actor.key],...plan.destination};
           nextPlan=core.plan({...input,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
             actionOrder:(m,inControl)=>config.actionOrder(m,inControl,[plan.id]).filter(name=>String(name).toLowerCase().split(' ')[0]!==plan.id)});
         }
@@ -1556,6 +1587,11 @@ function trackingUI(){
       small.getContext('2d').drawImage(source,0,0,small.width,small.height);
       return small;
     }
+    function orientedThumbnail(source){
+      let small=thumbnail(source);
+      for(let i=0;i<photoRotation;i++)small=rotatedPhoto(small);
+      return small;
+    }
     function showCapturePreview(small){
       loading.hidden=true;previewImage.hidden=false;previewImage.src=small.toDataURL('image/jpeg',.8);
       capturePreview.hidden=false;
@@ -1569,7 +1605,7 @@ function trackingUI(){
       const scale=Math.min(1,1200/Math.max(photo.width,photo.height));
       raw=scale===1?photo:resized(photo,Math.round(photo.width*scale),Math.round(photo.height*scale));
       if(raw!==photo)detailFrames.set(raw,photo);
-      work.hidden=false;reused=false;continuation=null;
+      work.hidden=false;reused=false;
       cameraState.textContent=automatic?'Camera connected · Stable frame captured':'Camera connected · Photo selected for review';
       connection.reportCamera(automatic?'Camera connected. Stable image captured.':'Camera connected. Photo selected for review.','success');
       resetCalibration(true);
@@ -1590,7 +1626,7 @@ function trackingUI(){
       window.addEventListener('pagehide',pause);dialog?.addEventListener('close',pause);
       setPlanLayout(false);stage='positioning';pendingPlacement=null;dragging=null;hideLoupe();
       identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
-      if(raw)showCapturePreview(thumbnail(raw));
+      if(raw)showCapturePreview(orientedThumbnail(raw));
       setRefreshAction('Capture Board',true);
       cameraState.textContent='Connecting live preview…';
       connection.reportCamera('Connecting live positioning preview…','busy');
@@ -1601,7 +1637,7 @@ function trackingUI(){
           const started=performance.now(),frameTimeout=setTimeout(()=>{run.timedOut=true;request.abort();},window.TombWorldCamera.isWebRTC?.()?30000:12000);
           let photo;try{photo=await window.TombWorldCamera.frame(signal,720);}finally{clearTimeout(frameTimeout);}
           if(!current()||signal.aborted||run.capture)break;
-          showCapturePreview(thumbnail(photo));
+          showCapturePreview(orientedThumbnail(photo));
           if(!received){
             received=true;cameraState.textContent='Camera connected · Live preview';
             connection.reportCamera('Live positioning preview.','success');
@@ -1637,9 +1673,9 @@ function trackingUI(){
       if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
       const ticket=++seq;positioning=null;controller?.abort();controller=new AbortController();
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
-      setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
+      setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell(movingKey()?'Scanning the moved miniature. Keep hands clear of the board.':'Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
+      setPlanLayout(false);if(movingKey())get('.rt-manual').textContent='Continue Without Tracking';pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1681,7 +1717,7 @@ function trackingUI(){
           hideCapturePreview();
           cameraState.textContent=signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
           connection.reportCamera(cameraState.textContent,'error');
-          tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':'Refresh the camera to try again, or use the manual guide.');
+          tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':movingKey()?'Refresh to retry, or continue without tracking.':'Refresh the camera to try again, or use the manual guide.');
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
@@ -1692,7 +1728,12 @@ function trackingUI(){
       }else if(canPosition())void startPositioningPreview();
       else void captureCamera();
     };
-    if(!config.setup)get('.rt-manual').onclick=()=>{cancelCapture();config.manual();};
+    if(!config.setup)get('.rt-manual').onclick=()=>{
+      cancelCapture();
+      if(pendingMove){finishMove(null);return;}
+      if(config.movingKey)delete s.positions[config.movingKey];
+      config.manual();
+    };
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}
     // Identification commits on pointer release and can immediately resize the
     // dialog. Cancel the compatibility click at touchstart so it cannot act on
@@ -1802,16 +1843,8 @@ function trackingUI(){
     const {frame,positions,models,board,walls,objectives,plan}=preview;draw(canvas,frame,positions,models,board,walls,objectives,plan,false);
   }
   function clearPreview(){preview=null;}
-  function advanceConfirmed(plan){
-    if(!continuation||continuation.actor!==plan.actor)return;
-    const prior=continuation,positions={...prior.positions};
-    preview={...prior,positions:{...positions},models:[],plan};
-    if(plan.destination)positions[plan.actor]={...positions[plan.actor],...plan.destination};
-    continuation={...prior,positions,action:plan.id};
-    return core.rangeSnapshot(prior.board,positions,prior.models||[]);
-  }
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,advanceConfirmed,withinRange:core.withinRange};
+  return {open,clearPreview,withinRange:core.withinRange};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

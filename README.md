@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.28
+# Tomb World Battle Guide v10.2.29
+
+## v10.2.29
+
+- Experimental Recon captures the board after each completed player or NPO movement, preserves stationary miniature identities, and uses the detected position rather than the planned destination. Uncertain locations can be corrected or tracking skipped. Subsequent actions are assessed after the new photo. New setups default to a 180-degree camera perspective; the chosen orientation remains saved for the game. No relay update required.
 
 ## v10.2.28
 

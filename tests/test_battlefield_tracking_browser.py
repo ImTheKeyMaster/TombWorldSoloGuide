@@ -7,13 +7,13 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def image():
+def image(actor_x=100, actor_y=100, player_x=150):
     w=h=300
     rows=bytearray()
     for y in range(h):
         rows.append(0)
         for x in range(w):
-            cx,cy=(100,100) if (x-100)**2+(y-100)**2<8**2 else ((150,100) if (x-150)**2+(y-100)**2<8**2 else (0,0))
+            cx,cy=(actor_x,actor_y) if (x-actor_x)**2+(y-actor_y)**2<8**2 else ((player_x,100) if (x-player_x)**2+(y-100)**2<8**2 else (0,0))
             rows.extend((100+(x-cx)*8,100+(y-cy)*8,190) if cx else (30,30,30))
     def chunk(k,d):return struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d))
     return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(rows))+chunk(b"IEND",b"")
@@ -30,7 +30,7 @@ with sync_playwright() as p:
     # Simulate the same-origin camera bridge. No upload input is used.
     page.evaluate("""data => {window.cameraFrame=Uint8Array.from(atob(data), c=>c.charCodeAt(0));window.captureCount=0;window.fetch=async url=>{if(url!=='./api/camera/frame')throw Error('Unexpected request');captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""",base64.b64encode(image()).decode())
     page.evaluate("() => {window.overlayLabels=[];window.overlayAnchors=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){overlayLabels.push(String(text));overlayAnchors.push([String(text),...args]);return original.call(this,text,...args)};}")
-    page.evaluate("""window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:p=>{window.accepted=p}}""")
+    page.evaluate("""window.reconConfig={defaultPerspective:0,token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:(p,snapshot)=>{window.accepted=p;window.acceptedSnapshot=snapshot}}""")
     # Use the same existing reference assets as the app, not generated artwork.
     portraits=['data:image/webp;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/NecronActivation/canoptek-tomb-crawler-1.webp').read_bytes()).decode(),
                'data:image/png;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/Deathwatch/Deathwatch_gunner.png').read_bytes()).decode()]
@@ -485,28 +485,50 @@ with sync_playwright() as p:
     page.get_by_text("Confirm Operative Positions",exact=True).click()
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
-    page.get_by_text("Confirm Activation",exact=True).wait_for()
+    page.get_by_text("Move Complete",exact=True).wait_for()
     assert '2 AP · 1 after Reposition' in page.locator('.rt-recommendation').inner_text()
-    assert 'Next: Dash' in page.locator('.rt-recommendation').inner_text()
+    assert 'Next: Dash' not in page.locator('.rt-recommendation').inner_text()
     assert 'Higher-priority routes not found: Charge' in page.locator('.rt-tactical-details').text_content()
     assert page.locator('.rt-check input').count()==0
-    assert page.get_by_text("Confirm Activation",exact=True).is_enabled()
+    assert page.get_by_text("Move Complete",exact=True).is_enabled()
     assert page.get_by_text("Review Mission Layout",exact=True).count()==0
-    assert page.evaluate("['1 ACTING NPO','2 MOVE HERE','3 DASH HERE'].every(label=>overlayLabels.includes(label))")
-    page.get_by_text("Confirm Activation",exact=True).click()
-    assert page.evaluate("window.accepted.movementConfirmed") is True
-    assert page.evaluate("window.accepted.id")=="reposition"
-    assert page.evaluate("window.accepted.confirmedFollowUp.id")=="dash"
-    assert page.evaluate("""()=>[['2',accepted.destination],['3',accepted.confirmedFollowUp.destination]].every(([n,p])=>overlayAnchors.some(([label,x,y])=>label===n&&Math.abs(x-p.x)<.01&&Math.abs(y-p.y)<.01))""")
-    # Automatically acquire a fresh frame for the remaining action.
-    page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',reusePrevious:true,completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    assert page.evaluate("['1 ACTING NPO','2 MOVE HERE'].every(label=>overlayLabels.includes(label))")
+    # Move the actual model to a location different from the planned endpoint.
+    def set_photo(x,y=100):
+        page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(x,y)).decode())
+    set_photo(110)
+    page.evaluate("window.accepted=null;window.acceptedSnapshot=null")
+    count=page.evaluate("captureCount")
+    page.get_by_text("Move Complete",exact=True).click()
+    page.wait_for_function("window.accepted?.movementConfirmed===true")
+    assert page.evaluate("captureCount")>=count+3
+    assert page.evaluate("accepted.id")=="reposition"
+    assert page.evaluate("accepted.confirmedFollowUp")==None
+    # The result comes from the image, not the proposed destination.
+    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(110-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
+    assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<0.4")
+    page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
     assert 'tracked' in page.locator('.rt-camera-state').text_content()
     assert '1 AP · 0 after Dash' in page.locator('.rt-recommendation').inner_text()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
-    assert page.evaluate("overlayLabels.includes('1 ACTING NPO')")
+    set_photo(125)
+    page.evaluate("window.accepted=null")
     page.get_by_text("Move Complete",exact=True).click()
-    assert page.evaluate("window.accepted.id")=="dash"
+    page.wait_for_function("window.accepted?.id==='dash'")
+    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
+    # Player movement uses the same single-identity capture without planning an NPO move.
+    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,170)).decode())
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.playerMoved=snapshot})")
+    page.wait_for_function("window.playerMoved!==undefined")
+    assert page.evaluate("Math.abs(playerMoved['p:b'].x-(170-18)/264*30)<0.4 && Math.abs(playerMoved['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('playerMoved')
+    # No detectable movement must ask for correction instead of inventing a new position.
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
+    page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")
+    assert page.evaluate("window.unchangedMove===undefined")
+    page.get_by_text('Continue Without Tracking',exact=True).click()
+    assert page.evaluate("window.skippedMove===true")
+    set_photo(100)
     # Move then Shoot: use the actual production dialog sizing and a long model
     # name to verify a full photo, compact summary and visible controls on iPhone.
     page.evaluate("""() => {
@@ -522,8 +544,8 @@ with sync_playwright() as p:
     page.get_by_text("Confirm Operative Positions",exact=True).click()
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
-    page.get_by_text("Confirm Activation",exact=True).wait_for()
-    assert 'Next: Shoot' in page.locator('.rt-recommendation').inner_text()
+    page.get_by_text("Move Complete",exact=True).wait_for()
+    assert 'Next: Shoot' not in page.locator('.rt-recommendation').inner_text()
     for height in (844,740):
         page.set_viewport_size({"width":390,"height":height})
         assert page.evaluate("""() => {
@@ -554,9 +576,12 @@ with sync_playwright() as p:
     page.wait_for_function("""()=>document.querySelector('.rt-camera-settings').getBoundingClientRect().top>=document.querySelector('.rt-controls').getBoundingClientRect().bottom""")
     page.get_by_text('Camera Connection',exact=True).click()
     page.get_by_text('Camera Tools',exact=True).click()
-    assert page.evaluate("['1 ACTING NPO','2 MOVE HERE','3 POTENTIAL TARGET'].every(label=>overlayLabels.includes(label))")
-    page.get_by_text("Confirm Activation",exact=True).click()
-    assert page.evaluate("window.accepted.confirmedFollowUp.id")=="shoot"
+    assert page.evaluate("['1 ACTING NPO','2 MOVE HERE'].every(label=>overlayLabels.includes(label))")
+    set_photo(120)
+    page.evaluate("window.accepted=null")
+    page.get_by_text("Move Complete",exact=True).click()
+    page.wait_for_function("window.accepted?.id==='reposition'")
+    assert page.evaluate("window.accepted.confirmedFollowUp")==None
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
     page.evaluate("document.querySelector('#modal').close();document.body.append(document.querySelector('#host'));document.querySelector('#modal').remove()")
     # Initial tagged capture explicitly confirms perspective; repeated scans reuse it.
@@ -578,11 +603,11 @@ with sync_playwright() as p:
             const d=dest.getContext('2d');if(angle){d.translate(src.height,0);d.rotate(Math.PI/2);}d.drawImage(src,0,0);
             window.cameraFrame=Uint8Array.from(atob(dest.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
         };
-        tagFixture([2,0,1,3]);reconConfig={...reconConfig,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
+        tagFixture([2,0,1,3]);reconConfig={...reconConfig,defaultPerspective:undefined,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
-    page.get_by_text('Flip Perspective 180°',exact=True).click()
+    # The default is already flipped 180 degrees; it must match the old manually flipped view.
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
@@ -638,7 +663,7 @@ with sync_playwright() as p:
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     # A high-resolution marked snapshot keeps the actual rectified detail and
     # uses the same tracker geometry, including when the camera is rotated.
-    page.evaluate("tagFixture([2,0,1,3],0,2);reconConfig={...reconConfig,token:{},setup:true};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.evaluate("tagFixture([2,0,1,3],0,2);reconConfig={...reconConfig,defaultPerspective:0,token:{},setup:true};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
     assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
@@ -687,7 +712,7 @@ with sync_playwright() as p:
         // Fine source-only lines in an unoccupied part of the board.
         for(let x=1300;x<1420;x+=2){ctx.fillStyle=x%4===0?'#e0e0e0':'#202020';ctx.fillRect(x,1300,2,100);}
         const blob=await new Promise(r=>src.toBlob(r,'image/png'));window.fetch=async()=>new Response(blob,{headers:{'Content-Type':'image/png'}});
-        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{},accept:p=>window.accepted=p};
+        window.reconConfig={defaultPerspective:0,token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{},accept:p=>window.accepted=p};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""",base64.b64encode(image()).decode())
     high.get_by_text('Confirm Board Area',exact=True).click()
@@ -801,7 +826,7 @@ with sync_playwright() as p:
             const id=TombWorldCamera.takeNativeRequest();if(!id)return;
             nativeCount++;TombWorldCamera.finishNativeRequest(id,jpeg,window.nativeFailure);
         },50);
-        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{}};
+        window.reconConfig={defaultPerspective:0,token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{}};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
     native.get_by_text('Confirm Board Area',exact=True).wait_for()
@@ -847,7 +872,7 @@ with sync_playwright() as p:
             ctx.beginPath();ctx.arc(mode==='moving'&&samples%2?260:220,230,16,0,Math.PI*2);ctx.fill();
             return c;
         };
-        window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{window.completed=true}};
+        window.reconConfig={defaultPerspective:0,token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{window.completed=true}};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
     stability.locator('.rt-capture-loading').wait_for(state='visible')

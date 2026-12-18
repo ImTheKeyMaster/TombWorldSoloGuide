@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.28';
+  const APP_VERSION = '10.2.29';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5252,6 +5252,13 @@ document.addEventListener('touchend',function(e){
   function reconPlayerRange(stage,attackType,targetId,inches,targetSide='npo'){
     return reconCombatRange('player',stage.playerOperativeId,'player',stage.playerOperativeId,targetSide,targetId,inches,reconPlayerActionKey(stage,attackType));
   }
+  function scanCompletedMovement(side,id,valid,complete){
+    if(!reconTrackingEnabled()||!canBuildPlayerRoster())return false;
+    let finished=false;
+    const resume=()=>{if(finished||!valid())return;finished=true;complete();};
+    try{return Boolean(showReconTracking(null,false,false,{id,valid,movingKey:(side==='player'?'p:':'n:')+id,complete:resume,manual:resume}));}
+    catch(error){recordReconLaunchError(error);return false;}
+  }
   function showReconTracking(actor=null,setup=false,reusePrevious=false,measurement=null){
     if(!reconTrackingEnabled())return;
     if(!canBuildPlayerRoster())throw Error('Operative definitions are not loaded yet.');
@@ -5274,7 +5281,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?['p:'+measurement.id]:[],missionNumber:mission()?.number,complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -5318,7 +5325,7 @@ document.addEventListener('touchend',function(e){
     activation.movementIntent=['reposition','dash'].includes(id)?{id:id+'-recon',purpose:'general-position',actionId:id,decisionPass:activation.decisionPass}:null;
     activation.pendingFollowUpAction=null;
     const nextHistory=[...history,{index:0,answers,answer:true,action:p.action,type:'feasibility',question:'Photo recommendation confirmed',contextBefore},{action:p.action,type:'selected',question:conciseNpoActionName({id,name:p.action})}];
-    reconContinuation={token:state,activationId:activation.activationId,actionId:id,followUp:p.confirmedFollowUp||null};
+    reconContinuation={token:state,activationId:activation.activationId,actionId:id};
     resolveNpo(n,{...answers,action:p.action},nextHistory,['shoot','fight'].includes(id)?target:null,Boolean(p.movementConfirmed&&npoActionChangesContext(id)));
     return true;
   }
@@ -5741,7 +5748,13 @@ document.addEventListener('touchend',function(e){
   function showPendingHumanPlayerActionCompletion(stage,action,descriptions={},completionLabel='Action Complete'){
     showModal(action.name,`<p>${escapeHtml(descriptions[action.id]||`Confirm ${action.name} is complete.`)}</p><div class="wizard-actions"><button class="btn ghost" id="cancelHumanPlayerAction">Cancel</button><button class="btn primary" id="commitHumanPlayerAction">${completionLabel}</button></div>`);
     $('#cancelHumanPlayerAction').onclick=cancelCurrentHumanPlayerAction;
-    $('#commitHumanPlayerAction').onclick=()=>completePlayerActivation(stage);
+    $('#commitHumanPlayerAction').onclick=()=>{
+      const activation=activePlayerActivation(),pending=activation?.pendingAction,token=state;
+      const valid=()=>state===token&&activePlayerActivation()===activation&&activation?.pendingAction===pending;
+      const complete=()=>void completePlayerActivation(stage);
+      if(['move','dash','charge','fallBack'].includes(action.id)&&scanCompletedMovement('player',stage.playerOperativeId,valid,complete))return;
+      complete();
+    };
   }
 
   function commitHumanPlayerAction(stage,{deferContinuation=false,deferPersistence=false}={}){
@@ -9935,7 +9948,12 @@ function showPlayerActivation(){
       reconCombatMeasurement=null;
       activation.lastFieldcraftInterrupt={operativeId:id,actionId:chosen,npoId:n.id};
       log(`${playerName(id)} interrupted ${npoName(n)} with a free ${chosen==='move'?'Reposition':chosen==='dash'?'Dash':'Shoot'} (${record.points} Fieldcraft points remain).`);
-      save();renderNpoActionResult(n,actionRecord,Boolean(actionRecord.endsActivation));
+      save();
+      const token=state;
+      const valid=()=>state===token&&state.lastActivation===activation&&activation.lastFieldcraftInterrupt?.operativeId===id;
+      const resume=()=>renderNpoActionResult(n,actionRecord,Boolean(actionRecord.endsActivation));
+      if(chosen!=='shoot'&&scanCompletedMovement('player',id,valid,resume))return;
+      resume();
     };
     update();
   }
@@ -9960,26 +9978,10 @@ function showPlayerActivation(){
     if(activation.remainingAp<=0){completeNpoActivation();return;}
     const available=recommendedNpoActions(n,activation.currentContext||{}).filter(name=>!(activation.declinedActionIds||[]).includes(npoActionId(name)));
     if(!available.length){renderNpoActivationEnd(n,'No useful actions remain.');return;}
-    // Continue on the same photograph after a committed Recon action.
-    // Fieldcraft can move another operative and therefore invalidates reuse.
+    // Reassess remaining AP from a real camera capture, never a projected second move.
     if(reconTrackingEnabled()&&reconContinuation?.token===state&&reconContinuation.activationId===activation.activationId){
-      const reuse=!activation.lastFieldcraftInterrupt&&activation.completedActionIds?.at(-1)===reconContinuation.actionId;
-      const follow=reconContinuation.followUp;
       reconContinuation=null;
-      // Commit the second confirmed move (or enter combat) through the normal
-      // action transaction. Do not auto-execute if an interruption changed the board.
-      if(reuse&&follow&&follow.actor==='n:'+n.id){
-        const id=npoActionId(follow.action),context={...activation.currentContext,inEnemyControlRange:follow.inControl,hasValidShootTarget:follow.shootable,hasValidFightTarget:follow.fightable};
-        const target=follow.target?.startsWith('p:')?follow.target.slice(2):null;
-        if(recommendedNpoActions(n,context).includes(follow.action)&&!(activation.declinedActionIds||[]).includes(id)&&(!['shoot','fight'].includes(id)||eligibleNpoAttackTargets().includes(target))){
-          const snapshot=window.TombWorldReconTracking?.advanceConfirmed(follow);
-          if(snapshot)setReconCombatMeasurement('npo',n.id,snapshot);
-          reconApprovedPlan={...follow,npoId:n.id,token:state,movementConfirmed:npoActionChangesContext(id)};
-          reconDisplayPlan=reconApprovedPlan;
-          if(applyReconRecommendation(n,{},activation.questionHistory||[]))return;
-        }
-      }
-      try{if(showReconTracking(n,false,reuse))return;}catch(error){recordReconLaunchError(error);}
+      try{if(showReconTracking(n))return;}catch(error){recordReconLaunchError(error);}
     }
     if(reconApprovedPlan?.token===state&&reconApprovedPlan.npoId===n.id){runNpoPrompt(n,0,{},activation.questionHistory||[]);return;}
     if(tryAutoRecon(n))return;
@@ -10362,7 +10364,12 @@ function showPlayerActivation(){
     if(npoActionChangesContext(pendingAction.id)){
       if(movementConfirmed&&reconTrackingEnabled()){commitConfirmedNpoMovement(n,pendingAction,decision);return;}
       renderNpoMovementConfirmation(n,pendingAction,decision);
-      $('#confirmNpoMovement').onclick=()=>{const button=$('#confirmNpoMovement');if(!canCommitNpoAction(pendingAction.id,pendingAction.apCost))return;button.disabled=true;commitConfirmedNpoMovement(n,pendingAction,decision);};
+      $('#confirmNpoMovement').onclick=()=>{const button=$('#confirmNpoMovement');if(!canCommitNpoAction(pendingAction.id,pendingAction.apCost))return;button.disabled=true;
+        const token=state,activation=state.lastActivation;
+        const valid=()=>state===token&&state.lastActivation===activation&&activation.pendingAction===pendingAction&&canCommitNpoAction(pendingAction.id,pendingAction.apCost);
+        const complete=()=>commitConfirmedNpoMovement(n,pendingAction,decision);
+        if(scanCompletedMovement('npo',n.id,valid,complete))return;
+        complete();};
       return;
     }
     const activation=state.lastActivation;

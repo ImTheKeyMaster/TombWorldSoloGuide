@@ -98,6 +98,16 @@ hook=r"""
       Object.assign(second,{ready:true,deployed:true,battlefieldState:'deployed',dormant:false});state.roster.push(second);
       render();return second.id;
     },
+    preparePlayerMove:kind=>{
+      window.__reconFixture.prepareMovement();
+      closeModal();state.nextSide='player';state.playerActivatedIds=[];state.lastActivation=null;
+      state.playerReady=state.playerRoster.length;
+      const id=remainingPlayerOperatives()[0];
+      if(!beginPlayerActivation(id))throw Error('Player not available');
+      selectHumanPlayerAction(kind);
+      return {id,ap:state.lastActivation.remainingAp};
+    },
+    playerMove:()=>({ap:state.lastActivation.remainingAp,pending:state.lastActivation.pendingAction?.actionId||null,done:state.lastActivation.completedActionIds}),
     playerAttack:(mode)=>{
       closeModal();
       Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
@@ -218,15 +228,18 @@ try:
         assert page.evaluate("__reconFixture.ap()")=={"id":actor,"remaining":1,"completed":["dash"],"committed":False}
         assert page.locator('#confirmNpoMovement').count()==0
         assert '1 AP remaining' in page.locator('.rt-ap-progress').inner_text()
-        assert page.evaluate("window.__reconConfig.reusePrevious===true")
+        assert page.evaluate("window.__reconConfig.reusePrevious===false")
         assert page.evaluate("window.__reconConfig.completedActionIds")==["dash"]
         page.evaluate("__reconFixture.confirmMove('reposition')")
         page.wait_for_function("__reconFixture.ap().committed===true")
         assert page.evaluate("__reconFixture.ap().remaining")==0
         assert page.evaluate("__reconFixture.ap().completed")==["dash","reposition"]
-        # One confirmation commits both movements through two guarded AP transactions.
+        # A stale projected follow-up cannot commit a second movement without another camera assessment.
         actor=page.evaluate("__reconFixture.prepareMovement()")
         page.evaluate("__reconFixture.confirmMove('dash','reposition')")
+        page.wait_for_function("window.__reconConfig.actorKey!==null")
+        assert page.evaluate("__reconFixture.ap().remaining")==1
+        page.evaluate("__reconFixture.confirmMove('reposition')")
         page.wait_for_function("__reconFixture.ap().committed===true")
         assert page.evaluate("__reconFixture.ap().remaining")==0
         assert page.evaluate("__reconFixture.ap().completed")==["dash","reposition"]
@@ -280,10 +293,12 @@ try:
         assert page.evaluate("__reconFixture.ap().remaining")==2
         assert page.locator('#confirmNpoTarget').count()==0
         assert page.locator('[data-npo-target-id]').count()==0
-        # A single move + Shoot confirmation deducts only movement AP,
-        # automatically enters combat for the chosen target, and leaves attack AP pending.
+        # A projected Shoot requires reassessment after movement; then enter combat as usual.
         actor=page.evaluate("__reconFixture.prepareMovement()")
-        target=page.evaluate("__reconFixture.confirmMove('reposition','shoot')")
+        page.evaluate("__reconFixture.confirmMove('reposition','shoot')")
+        page.wait_for_function("window.__reconConfig.actorKey!==null")
+        assert page.evaluate("__reconFixture.ap().remaining")==1
+        target=page.evaluate("__reconFixture.confirmAttack('shoot')")
         page.wait_for_function("__reconFixture.attack().confirmed===true")
         assert page.evaluate("__reconFixture.attack()")=={"target":target,"confirmed":True,"pending":"shoot","remaining":1,"completed":["reposition"]}
         assert page.locator('#confirmNpoTarget').count()==0
@@ -314,6 +329,8 @@ try:
         page.locator('.recon-tracking').wait_for(state="visible")
         initial_scan=page.evaluate("window.__reconConfig.scanKey")
         page.evaluate("__reconFixture.confirmMove('dash','reposition')")
+        page.wait_for_function("window.__reconConfig.actorKey!==null")
+        page.evaluate("__reconFixture.confirmMove('reposition')")
         page.wait_for_function("(key)=>window.__reconConfig.scanKey!==key&&window.__reconConfig.actorKey===null",arg=initial_scan)
         assert page.evaluate("(id)=>window.__reconConfig.models.some(m=>m.id===id&&m.ready)",next_actor)
         page.get_by_text('Use Manual Guide',exact=True).click()
@@ -322,6 +339,17 @@ try:
         page.wait_for_timeout(250)
         assert not page.locator('#modal').evaluate("(el)=>el.open")
         page.evaluate("__reconFixture.setExperimental(true)")
+        # Every ordinary movement opens the camera before committing its AP.
+        for kind in ('move','dash','charge'):
+            before=page.evaluate("(kind)=>__reconFixture.preparePlayerMove(kind)",kind)
+            page.locator('#commitHumanPlayerAction').click()
+            page.locator('.recon-tracking').wait_for(state='visible')
+            assert page.evaluate("window.__reconConfig.movingKey")=='p:'+before['id']
+            assert page.evaluate("__reconFixture.playerMove()")=={'ap':before['ap'],'pending':kind,'done':[]}
+            # Simulate camera success and a duplicate async callback; AP is committed once.
+            page.evaluate("()=>{const complete=window.__reconConfig.complete;complete({});complete({})}")
+            page.wait_for_function("window.__reconFixture.playerMove().pending===null")
+            assert page.evaluate("__reconFixture.playerMove()")=={'ap':before['ap']-1,'pending':None,'done':[kind]}
         # A fresh Player scan supplies true/false distances. An exact boundary
         # or explicit manual fallback preserves the manual input.
         for mode in ('near','far','borderline','manual'):
