@@ -74,10 +74,10 @@ const wizard=src.slice(src.indexOf('  function showNpoAttackWizard('),src.indexO
 const choose=wizard.slice(wizard.indexOf('    const experimentalWeaponSelection='),wizard.indexOf('    const profileControl='));
 function necron({preview=false,single=false,rule=false,guidance=false}={}){
  const calls=[],availableProfiles=single?[{rules:rule?['Piercing 1']:[]}]:[{rules:['Piercing 1']},{rules:['Torrent 1']}];
- const ctx={document:{documentElement:{dataset:{ui:'tomb'}}},attackType:'shoot',n:{},
+ const ctx={document:{documentElement:{dataset:{ui:'tomb'}}},attackType:'shoot',n:{},automaticWeapon:true,
  availableProfiles,initialProfile:single?availableProfiles[0]:null,
  weaponConfirmed:false,resumeGuided:false,locked:null,rollingCombat:false,sameCombat:false,
- forceWeaponSelection:false,selectedProfileIndex:single?0:-1,
+ forceWeaponSelection:false,selectedProfileIndex:0,
  tombWeaponRulesAtSelection:()=>true,weaponRulesHtml:p=>p?.rules?.length?'rules':'',
  npoCombatGuidanceHtml:()=>guidance?'guidance':'',
  showExperimentalNpoWeaponSelection:()=>calls.push('select')};

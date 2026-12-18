@@ -69,7 +69,7 @@ jobs:
           python tests/test_deathwatch_frag_cannon_browser.py
           python tests/test_v8618_battle_result_focusability.py
           python tests/test_pwa_saved_game_offline.py
-          python -m pytest -q tests/test_v100150_experimental_weapon_guidance_selection.py tests/test_v100153_promote_combat_features.py tests/test_v100194_single_necron_weapon_readonly.py tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py
+          python -m pytest -q tests/test_v100150_experimental_weapon_guidance_selection.py tests/test_v100153_promote_combat_features.py tests/test_v100157_experimental_weapon_rules_selection.py tests/test_v100194_single_necron_weapon_readonly.py tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py
   windows-relay-package:
     runs-on: windows-latest
     steps:
