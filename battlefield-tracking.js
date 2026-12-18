@@ -161,7 +161,13 @@ function trackingCore(){
   // Compare the confirmed board to a newly normalized photo. Local hatchway
   // changes invalidate terrain even if the overall board still matches.
   function compareBoard(before,after,w,h,positions={},doors=[]){
-    const pixelDelta=(x,y)=>{const i=(y*w+x)*4;return (Math.abs(before[i]-after[i])+Math.abs(before[i+1]-after[i+1])+Math.abs(before[i+2]-after[i+2]))/3;};
+    const offsets=[[],[],[]];
+    for(let y=12;y<h-12;y+=13)for(let x=12;x<w-12;x+=13){
+      if(Object.values(positions).some(p=>dist(p,{x,y})<(p.r||8)*2))continue;
+      const i=(y*w+x)*4;for(let c=0;c<3;c++)offsets[c].push(after[i+c]-before[i+c]);
+    }
+    const correction=offsets.map(values=>bounded(values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0,-24,24));
+    const pixelDelta=(x,y)=>{const i=(y*w+x)*4;return correction.reduce((sum,offset,c)=>sum+Math.abs(after[i+c]-before[i+c]-offset),0)/3;};
     let delta=0,count=0;
     for(let y=12;y<h-12;y+=13)for(let x=12;x<w-12;x+=13){
       if(Object.values(positions).some(p=>dist(p,{x,y})<(p.r||8)*2))continue;
@@ -981,8 +987,8 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
-    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective||0;
-    host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
+    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective||0,rawQuad=null,forceRecalibration=false;
+    host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><div class="rt-capture-loading" role="status" hidden>Preparing battlefield image…</div><img alt="Latest camera image" hidden><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const loupe=document.createElement('canvas');
     loupe.className='rt-drag-loupe';loupe.hidden=true;loupe.setAttribute('aria-hidden','true');work.append(loupe);
@@ -1017,7 +1023,7 @@ function trackingUI(){
         }else portrait.alt=current.name;
       }else{portrait.removeAttribute('src');portrait.hidden=true;portraitFallback.hidden=false;}
     }
-    const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),usePhoto=get('.rt-use-photo');
+    const cameraState=get('.rt-camera-state'),refresh=get('.rt-refresh'),capturePreview=get('.rt-capture-preview'),previewImage=capturePreview.querySelector('img'),loading=capturePreview.querySelector('.rt-capture-loading'),usePhoto=get('.rt-use-photo');
     const tracking=get('.recon-tracking'),cameraTools=get('.rt-camera'),photoFrame=get('.recon-frame');
     const connection=window.TombWorldCamera.settings(cameraTools,()=>void captureCamera());
     const resolution=document.createElement('p');resolution.className='rt-camera-resolution';resolution.hidden=true;
@@ -1226,12 +1232,16 @@ function trackingUI(){
       const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
-      if(stage==='crop'){
+      if(stage==='recovery'){
+        tell(config.measure?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
+        setRefreshAction('Refresh Camera',true);
+        if(!config.measure)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+      }else if(stage==='crop'){
         tell('Adjust the frame to fit the playable area. Flip the perspective if you sit opposite the camera.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
         const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
         adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
-        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
         controls.append(adjustments,button('Flip Perspective 180°',()=>rotatePhoto(2),'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
@@ -1247,14 +1257,14 @@ function trackingUI(){
           },'primary'));
           if(pendingPlacement.reason==='terrain'&&mapLayout)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
-        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped)assess();else{stage='terrain';update();}},'primary'));
+        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||config.measure)assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
           if(!terrainLocked){
             tell('Align the connected walls using the frame or corners, then lock them.');
             controls.append(button('Lock Connected Walls',()=>{terrainLocked=true;dragging=null;update();},'primary'));
             const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
-            adjustments.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;openDoors=[];layoutEdited=true;refreshMap(true,rotation);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():resetCalibration,'ghost'));
+            adjustments.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;openDoors=[];layoutEdited=true;refreshMap(true,rotation);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
             controls.append(adjustments);
             repaint();reportResolution();return;
           }
@@ -1307,7 +1317,7 @@ function trackingUI(){
           const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
           if(!reused){
             const adjustments=document.createElement('div');adjustments.className='rt-actions rt-plan-actions';
-            adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'),button('Recalibrate Camera',resetCalibration,'ghost'));
+            adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'),button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
             controls.append(adjustments);
           }else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
           const details=document.createElement('details');details.className='rt-tactical-details';
@@ -1329,15 +1339,25 @@ function trackingUI(){
       repaint();reportResolution();
       if(layoutChanged&&planLayout){const dialog=host.closest('dialog');if(dialog)dialog.scrollTop=0;}
     }
-    function resetCalibration(attemptAutomatic=false){
-      if(!raw)return;
-      hideLoupe();
-      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;frame=raw;autoRectified=false;markerOrder=null;
-      const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers;
-      if(markers)markerOrder=markers.map(p=>p.id).join(',');
+    function prepareCalibration(useSaved){
+      frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;
+      const data=raw.getContext('2d').getImageData(0,0,raw.width,raw.height).data;
+      const markers=calibration.markers(data,raw.width,raw.height);
+      const prior=useSaved?s.capture:null;
+      let q=markers;
+      if(prior){
+        if(!prior.rectified)q=null;
+        else if(!markers){
+          // Temporary tag occlusion or glare is not a new board. The previous
+          // perspective transform is safe to try only at the same source aspect.
+          if(!prior.rawQuad||Math.abs(raw.width/raw.height-prior.rawAspect)>.015)return false;
+          q=prior.rawQuad.map(p=>({x:p.x*raw.width,y:p.y*raw.height,id:p.id}));
+        }
+      }
       if(q){
-        const horizontal=Boolean(markers)||Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
-        const w=horizontal?600:440,h=horizontal?440:600,pad=24;
+        markerOrder=q.map(p=>p.id).join(',');
+        rawQuad=q.map(p=>({x:p.x/raw.width,y:p.y/raw.height,id:p.id}));
+        const w=600,h=440,pad=24;
         const corrected=rectified(data,raw.width,raw.height,q,w,h,pad);
         const source=detailFor(raw),hq=q.map(p=>({x:p.x*source.width/raw.width,y:p.y*source.height/raw.height}));
         const edge=(a,b)=>Math.hypot(hq[a].x-hq[b].x,hq[a].y-hq[b].y);
@@ -1348,20 +1368,35 @@ function trackingUI(){
         }
         frame=corrected;crop={x:pad,y:pad,w,h};autoRectified=true;
       }else crop=calibration.fit(frame.width,frame.height);
-      stage='crop';
       for(let i=0;i<photoRotation;i++)rotateFrame();
-      if(markers&&attemptAutomatic===true){
-        cameraState.textContent='Camera connected · 4 AprilTags detected · 30 × 22 in board';
-        // Confirm the initial orientation explicitly. Repeat scans reuse the
-        // exact confirmed crop below, including any manual adjustments.
+      if(prior){
+        if(prior.rectified!==autoRectified||(prior.markerOrder||null)!==markerOrder||(prior.perspective||0)!==photoRotation||Math.abs(frame.width/frame.height-prior.aspect)>.015)return false;
+        const c=prior.rect;crop={x:c.x*frame.width,y:c.y*frame.height,w:c.w*frame.width,h:c.h*frame.height};
       }
-      // Reuse the last confirmed crop only when framing mode and orientation match.
-      if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&(s.capture.perspective||0)===photoRotation&&(s.capture.markerOrder||null)===markerOrder&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
-        const c=s.capture.rect;crop={x:c.x*frame.width,y:c.y*frame.height,w:c.w*frame.width,h:c.h*frame.height};
-        if(confirmCrop(true))return;
-      }
+      return true;
+    }
+    function showScanRecovery(){
+      // Keep the session's last confirmed calibration and identities intact.
+      // Never show an unaligned raw image as a tactical photograph.
+      frame=null;board=null;crop=null;capture=null;stage='recovery';identity.hidden=true;
+      work.hidden=false;photoFrame.hidden=true;
+      cameraState.textContent='Camera connected · Battlefield alignment uncertain';
       update();
-      if(s.capture?.markerOrder&&s.capture.markerOrder!==markerOrder)tell('Corner markers are missing or their layout changed. Confirm the board and review the terrain and models.');
+    }
+    function resetCalibration(attemptAutomatic=false){
+      if(!raw)return;
+      hideLoupe();
+      positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
+      const reuse=attemptAutomatic===true&&!config.setup&&Boolean(s.frame&&s.board&&s.capture)&&!forceRecalibration;
+      if(config.measure&&!reuse){showScanRecovery();return;}
+      if(!prepareCalibration(reuse)){showScanRecovery();return;}
+      photoFrame.hidden=false;stage='crop';
+      if(reuse){
+        if(!confirmCrop(true))showScanRecovery();
+        return;
+      }
+      if(autoRectified)cameraState.textContent='Camera connected · 4 AprilTags detected · 30 × 22 in board';
+      update();
     }
     function rotateFrame(){
       if(!frame)return;
@@ -1378,7 +1413,7 @@ function trackingUI(){
       if(!live()||!crop)return false;
       automatic=automatic===true;
       const previousFrame=frame,previousCrop={...crop};
-      capture={rectified:autoRectified,markerOrder,perspective:photoRotation,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
+      capture={rectified:autoRectified,markerOrder,rawQuad,rawAspect:raw.width/raw.height,perspective:photoRotation,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
       const out=document.createElement('canvas'),landscape=crop.w>crop.h;
       out.width=landscape?600:440;out.height=landscape?440:600;
       out.getContext('2d').drawImage(frame,crop.x,crop.y,crop.w,crop.h,0,0,out.width,out.height);
@@ -1390,13 +1425,13 @@ function trackingUI(){
         detailFrames.set(out,detail);
       }
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
-      if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&(s.capture?.perspective||0)===photoRotation&&s.frame.width===out.width&&s.frame.height===out.height){
+      if(!forceRecalibration&&s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&(s.capture?.perspective||0)===photoRotation&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
         const comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
-          if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();terrainLocked=Boolean(s.mapped&&priorLayout&&mapLayout);}
+          if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();terrainLocked=Boolean(priorLayout&&mapLayout);}
           mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
@@ -1405,6 +1440,13 @@ function trackingUI(){
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
           cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'');
+          if(config.measure){
+            // Range questions only need verified model coordinates. If a model
+            // is uncertain, leave that individual distance to manual confirmation.
+            // Preserve the prior full tracking baseline when any identity is missing.
+            if(missing.length){if(!comparison.terrainStable)s.mapped=false;config.complete(core.rangeSnapshot(board,positions,models));return true;}
+            assess();return true;
+          }
           if(!missing.length&&mapped&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
           stage=!mapped?'terrain':missing.length?'identify':'terrain';update();
@@ -1417,8 +1459,9 @@ function trackingUI(){
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
-      if(!mapped){tell('Confirm that the terrain matches the physical board before proceeding.');return;}
+      if(!mapped&&!config.measure){tell('Confirm that the terrain matches the physical board before proceeding.');return;}
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.capture=capture;layoutEdited=false;}
+      forceRecalibration=false;
       if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit,mapEdits);
       const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true};
@@ -1444,11 +1487,11 @@ function trackingUI(){
       return small;
     }
     function showCapturePreview(small){
-      previewImage.src=small.toDataURL('image/jpeg',.8);
+      loading.hidden=true;previewImage.hidden=false;previewImage.src=small.toDataURL('image/jpeg',.8);
       capturePreview.hidden=false;
     }
     function hideCapturePreview(){
-      capturePreview.hidden=true;usePhoto.hidden=true;usePhoto.onclick=null;previewImage.removeAttribute('src');
+      capturePreview.hidden=true;loading.hidden=true;previewImage.hidden=true;usePhoto.hidden=true;usePhoto.onclick=null;previewImage.removeAttribute('src');
     }
     function acceptCapture(photo,automatic){
       hideCapturePreview();
@@ -1459,7 +1502,7 @@ function trackingUI(){
       work.hidden=false;reused=false;continuation=null;
       cameraState.textContent=automatic?'Camera connected · Stable frame captured':'Camera connected · Photo selected for review';
       connection.reportCamera(automatic?'Camera connected. Stable image captured.':'Camera connected. Photo selected for review.','success');
-      resetCalibration(automatic);
+      resetCalibration(true);
     }
     let controller=null;
     async function startPositioningPreview(){
@@ -1526,7 +1569,7 @@ function trackingUI(){
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
       setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell('Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
-      setPlanLayout(false);pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();
+      setPlanLayout(false);pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
       try{
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
@@ -1538,7 +1581,6 @@ function trackingUI(){
           if(i===0){
             cameraState.textContent='Camera connected · Waiting for the battlefield to settle…';
             connection.reportCamera('Camera connected. Waiting for a stable image…','busy');
-            showCapturePreview(small);
           }
           if(previous&&previous.width===sample.width&&previous.height===sample.height&&core.stableImage(previous.data,sample.data,sample.width,sample.height)){
             if(++consecutive>=2){stable=next;break;}
@@ -1553,8 +1595,16 @@ function trackingUI(){
         // Let the player inspect the actual latest frame; never auto-confirm it.
         cameraState.textContent='Camera connected · Stability not confirmed';
         connection.reportCamera(cameraState.textContent,'error');
-        tell('Review the latest image. If the board is clear and sharp, use this photo or refresh.');
-        showCapturePreview(small);usePhoto.hidden=false;
+        const scale=Math.min(1,1200/Math.max(latest.width,latest.height));
+        raw=scale===1?latest:resized(latest,Math.round(latest.width*scale),Math.round(latest.height*scale));
+        if(raw!==latest)detailFrames.set(raw,latest);
+        const reuse=!config.setup&&Boolean(s.frame&&s.capture)&&!forceRecalibration;
+        if(!prepareCalibration(reuse)){hideCapturePreview();work.hidden=false;showScanRecovery();return;}
+        const adjusted=document.createElement('canvas');
+        adjusted.width=Math.round(crop.w);adjusted.height=Math.round(crop.h);
+        adjusted.getContext('2d').drawImage(frame,crop.x,crop.y,crop.w,crop.h,0,0,adjusted.width,adjusted.height);
+        tell('Review the adjusted image. If the board is clear and sharp, use this photo or refresh.');
+        showCapturePreview(thumbnail(adjusted));usePhoto.hidden=false;
         usePhoto.onclick=()=>{if(live()&&ticket===seq&&!refresh.disabled){acceptCapture(latest,false);}};
       }catch(e){
         if(ticket===seq&&live()){

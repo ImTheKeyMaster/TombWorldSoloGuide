@@ -1,4 +1,10 @@
-# Tomb World Battle Guide v10.2.25
+# Tomb World Battle Guide v10.2.26
+
+## v10.2.26
+
+- Solo NPOs choose their equipped shooting profiles automatically, using mission-specific multi-target guidance and estimated useful damage. Players confirm tabletop visibility when needed, not weapon choice; PvP retains manual profile selection.
+- During stable camera capture, display a loading placeholder until the adjusted photograph is ready. Explicit live positioning still displays the full camera view.
+- Combat range scans reuse the confirmed battlefield crop, orientation and model identities. Missing corner markers use the saved transform when alignment can be verified; an unreliable image offers manual range checks or refresh without initiating setup. No Windows relay update required.
 
 ## v10.2.25
 

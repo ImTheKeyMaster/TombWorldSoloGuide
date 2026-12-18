@@ -20,7 +20,7 @@ const end=source.indexOf('  function showNpoAttackConditionCheck(',start);
 assert(start>0&&end>start);
 const render=new Function('ctx','with(ctx){'+source.slice(start,end)+'return showExperimentalNpoWeaponSelection;}');
 
-function simulate(profiles,{preview=false,selected=-1,showRules=true}={}){
+function simulate(profiles,{preview=false,selected=-1,showRules=true,automatic=false}={}){
  const select={value:profiles.length===1?'0':selected<0?'':String(selected),listeners:{},
   addEventListener(name,fn){this.listeners[name]=fn;}};
  const elements={
@@ -40,7 +40,7 @@ function simulate(profiles,{preview=false,selected=-1,showRules=true}={}){
   weaponRulesHtml:profile=>'<p>Rule '+profile.name+'</p>',
   showModal:(name,html)=>{title=name;markup=html;}
  };
- render(ctx)({type:'Necron Warrior'},profiles,'shoot',selected,i=>confirmed.push(i),()=>{cancelled++;});
+ render(ctx)({type:'Necron Warrior'},profiles,'shoot',selected,i=>confirmed.push(i),()=>{cancelled++;},automatic);
  return {title,markup,elements,select,confirmed,get cancelled(){return cancelled;}};
 }
 for(const preview of [false,true]){
@@ -83,6 +83,13 @@ for(const preview of [false,true]){
  assert.match(t.elements['#experimentalNpoWeaponRules'].innerHTML,/Rule Focused/);
  t.elements['#confirmExperimentalNpoWeapon'].onclick();
  assert.deepEqual(t.confirmed,[0]);
+ t=simulate([{name:'Focused'},{name:'Sweeping'}],{preview,selected:1,automatic:true});
+ assert.equal(t.title,'NPO Weapon');
+ assert.doesNotMatch(t.markup,/<select id="experimentalNpoWeaponProfile">/);
+ assert.match(t.markup,/readonly-select">Sweeping/);
+ assert.equal(t.elements['#confirmExperimentalNpoWeapon'].disabled,false);
+ t.elements['#confirmExperimentalNpoWeapon'].onclick();
+ assert.deepEqual(t.confirmed,[1]);
 }
 """
     result=subprocess.run(["node","-e",script],cwd=ROOT,capture_output=True,text=True,timeout=30)

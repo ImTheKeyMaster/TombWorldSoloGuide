@@ -23,7 +23,8 @@ html[data-experimental="off"] .recon-scan-entry,html[data-experimental="off"] [d
 .recon-frame canvas.rt-map-mode{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.recon-frame canvas.rt-map-mode:active{cursor:grabbing}
 .rt-camera{display:grid;gap:6px;min-width:0}.rt-camera>.btn,.rt-camera .rt-camera-settings .btn,.rt-camera .rt-capture-preview .btn{min-height:48px;width:100%}
 
-.rt-capture-preview{display:grid;gap:8px;min-width:0}.rt-capture-preview[hidden],.rt-use-photo[hidden]{display:none!important}
+.rt-capture-preview{display:grid;gap:8px;min-width:0}.rt-capture-preview[hidden],.rt-use-photo[hidden],.rt-capture-preview img[hidden],.rt-capture-loading[hidden],.rt-work .recon-frame[hidden]{display:none!important}
+.rt-capture-loading{display:grid;place-items:center;min-height:160px;aspect-ratio:30/22;width:100%;border:1px solid var(--line);border-radius:10px;background:#07140f;color:var(--muted);font-size:.85rem;text-align:center;padding:12px}
 .rt-capture-preview img{display:block;width:100%;max-height:40vh;object-fit:contain;border-radius:10px;background:#07140f}
 
 /* Keep capture tools compact while preserving full-size touch targets. */
