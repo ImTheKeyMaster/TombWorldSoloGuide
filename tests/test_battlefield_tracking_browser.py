@@ -29,7 +29,7 @@ with sync_playwright() as p:
     page.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
     # Simulate the same-origin camera bridge. No upload input is used.
     page.evaluate("""data => {window.cameraFrame=Uint8Array.from(atob(data), c=>c.charCodeAt(0));window.captureCount=0;window.fetch=async url=>{if(url!=='./api/camera/frame')throw Error('Unexpected request');captureCount++;return new Response(cameraFrame,{headers:{'Content-Type':'image/png'}})}}""",base64.b64encode(image()).decode())
-    page.evaluate("() => {window.overlayLabels=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){overlayLabels.push(String(text));return original.call(this,text,...args)};}")
+    page.evaluate("() => {window.overlayLabels=[];window.overlayAnchors=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){overlayLabels.push(String(text));overlayAnchors.push([String(text),...args]);return original.call(this,text,...args)};}")
     page.evaluate("""window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:p=>{window.accepted=p}}""")
     # Use the same existing reference assets as the app, not generated artwork.
     portraits=['data:image/webp;base64,'+base64.b64encode((ROOT/'Assets/Images/TombUI/NecronActivation/canoptek-tomb-crawler-1.webp').read_bytes()).decode(),
@@ -481,6 +481,7 @@ with sync_playwright() as p:
     assert page.evaluate("window.accepted.movementConfirmed") is True
     assert page.evaluate("window.accepted.id")=="reposition"
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="dash"
+    assert page.evaluate("""()=>[['2',accepted.destination],['3',accepted.confirmedFollowUp.destination]].every(([n,p])=>overlayAnchors.some(([label,x,y])=>label===n&&Math.abs(x-p.x)<.01&&Math.abs(y-p.y)<.01))""")
     # Automatically acquire a fresh frame for the remaining action.
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',reusePrevious:true,completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
@@ -535,7 +536,7 @@ with sync_playwright() as p:
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="shoot"
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
     page.evaluate("document.querySelector('#modal').close();document.body.append(document.querySelector('#host'));document.querySelector('#modal').remove()")
-    # Arbitrarily placed tags bypass the crop, even when the camera rotates.
+    # Initial tagged capture explicitly confirms perspective; repeated scans reuse it.
     # An intentional tag swap after setup must instead require a new review.
     page.evaluate("""() => {
         window.tagFixture=(ids,angle=0,scale=1)=>{
@@ -556,11 +557,15 @@ with sync_playwright() as p:
         tagFixture([2,0,1,3]);reconConfig={...reconConfig,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    page.get_by_text('Flip Perspective 180°',exact=True).click()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
-    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert '4 AprilTags detected' in page.locator('.rt-camera-state').inner_text()
     assert page.get_by_text('Live Preview',exact=True).is_visible()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
+    assert page.evaluate("document.querySelector('canvas').getContext('2d').getImageData(120,88,1,1).data[0]>130")
     page.get_by_text('Confirm Operative Positions',exact=True).click()
     page.locator('.rt-check input').check()
     page.get_by_text('Finish Recon Setup',exact=True).click()
@@ -568,6 +573,7 @@ with sync_playwright() as p:
     page.evaluate("tagFixture([2,0,1,3],90);reconConfig={...reconConfig,setup:false};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
     page.evaluate("tagFixture([0,2,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert 'layout changed' in page.locator('.rt-status').inner_text()
@@ -594,6 +600,7 @@ with sync_playwright() as p:
     # A high-resolution marked snapshot keeps the actual rectified detail and
     # uses the same tracker geometry, including when the camera is rotated.
     page.evaluate("tagFixture([2,0,1,3],0,2);reconConfig={...reconConfig,token:{},setup:true};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
     assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
     assert '1600 × 1300 px' in page.locator('.rt-camera-resolution').text_content()
@@ -605,6 +612,27 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
     assert not errors,errors
+    # Bright frame / dark interior can look like board edges, but not valid
+    # AprilTags. The capture must retain all pixels and allow manual framing.
+    page.evaluate("""() => {
+        const src=document.createElement('canvas');src.width=800;src.height=600;
+        const ctx=src.getContext('2d');ctx.fillStyle='#d5b3ec';ctx.fillRect(0,0,800,600);
+        ctx.fillStyle='#30253a';ctx.fillRect(220,120,500,360);
+        ctx.fillStyle='#03e5a0';ctx.fillRect(10,10,50,50);
+        window.cameraFrame=Uint8Array.from(atob(src.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
+        reconConfig={...reconConfig,token:{},setup:true};
+        TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
+    }""")
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")==[800,600]
+    # Confirm that the corner pixel survives, including after a full preview cycle.
+    page.get_by_text('Live Preview',exact=True).click()
+    page.get_by_text('Capture Board',exact=True).wait_for()
+    page.locator('.rt-capture-preview img').wait_for(state='visible')
+    page.get_by_text('Capture Board',exact=True).click()
+    page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert page.evaluate("[document.querySelector('canvas').width,document.querySelector('canvas').height]")==[800,600]
+    assert page.evaluate("document.querySelector('canvas').getContext('2d').getImageData(20,20,1,1).data[1]>100")
     # High-detail manual crop: retain real source pixels, not just an
     # interpolated 600x440 image. Verify touches and tactical marker positions.
     high=browser.new_page(viewport={"width":390,"height":844},has_touch=True)

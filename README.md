@@ -1,4 +1,9 @@
-# Tomb World Battle Guide v10.2.24
+# Tomb World Battle Guide v10.2.25
+
+## v10.2.25
+
+- Experimental Recon: retain the full snapshot when corner tags cannot be decoded, instead of automatically warping guessed edges. Confirm the board and flip the perspective 180° (or rotate 90°); the orientation is retained for subsequent scans in that game.
+- Compare successive board photographs to track moved or rotated miniatures, including unexpected movement; request manual correction only for uncertain or new models. Number and connect movement labels to their exact endpoints. No Windows relay update is required.
 
 ## v10.2.24
 

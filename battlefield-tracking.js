@@ -54,10 +54,10 @@ function trackingCore(){
     const t=d?bounded(((p.x-a.x)*dx+(p.y-a.y)*dy)/d,0,1):0;
     return dist(p,{x:a.x+t*dx,y:a.y+t*dy});
   }
-  function patch(data,w,h,p,r){
-    const out=[];
+  function patch(data,w,h,p,r,angle=0){
+    const out=[],cos=Math.cos(angle),sin=Math.sin(angle);
     for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++){
-      const xx=Math.round(p.x+x*r/3),yy=Math.round(p.y+y*r/3);
+      const xx=Math.round(p.x+(x*cos-y*sin)*r/3),yy=Math.round(p.y+(x*sin+y*cos)*r/3);
       if(xx<0||yy<0||xx>=w||yy>=h)return null;
       const i=(yy*w+xx)*4;
       out.push((data[i]+data[i+1]+data[i+2])/3,data[i]-data[i+1],data[i+2]-data[i+1]);
@@ -71,39 +71,87 @@ function trackingCore(){
     let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i])*(i%3===0?1:.45);
     return s/a.length;
   }
-  function track(old,data,w,h,board,roster,changed){
-    const results={},claimed=[];
+  // Use the previous photograph, not just activation bookkeeping: a model
+  // can move during a reaction or an event, and a rotated base can look different.
+  function motionMap(before,data,w,h){
+    if(!before||before.length!==data.length)return null;
+    const offsets=[];
+    for(let c=0;c<3;c++){
+      const samples=[];for(let i=c;i<data.length;i+=4*19)samples.push(data[i]-before[i]);
+      samples.sort((a,b)=>a-b);offsets.push(samples[Math.floor(samples.length/2)]);
+    }
+    const stride=w+1,integral=new Uint32Array(stride*(h+1));
+    for(let y=0;y<h;y++){
+      let row=0;
+      for(let x=0;x<w;x++){
+        const i=(y*w+x)*4;
+        const delta=(Math.abs(data[i]-before[i]-offsets[0])+Math.abs(data[i+1]-before[i+1]-offsets[1])+Math.abs(data[i+2]-before[i+2]-offsets[2]))/3;
+        row+=delta>24?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
+      }
+    }
+    return (p,r)=>{
+      const x0=bounded(Math.floor(p.x-r),0,w),y0=bounded(Math.floor(p.y-r),0,h),x1=bounded(Math.ceil(p.x+r+1),0,w),y1=bounded(Math.ceil(p.y+r+1),0,h);
+      return (integral[y1*stride+x1]-integral[y0*stride+x1]-integral[y1*stride+x0]+integral[y0*stride+x0])/Math.max(1,(x1-x0)*(y1-y0));
+    };
+  }
+  function rotatedTemplates(template){
+    if(!template)return [];
+    const variants=[template];
+    for(let turn=1;turn<4;turn++){
+      const last=variants.at(-1),rotated=[];
+      for(let y=0;y<7;y++)for(let x=0;x<7;x++){const i=((6-x)*7+y)*3;rotated.push(last[i],last[i+1],last[i+2]);}
+      variants.push(rotated);
+    }
+    return variants;
+  }
+  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false){
+    const results={},claimed=[],motion=motionMap(before,data,w,h);
     const live=roster.filter(m=>old[m.key]);
-    // Stationary models are evaluated first. If the activation history is incomplete,
-    // the matcher searches locally and returns uncertain results instead of swapping identities.
-    const ordered=[...live].sort((a,b)=>Number(changed.has(a.key))-Number(changed.has(b.key)));
+    const moved=m=>Boolean(motion&&motion(old[m.key],old[m.key].r||7)>.15);
+    // Lock unchanged identities before searching for a moved miniature. This
+    // prevents an identical-looking model from stealing a stationary model's base.
+    const ordered=[...live].sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
     for(const m of ordered){
-      const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7));
-      const max=changed.has(m.key)?Math.max(w,h)*.42:Math.max(8,radius*1.5);
-      const step=changed.has(m.key)?3:1;
-      let best=null,second=null;
+      const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
+      const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
+      const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
+      const templates=broad?rotatedTemplates(prior.template):[prior.template];
+      const eligible=p=>p.x>=board.x0+radius&&p.x<=board.x1-radius&&p.y>=board.y0+radius&&p.y<=board.y1-radius&&
+        !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius);
+      function score(p){
+        const sample=patch(data,w,h,p,radius);
+        let best=Infinity;
+        for(const template of templates)best=Math.min(best,matchScore(template,sample));
+        // Also sample diagonal orientations when the photograph indicates motion.
+        // Real tabletop rotations need not be exact quarter-turns.
+        if(hasMotion){
+          const diagonal=patch(data,w,h,p,radius,Math.PI/4);
+          for(const template of templates)best=Math.min(best,matchScore(template,diagonal));
+        }
+        return best+(broad?0:dist(p,prior)*.28);
+      }
+      // An unchanged base at its confirmed location is stronger evidence than
+      // a search hit elsewhere, even when the roster says it might have moved.
+      if(motion&&!hasMotion&&eligible(prior)&&matchScore(prior.template,patch(data,w,h,prior,radius))<=5){
+        results[m.key]={x:prior.x,y:prior.y,r:radius,template:patch(data,w,h,prior,radius)};claimed.push(results[m.key]);continue;
+      }
       const candidates=[];
       for(let y=Math.max(board.y0+radius,prior.y-max);y<=Math.min(board.y1-radius,prior.y+max);y+=step)
         for(let x=Math.max(board.x0+radius,prior.x-max);x<=Math.min(board.x1-radius,prior.x+max);x+=step){
-          const p={x,y};
-          if(claimed.some(c=>dist(c,p)<Math.max(c.r,radius)))continue;
-          const score=matchScore(prior.template,patch(data,w,h,p,radius))+(changed.has(m.key)?0:dist(p,prior)*.28);
-          if(Number.isFinite(score))candidates.push({x,y,score});
+          const p={x,y};if(!eligible(p))continue;
+          const value=score(p);if(Number.isFinite(value))candidates.push({x,y,score:value});
         }
       candidates.sort((a,b)=>a.score-b.score);
-      // Refine the strongest separated coarse matches at one-pixel resolution.
       if(step>1){
         const seeds=[];
         for(const c of candidates){if(seeds.every(p=>dist(p,c)>radius*.8))seeds.push(c);if(seeds.length>=12)break;}
         for(const c of seeds)for(let dy=-step;dy<=step;dy++)for(let dx=-step;dx<=step;dx++){
-          const p={x:c.x+dx,y:c.y+dy};
-          if(p.x<board.x0+radius||p.x>board.x1-radius||p.y<board.y0+radius||p.y>board.y1-radius||claimed.some(q=>dist(p,q)<Math.max(q.r,radius)))continue;
-          const score=matchScore(prior.template,patch(data,w,h,p,radius));
-          if(Number.isFinite(score))candidates.push({...p,score});
+          const p={x:c.x+dx,y:c.y+dy};if(!eligible(p))continue;
+          const value=score(p);if(Number.isFinite(value))candidates.push({...p,score:value});
         }
         candidates.sort((a,b)=>a.score-b.score);
       }
-      best=candidates[0];second=best&&candidates.find(c=>dist(c,best)>radius*1.65);
+      const best=candidates[0],second=best&&candidates.find(c=>dist(c,best)>radius*1.65);
       const confident=Boolean(best&&best.score<=9&&(!second||second.score-best.score>=1.1));
       if(confident){results[m.key]={x:best.x,y:best.y,r:radius,template:patch(data,w,h,best,radius)};claimed.push(results[m.key]);}
       else results[m.key]=null;
@@ -874,17 +922,21 @@ function trackingUI(){
     if(plan){
       const origin=positions[plan.actor];
       if(origin){
-        const green='#76f5a8',red='#ff7f83',amber='#f0c66a',labels=[];
+        const green='#76f5a8',red='#ff7f83',amber='#f0c66a',labels=[],marks=[];
         let marker=1;
         const tag=(p,text,color,radius=13)=>{
           ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='left';ctx.textBaseline='middle';
           const w=ctx.measureText(text).width+12,h=19;
           const candidates=[[p.x-w/2,p.y-radius-h-4],[p.x-w/2,p.y+radius+4],[p.x+radius+5,p.y-h/2],[p.x-radius-w-5,p.y-h/2]].map(([x,y])=>({x:Math.max(2,Math.min(frame.width-w-2,x)),y:Math.max(2,Math.min(frame.height-h-2,y)),w,h}));
           const overlaps=(a,b)=>a.x<b.x+b.w+3&&a.x+a.w+3>b.x&&a.y<b.y+b.h+3&&a.y+a.h+3>b.y;
-          const rect=candidates.find(c=>labels.every(l=>!overlaps(c,l)))||candidates[0];labels.push(rect);
+          const centers=[origin,...marks.map(([point])=>point)];
+          const avoidsPoints=c=>centers.every(point=>!overlaps(c,{x:point.x-10,y:point.y-10,w:20,h:20}));
+          const rect=candidates.find(c=>avoidsPoints(c)&&labels.every(l=>!overlaps(c,l)))||candidates.find(c=>labels.every(l=>!overlaps(c,l)))||candidates[0];labels.push(rect);
+          const end={x:Math.max(rect.x,Math.min(rect.x+w,p.x)),y:Math.max(rect.y,Math.min(rect.y+h,p.y))};
+          const angle=Math.atan2(end.y-p.y,end.x-p.x);
+          line({x:p.x+Math.cos(angle)*radius,y:p.y+Math.sin(angle)*radius},end,color);
           ctx.fillStyle='#06100c';ctx.fillRect(rect.x,rect.y,w,h);ctx.strokeStyle=color;ctx.lineWidth=1;ctx.strokeRect(rect.x,rect.y,w,h);ctx.fillStyle=color;ctx.fillText(text,rect.x+6,rect.y+h/2);ctx.restore();
         };
-        const marks=[];
         function action(p,start,future){
           const d=p.destination,t=positions[p.target];
           if(d){
@@ -913,6 +965,12 @@ function trackingUI(){
         tag(origin,'1 '+(projected?'CONFIRMED NPO':'ACTING NPO'),green,Math.max(12,origin.r||10));
         // Number 1 is reserved for the actor; destination and target follow.
         for(const [point,label,color] of marks)tag(point,label.replace(/^\d+/,n=>String(Number(n)+1)),color);
+        // The number is anchored to each route endpoint even when its text
+        // label has to move to avoid another label or the edge of the image.
+        [[origin,'1',green],...marks.map(([p,label,color])=>[p,String(Number(label.split(' ')[0])+1),color])].forEach(([p,n,color])=>{
+          ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+          ctx.beginPath();ctx.arc(p.x,p.y,9,0,Math.PI*2);ctx.fillStyle='#06100c';ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.stroke();ctx.fillStyle=color;ctx.fillText(n,p.x,p.y);ctx.restore();
+        });
       }
     }
   }
@@ -923,7 +981,7 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
-    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false;
+    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective||0;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><img alt="Latest camera image"><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const loupe=document.createElement('canvas');
@@ -1169,18 +1227,18 @@ function trackingUI(){
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='crop'){
-        tell('Adjust the frame to fit the playable area.');
+        tell('Adjust the frame to fit the playable area. Flip the perspective if you sit opposite the camera.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
         const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
-        adjustments.append(button('Rotate 90°',rotatePhoto,'ghost'));
-        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
-        controls.append(adjustments);
+        adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
+        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        controls.append(adjustments,button('Flip Perspective 180°',()=>rotatePhoto(2),'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
         const current=models.find(m=>m.key===selected);
         showIdentity(current,missing);
-        tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':'Tap or slide to select this miniature.');
+        tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':s.frame?'Only uncertain or new miniatures need correction. Tap or slide to select this miniature.':'Tap or slide to select this miniature.');
         if(pendingPlacement?.key===selected){
           tell(pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
           controls.append(button('Confirm Miniature Position',()=>{
@@ -1275,7 +1333,7 @@ function trackingUI(){
       if(!raw)return;
       hideLoupe();
       positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;frame=raw;autoRectified=false;markerOrder=null;
-      const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers||calibration.detect(data,raw.width,raw.height);
+      const ctx=raw.getContext('2d'),data=ctx.getImageData(0,0,raw.width,raw.height).data,markers=calibration.markers(data,raw.width,raw.height),q=markers;
       if(markers)markerOrder=markers.map(p=>p.id).join(',');
       if(q){
         const horizontal=Boolean(markers)||Math.hypot(q[1].x-q[0].x,q[1].y-q[0].y)>=Math.hypot(q[3].x-q[0].x,q[3].y-q[0].y);
@@ -1291,32 +1349,36 @@ function trackingUI(){
         frame=corrected;crop={x:pad,y:pad,w,h};autoRectified=true;
       }else crop=calibration.fit(frame.width,frame.height);
       stage='crop';
+      for(let i=0;i<photoRotation;i++)rotateFrame();
       if(markers&&attemptAutomatic===true){
         cameraState.textContent='Camera connected · 4 AprilTags detected · 30 × 22 in board';
-        if(confirmCrop(!config.setup&&Boolean(s.frame)))return;
-        // If the prior board cannot be matched, require fresh alignment/identity review.
+        // Confirm the initial orientation explicitly. Repeat scans reuse the
+        // exact confirmed crop below, including any manual adjustments.
       }
       // Reuse the last confirmed crop only when framing mode and orientation match.
-      if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&(s.capture.markerOrder||null)===markerOrder&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
+      if(attemptAutomatic===true&&!config.setup&&s.mapped&&s.capture&&s.capture.rectified===autoRectified&&(s.capture.perspective||0)===photoRotation&&(s.capture.markerOrder||null)===markerOrder&&Math.abs(frame.width/frame.height-s.capture.aspect)<.015){
         const c=s.capture.rect;crop={x:c.x*frame.width,y:c.y*frame.height,w:c.w*frame.width,h:c.h*frame.height};
         if(confirmCrop(true))return;
       }
       update();
       if(s.capture?.markerOrder&&s.capture.markerOrder!==markerOrder)tell('Corner markers are missing or their layout changed. Confirm the board and review the terrain and models.');
     }
-    function rotatePhoto(){
+    function rotateFrame(){
       if(!frame)return;
       const rotated=rotatedPhoto(frame),detail=detailFor(frame);
       if(detail!==frame)detailFrames.set(rotated,rotatedPhoto(detail));
       crop={x:frame.height-crop.y-crop.h,y:crop.x,w:crop.h,h:crop.w};frame=rotated;
       if(markerOrder){const ids=markerOrder.split(',');markerOrder=[ids[3],...ids.slice(0,3)].join(',');}
-      update();
+    }
+    function rotatePhoto(turns){
+      for(let i=0;i<turns;i++)rotateFrame();
+      photoRotation=(photoRotation+turns)%4;update();
     }
     function confirmCrop(automatic=false){
       if(!live()||!crop)return false;
       automatic=automatic===true;
       const previousFrame=frame,previousCrop={...crop};
-      capture={rectified:autoRectified,markerOrder,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
+      capture={rectified:autoRectified,markerOrder,perspective:photoRotation,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
       const out=document.createElement('canvas'),landscape=crop.w>crop.h;
       out.width=landscape?600:440;out.height=landscape?440:600;
       out.getContext('2d').drawImage(frame,crop.x,crop.y,crop.w,crop.h,0,0,out.width,out.height);
@@ -1328,7 +1390,7 @@ function trackingUI(){
         detailFrames.set(out,detail);
       }
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
-      if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&s.frame.width===out.width&&s.frame.height===out.height){
+      if(s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&(s.capture?.perspective||0)===photoRotation&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
         const comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
@@ -1338,11 +1400,11 @@ function trackingUI(){
           mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed);
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]));
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
-          cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Review uncertain models':'');
+          cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'');
           if(!missing.length&&mapped&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
           stage=!mapped?'terrain':missing.length?'identify':'terrain';update();
@@ -1351,7 +1413,7 @@ function trackingUI(){
         }
       }
       if(automatic){frame=previousFrame;crop=previousCrop;board=null;capture=null;stage='crop';return false;}
-      positions={};walls=[];objectives=[];mapped=false;selected='';openDoors=[];terrainLocked=false;refreshMap(true);stage=mapLayout?'terrain':'identify';update();return true;
+      positions={};walls=[];objectives=[];mapped=false;selected='';openDoors=[];terrainLocked=false;mapEdits={};refreshMap(true);stage=mapLayout?'terrain':'identify';update();return true;
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;

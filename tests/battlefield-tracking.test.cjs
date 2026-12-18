@@ -333,3 +333,27 @@ a.equal(c.withinRange(snapshot,'p:a','n:c',8),false);
 a.equal(c.withinRange(snapshot,'p:a','n:d',2),null);
 a.equal(c.withinRange(snapshot,'p:a','n:e',2),null);
 a.equal(c.withinRange(snapshot,'p:a','n:missing',2),null);
+
+// Frame differencing finds unannounced movement across the board, including
+// a rotated miniature. A stationary lookalike remains at its known position.
+{
+  const W=220,H=150,priorPhoto=new Uint8ClampedArray(W*H*4).fill(40),afterPhoto=priorPhoto.slice();
+  const render=(data,cx,cy,turn=0)=>{
+    for(let y=-7;y<=7;y++)for(let x=-7;x<=7;x++){
+      if(x*x+y*y>49)continue;
+      const xx=turn?y:x,yy=turn?-x:y,i=((cy+y)*W+cx+x)*4;
+      data[i]=100+xx*9;data[i+1]=110+yy*8;data[i+2]=190;data[i+3]=255;
+    }
+  };
+  render(priorPhoto,25,25);render(priorPhoto,65,70);
+  render(afterPhoto,185,110,1);render(afterPhoto,65,70);
+  const before={a:{x:25,y:25,r:7,template:c.patch(priorPhoto,W,H,{x:25,y:25},7)},b:{x:65,y:70,r:7,template:c.patch(priorPhoto,W,H,{x:65,y:70},7)}};
+  const roster=[{key:'a'},{key:'b'}],bounds={x0:0,y0:0,x1:W,y1:H};
+  const tracked=c.track(before,afterPhoto,W,H,bounds,roster,new Set(),priorPhoto);
+  a(tracked.a&&c.dist(tracked.a,{x:185,y:110})<2);
+  a.deepEqual([tracked.b.x,tracked.b.y],[65,70]);
+  // Two indistinguishable new candidates must not be assigned with high confidence.
+  render(afterPhoto,140,35,1);
+  a.equal(c.track(before,afterPhoto,W,H,bounds,roster,new Set(),priorPhoto).a,null);
+}
+console.log('Automatic unexpected movement, rotation, stationary identity and ambiguity checks passed.');
