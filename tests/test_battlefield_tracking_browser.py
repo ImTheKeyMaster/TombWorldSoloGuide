@@ -461,9 +461,22 @@ with sync_playwright() as p:
     page.get_by_text("Assess Battlefield",exact=True).click()
     assert "Overcharge requires a tabletop rules check" in page.locator(".rt-plan").inner_text()
     assert page.get_by_text("Resolve Shoot",exact=True).count()==0
+    assert page.get_by_text("End Activation",exact=True).count()==0  # No current actor.
     page.get_by_text("Review Operative Positions",exact=True).click()
     assert page.locator('.rt-identify').is_visible()
     assert page.locator('select[aria-label="Operative to identify"]').count()==0
+    # Unsupported special actions do not become a pass, even for the active NPO.
+    page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),completedActions:['Shoot'],endActivation:verdict=>{window.ended=verdict;return true}};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text("Assessment results",exact=True).wait_for()
+    assert page.evaluate("window.ended===undefined")
+    assert page.get_by_text("End Activation",exact=True).count()==0
+    assert page.get_by_text("Use Manual Guide",exact=True).is_visible()
+    # A conclusive no-action assessment forfeits AP automatically.
+    page.evaluate("reconConfig={...reconConfig,actionOrder:()=>[]};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.wait_for_function("window.ended?.code==='actions' && window.ended.actor==='n:a'")
+    assert page.get_by_text("End Activation",exact=True).count()==0
+    # Restore unassigned-actor fixture.
+    page.evaluate("reconConfig={...reconConfig,actorKey:null,endActivation:null,completedActions:[]}")
     # A skipped higher-priority Charge must not require a separate checkbox.
     page.evaluate("reconConfig={...reconConfig,token:{},setup:false,turn:1,missionNumber:null,actorKey:null,actionOrder:(m,c,planned=[])=>[...(m.ap===2?['Charge']:[]),'Reposition','Dash'].filter(x=>!planned.includes(x.toLowerCase())),models:reconConfig.models.map(m=>m.side==='npo'?{...m,canShoot:false,focus:'fight',move:2,ap:2}:m)};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Confirm Board Area",exact=True).click()
@@ -530,9 +543,16 @@ with sync_playwright() as p:
     assert page.locator('.rt-tactical-details').get_attribute('open') is not None
     assert page.get_by_text('Tactical Intent:',exact=True).is_visible()
     page.get_by_text('Tactical Details',exact=True).click()
+    assert not page.locator('.rt-refresh').is_visible()
+    assert not page.get_by_text('Recalibrate Camera',exact=True).is_visible()
+    assert not page.get_by_text('Camera Connection',exact=True).is_visible()
+    page.get_by_text('Camera Tools',exact=True).click()
+    assert page.locator('.rt-refresh').is_visible()
+    assert page.get_by_text('Recalibrate Camera',exact=True).is_visible()
     page.get_by_text('Camera Connection',exact=True).click()
     page.wait_for_function("""()=>document.querySelector('.rt-camera-settings').getBoundingClientRect().top>=document.querySelector('.rt-controls').getBoundingClientRect().bottom""")
     page.get_by_text('Camera Connection',exact=True).click()
+    page.get_by_text('Camera Tools',exact=True).click()
     assert page.evaluate("['1 ACTING NPO','2 MOVE HERE','3 POTENTIAL TARGET'].every(label=>overlayLabels.includes(label))")
     page.get_by_text("Confirm Activation",exact=True).click()
     assert page.evaluate("window.accepted.confirmedFollowUp.id")=="shoot"

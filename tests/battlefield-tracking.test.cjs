@@ -60,6 +60,27 @@ const route=c.plan({...args,models:[{...models[0],move:3,canShoot:false,focus:'f
 a(route&&route.id==='reposition');a.equal(route.skipped[0].action,'Charge');
 const blockedReasons=[];a.equal(c.plan({...args,actionOrder:()=>['Overcharge'],diagnostics:blockedReasons}),null);a.equal(blockedReasons[0].code,'special');
 console.log('Multi-candidate and diagnostic regressions passed.');
+// The active Warrior already shot and has no useful move: pass the remaining AP,
+// rather than asking the player to choose. An actual movement opportunity still wins.
+const afterShoot={...args,models:[{...models[0],ap:1},models[1]],actorKey:'n:a',actionOrder:()=>['Reposition','Dash']};
+function assessment(input){const diagnostics=[];const plan=c.plan({...input,diagnostics});return {plan,diagnostics,pass:plan?null:c.passAssessment(diagnostics,input.actorKey)};}
+const stopped=assessment(afterShoot);
+a.equal(stopped.plan,null);a.equal(stopped.pass.code,'exhausted');a.equal(stopped.pass.actor,'n:a');
+a.equal(assessment({...afterShoot,positions:{...positions,'p:b':{x:270,y:100}},models:[{...models[0],range:8,ap:1},models[1]]}).plan.id,'reposition');
+a.equal(assessment({...afterShoot,actionOrder:()=>[]}).pass.code,'actions');
+for(const incomplete of [
+  {mapped:false},{positions:{'n:a':positions['n:a']}},{actionOrder:()=>null},{actionOrder:()=>['Overcharge']},
+  {positions:{...positions,'p:b':{x:123,y:100}}},{walls:[[{x:100,y:0},{x:100,y:300}]]},
+  {actionOrder:()=>['Shoot'],models:[{...models[0],range:4,ap:1},models[1]],positions:{...positions,'p:b':{x:152.6,y:100}}}
+]){
+  const outcome=assessment({...afterShoot,...incomplete});a.equal(outcome.pass,null,JSON.stringify(outcome.diagnostics));
+}
+// Before choosing an NPO, pass only when every ready candidate is conclusive.
+a.equal(c.passAssessment([{actor:'n:a',code:'exhausted'},{actor:'n:c',code:'actions'}]).actor,'n:a');
+a.equal(c.passAssessment([{actor:'n:a',code:'exhausted'},{actor:'n:c',code:'special'}]),null);
+a.equal(c.passAssessment([{actor:'n:a',code:'special'}],'n:a'),null);
+console.log('Automatic pass, legal movement and uncertain-assessment regressions passed.');
+
 
 // A localized hatchway change must invalidate terrain even if the overall board matches.
 const bw=120,bh=120,priorBoard=new Uint8ClampedArray(bw*bh*4).fill(40),nextBoard=priorBoard.slice();

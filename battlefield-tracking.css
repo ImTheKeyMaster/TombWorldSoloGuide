@@ -76,3 +76,11 @@ html[data-experimental="off"] .recon-scan-entry,html[data-experimental="off"] [d
 /* Temporary magnified placement/selection preview; never intercept gestures. */
 .rt-drag-loupe{position:fixed;z-index:100;display:block;box-sizing:border-box;border:2px solid #8ff5ca;border-radius:17px;box-shadow:0 5px 18px #000b;background:#07140f;pointer-events:none;user-select:none;-webkit-user-select:none}
 .rt-drag-loupe[hidden]{display:none!important}
+
+/* Normal play keeps camera maintenance collapsed; setup/recovery stays visible. */
+.rt-camera-tools[hidden]{display:none!important}
+.rt-camera-tools{min-width:0;color:var(--muted)}
+.rt-camera-tools summary{cursor:pointer;color:var(--green);font-size:.85rem;line-height:1.3;padding:8px 2px}
+.rt-camera-tools[open] .rt-camera{margin-top:4px}
+.rt-recalibrate{grid-column:1/-1}
+.rt-plan-actions{grid-template-columns:minmax(0,1fr)}

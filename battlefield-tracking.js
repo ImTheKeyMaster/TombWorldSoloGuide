@@ -353,7 +353,8 @@ function trackingCore(){
       }
       return null;
     }
-    if(!Array.isArray(order)||!order.length)return report('actions','No legal actions are available in the current activation.',a);
+    if(!Array.isArray(order))return report('rules','The operative’s available actions could not be evaluated.',a);
+    if(!order.length)return report('actions','No legal actions are available in the current activation.',a);
     for(const name of order){
       const id=String(name).toLowerCase().split(' ')[0];
       if(id==='fight'){
@@ -361,6 +362,8 @@ function trackingCore(){
       }else if(id==='shoot'){
         if(inControl)continue;
         const target=targets(a,'shoot')[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped};
+        // Do not forfeit AP when a range measurement could change eligibility.
+        if(a.canShoot&&Number.isFinite(a.range)&&players.some(b=>visible(a,b)&&Math.abs(edge(a,b)-a.range)<.15))return report('range','A shooting target is too close to the weapon’s range limit to measure reliably.',a);
         // Conceal/cover and unknown orders cannot be treated as proof no target exists.
         if(!ignoreOrders&&a.canShoot&&players.some(b=>b.order!=='Engage'&&visible(a,b)&&(!Number.isFinite(a.range)||edge(a,b)<=a.range)))return report('orders','A visible enemy has an unknown or Conceal order; shooting eligibility needs a tabletop check.',a);
       }else if(['charge','reposition','dash'].includes(id)){
@@ -375,12 +378,31 @@ function trackingCore(){
         if(inControl)return report('fall-back','Fall Back requires a tabletop route check.',a);
       }else return report('special',name+' requires a tabletop rules check.',a);
     }
-    return report('route',skipped.length?'No reachable tactical position or eligible attack found. Check hatchway access, terrain and special rules.':'No eligible attack or movement that improves a tactical goal was found.',a);
+    // An apparently impossible base placement is evidence of an alignment or
+    // identity problem, not evidence that the operative cannot act. Allow for
+    // small measurement errors when a miniature is close to a wall.
+    if(skipped.length&&(a.p.x<a.r-.2||a.p.y<a.r-.2||a.p.x>board.width-a.r+.2||a.p.y>board.height-a.r+.2
+      ||barriers.some(([p,q])=>segmentDistance(a.p,p,q)<a.r-.2)
+      ||obstacles.some(t=>dist(a.p,t)<a.r+t.r-.2)
+      ||units.some(b=>b.key!==a.key&&dist(a.p,b.p)<a.r+b.r-.2))){
+      return report('placement','The acting miniature overlaps the board edge, terrain or another base. Verify its position and the terrain alignment.',a);
+    }
+    // The known rules and confirmed board have been assessed. A legal move
+    // that serves no tactical purpose is not required simply to spend AP.
+    return report('exhausted','No eligible attack or useful legal movement was found on the confirmed battlefield.',a);
     }
     for(const {a} of ranking){const result=evaluate(a);if(result)return result;}
     return null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan};
+  function passAssessment(diagnostics,actorKey=null){
+    // Never convert missing data, unsupported rules or borderline estimates
+    // into a Pass. Before an activation, only pick a ranked actor if all ready
+    // candidates were conclusively assessed and none has a useful action.
+    const terminal=d=>Boolean(d?.actor)&&['actions','exhausted'].includes(d.code);
+    if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
+    return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
+  }
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1064,6 +1086,13 @@ function trackingUI(){
       const detail=frame?detailFor(frame):null;
       resolution.textContent='Camera source: '+sourceResolution+(detail?' · Display: '+detail.width+' × '+detail.height+' px':'');
     }
+    // Maintenance is normally unnecessary during a confirmed tactical plan.
+    // Keep the same live camera controls accessible without crowding the action.
+    const maintenance=document.createElement('details');maintenance.className='rt-camera-tools';maintenance.hidden=true;
+    const maintenanceSummary=document.createElement('summary');maintenanceSummary.textContent='Camera Tools';maintenance.append(maintenanceSummary);
+    cameraTools.after(maintenance);
+    const recalibrate=document.createElement('button');recalibrate.type='button';recalibrate.className='btn ghost rt-recalibrate';recalibrate.textContent='Recalibrate Camera';
+    recalibrate.onclick=()=>{forceRecalibration=true;resetCalibration(false);};
     let planLayout=false;
     // Keep the collapsed connection control beside Refresh, but show the
     // photograph and its confirmation controls before an expanded settings panel.
@@ -1082,8 +1111,13 @@ function trackingUI(){
       if(planLayout===enabled)return false;
       planLayout=enabled;
       tracking.classList.toggle('rt-plan-screen',enabled);
-      if(enabled){cameraTools.prepend(work);photoFrame.after(recommendation);}
-      else{capturePreview.after(work);work.prepend(recommendation);}
+      if(enabled){
+        maintenance.before(work);maintenance.append(cameraTools);maintenance.hidden=false;cameraTools.append(recalibrate);
+        photoFrame.after(recommendation);
+      }else{
+        maintenance.before(cameraTools);capturePreview.after(work);work.prepend(recommendation);
+        maintenance.open=false;maintenance.hidden=true;recalibrate.remove();
+      }
       placeConnection();
       return true;
     }
@@ -1315,13 +1349,14 @@ function trackingUI(){
       else if(stage==='objective'){tell('Tap the centre of an objective.');controls.append(button('Cancel Objective',()=>{stage='terrain';update();},'ghost'));}
       else if(stage==='plan'){
         if(!plan){
-          tell('Recon could not confirm a tactical action. This does not mean there are no legal moves.');
+          tell('Recon needs more information to determine the next action. Review the specific issue below.');
           const reasons=document.createElement('div');reasons.className='rt-plan';
           const heading=document.createElement('strong');heading.textContent='Assessment results';reasons.append(heading);
           for(const reason of diagnostics){const p=document.createElement('p');const model=models.find(m=>m.key===reason.actor);p.textContent=(model?model.name+': ':'')+reason.message;reasons.append(p);}
           controls.append(reasons);
           if(!reused)controls.append(button('Review Operative Positions',()=>{selected='';stage='identify';update();}));
           else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
+          if(mapLayout&&!reused)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
         else{
           const a=models.find(m=>m.key===plan.actor),target=models.find(m=>m.key===plan.target);
@@ -1345,7 +1380,7 @@ function trackingUI(){
           const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
           if(!reused){
             const adjustments=document.createElement('div');adjustments.className='rt-actions rt-plan-actions';
-            adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'),button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+            adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'));
             controls.append(adjustments);
           }else controls.append(button('Position differs? Refresh Camera',()=>void captureCamera(),'ghost'));
           const details=document.createElement('details');details.className='rt-tactical-details';
@@ -1505,7 +1540,14 @@ function trackingUI(){
             actionOrder:(m,inControl)=>config.actionOrder(m,inControl,[plan.id]).filter(name=>String(name).toLowerCase().split(' ')[0]!==plan.id)});
         }
       }
-      stage='plan';update();
+      stage='plan';
+      const pass=!plan&&core.passAssessment(diagnostics,config.actorKey);
+      if(pass&&config.endActivation&&live()){
+        // Only the real assessment (not a projected follow-up) may end an
+        // activation. The app validates the actor and commits the normal turn.
+        if(config.endActivation(pass)){cancelCapture();return;}
+      }
+      update();
     }
     function cameraFrame(signal){return window.TombWorldCamera.frame(signal,1920);}
     function thumbnail(source){

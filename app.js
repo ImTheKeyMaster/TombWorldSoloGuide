@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.27';
+  const APP_VERSION = '10.2.28';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5261,7 +5261,7 @@ document.addEventListener('touchend',function(e){
       const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
       const portrait=experimentalNecronPortraitImage(n);
-      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.min(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
+      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
     const team=selectedPlayerTeamName().toLowerCase();
     const playerPortrait=id=>team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
@@ -5277,6 +5277,18 @@ document.addEventListener('touchend',function(e){
     window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?['p:'+measurement.id]:[],missionNumber:mission()?.number,complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
+      endActivation:!setup&&!measurement?assessment=>{
+        if(!valid()||accepted||!['actions','exhausted'].includes(assessment?.code))return false;
+        const n=readyNpos().find(x=>'n:'+x.id===assessment.actor);
+        if(!n||actor&&n.id!==actor.id)return false;
+        if(actor&&(state.lastActivation!==activation||activation.committed||activation.completed||activation.pendingAction||activation.awaitingActionResult||activation.pendingFollowUpAction||activation.remainingAp<=0))return false;
+        if(!actor&&state.activeNpoId)return false;
+        accepted=true;
+        reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;reconCombatMeasurement=null;
+        if(actor)finishReconPass(n);
+        else beginNpoActivation(n,{reconPass:true});
+        return true;
+      }:null,
       manual:()=>{reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;reconCombatMeasurement=null;if(measurement){measurement.manual();return;}if(setup){finishSetup();return;}reconUseManual();if(actor)runNpoPrompt(actor,0,{},activation.questionHistory||[]);else{closeModal();render();}},
       accept:(plan,snapshot)=>{
         if(!valid())return;
@@ -5312,7 +5324,15 @@ document.addEventListener('touchend',function(e){
   }
 
   function nextNpo(){return readyNpos().find(n=>n.id===state.activeNpoId)||null;}
-  function beginNpoActivation(n,{refreshPlayCard=false}={}){
+  function finishReconPass(n){
+    reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;reconCombatMeasurement=null;
+    window.TombWorldReconTracking?.clearPreview();
+    const remaining=state.lastActivation.remainingAp;
+    const message=`${npoName(n)}: No useful legal action remains. ${remaining} AP unused.`;
+    log(message);showToast(message);
+    void completeNpoActivation();
+  }
+  function beginNpoActivation(n,{refreshPlayCard=false,reconPass=false}={}){
     const definition=npoDefinition(n.type),apl=effectiveApl(n.id,definition.apl);
     state.activeNpoId=n.id;
     state.lastActivation={
@@ -5323,6 +5343,7 @@ document.addEventListener('touchend',function(e){
     };
     notifyMissionActivationStarted('npo',n.id);
     save();
+    if(reconPass){finishReconPass(n);return;}
     if(refreshPlayCard)render();
     continueNpoActivation();
   }
@@ -10079,6 +10100,7 @@ function showPlayerActivation(){
   }
 
   function renderNpoActivationEnd(n,message){
+    if(reconTrackingEnabled()){finishReconPass(n);return;}
     const remaining=state.lastActivation.remainingAp;
     modalBody.innerHTML=`<div class="modal-inner ai-result"><h2>${escapeHtml(npoName(n))}</h2><div class="summary-box"><strong>${escapeHtml(message)}</strong>${remaining?`<p>${remaining} AP remain${remaining===1?'s':''} unused.</p>`:''}</div><div class="wizard-actions"><button class="btn primary" id="finishNpoActivation">Complete Activation</button></div></div>`;
     if(!modal.open)modal.showModal();
@@ -10838,7 +10860,10 @@ function showPlayerActivation(){
       return candidate.weaponId===initialProfile.weaponId&&candidate.profileId===initialProfile.profileId;
     }):-1;
     const experimentalWeaponSelection=document.documentElement.dataset.ui==='tomb'&&attackType==='shoot';
-    if(experimentalWeaponSelection&&!weaponConfirmed&&!resumeGuided&&!locked&&!rollingCombat&&!sameCombat
+    // Recon already selected the action/target; automatic weapon selection
+    // needs no additional read-only confirmation when the camera is enabled.
+    const skipNpoWeaponReview=experimentalWeaponSelection&&automaticWeapon&&reconTrackingEnabled();
+    if(experimentalWeaponSelection&&!skipNpoWeaponReview&&!weaponConfirmed&&!resumeGuided&&!locked&&!rollingCombat&&!sameCombat
       &&(forceWeaponSelection||availableProfiles.length>1||npoCombatGuidanceHtml(n,{attackType,profile:initialProfile})
         ||(tombWeaponRulesAtSelection()&&weaponRulesHtml(initialProfile)))){
       showExperimentalNpoWeaponSelection(n,availableProfiles,attackType,selectedProfileIndex,index=>{
@@ -10998,7 +11023,7 @@ function showPlayerActivation(){
           showNpoAttackConditionCheck({
             willBeDone:askWillBeDone?willBeDone:'',
             enforcerQuestion:askEnforcer?enforcerQuestion:'',
-            onBack:()=>{if(locked)cancel();else showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false,true);},
+            onBack:()=>{if(locked||skipNpoWeaponReview)cancel();else showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false,true);},
             onContinue:answers=>{
               Object.assign(conditions.definitionAnswers,answers);
               save();
@@ -11029,6 +11054,7 @@ function showPlayerActivation(){
               save();
             }
           }
+          if(skipNpoWeaponReview){cancel();return;}
           showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false,experimentalWeaponSelection);
         };
         const resume=()=>resumeCombatAfterWeaponRuleCheck({

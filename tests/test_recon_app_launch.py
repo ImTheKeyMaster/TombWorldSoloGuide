@@ -39,6 +39,9 @@ hook=r"""
     prepareMovement:(auto=false)=>{
       closeModal();
       state.phase='firefight';state.nextSide='npo';state.turningPoint=1;
+      // A genuine rule question pauses auto shooting without the removed weapon review.
+      state.eventState.active=[{definitionId:'my-will-be-done',startedTurningPoint:1,expiresAfterTurningPoint:1,title:'My Will Be Done'}];
+      state.eventState.transactions={};
       const n=createNpo('Necron Warrior',undefined,{ready:true});
       n.ready=true;n.deployed=true;n.battlefieldState='deployed';n.dormant=false;
       state.roster=[n];state.activeNpoId=null;state.lastActivation=null;
@@ -111,6 +114,20 @@ hook=r"""
       const snapshot={[('p:'+id)]:{x:1,y:1,r:.63},[('n:'+n.id)]:{x:mode==='near'?3:mode==='far'?12:4.26,y:1,r:.63}};
       window.__reconConfig.complete(snapshot);
     },
+    prepareEnd:()=>{
+      const n=state.roster.find(n=>n.id===state.activeNpoId),a=state.lastActivation;
+      if(!n||a.pendingAction)throw Error('Expected paused activation');
+      a.remainingAp=1;a.completedActionIds=['shoot'];a.resolvedActions=[{id:'shoot',name:'Shoot',apCost:1}];
+      a.attackPerformed=true;a.decisionPass++;
+      showReconTracking(n);
+    },
+    endTwice:()=>{const c=window.__reconConfig,end=c.endActivation;
+      if(end({actor:c.actorKey,code:'special'}))throw Error('Uncertain assessment must not pass');
+      if(!end({actor:c.actorKey,code:'exhausted'}))throw Error('Conclusive assessment did not pass');
+      if(end({actor:c.actorKey,code:'exhausted'}))throw Error('Duplicate pass accepted');},
+    clearAttackConditions:()=>{state.eventState.active=[];},
+    activationCount:()=>state.activationNumber,
+    activationFinished:()=>Boolean(state.lastActivation?.committed&&!state.lastActivation.completionHookPending),
     ap:()=>({id:state.activeNpoId,remaining:state.lastActivation?.remainingAp,completed:state.lastActivation?.completedActionIds,committed:state.lastActivation?.committed})
   };
 """
@@ -222,6 +239,9 @@ try:
             assert page.evaluate("__reconFixture.attack()")=={"target":target,"confirmed":True,"pending":kind,"remaining":2,"completed":[]}
             assert page.locator('#confirmNpoTarget').count()==0
             assert page.locator('[data-npo-target-id]').count()==0
+            if kind=='shoot':
+                page.locator('#backNpoAttackConditions').wait_for(state='visible')
+                assert page.locator('#confirmExperimentalNpoWeapon').count()==0
         # Reopen an approved pending attack after the transient photo plan is gone.
         actor=page.evaluate("__reconFixture.prepareMovement()")
         target=page.evaluate("__reconFixture.confirmAttack('shoot')")
@@ -233,12 +253,24 @@ try:
         assert page.locator('[data-npo-target-id]').count()==0
         # Back out of the actual weapon/combat screen: return to Recon,
         # not the redundant target carousel. AP remains unspent.
-        back=page.locator('#cancelExperimentalNpoWeapon, #cancelNpoAttack')
-        assert back.count()==1
+        back=page.locator('#backNpoAttackConditions')
+        back.wait_for(state='visible')
+        assert page.locator('#cancelExperimentalNpoWeapon').count()==0
         back.click()
         page.locator('.recon-tracking').wait_for(state="visible")
         assert page.evaluate("__reconFixture.ap().remaining")==2
         assert page.locator('#confirmNpoTarget').count()==0
+        # Passing the remaining AP must commit the already-resolved action exactly once.
+        page.evaluate('__reconFixture.prepareEnd()')
+        before_end=page.evaluate('__reconFixture.activationCount()')
+        assert page.evaluate('__reconFixture.ap().remaining')==1
+        page.evaluate('__reconFixture.endTwice()')
+        page.wait_for_function('__reconFixture.ap().committed===true')
+        assert page.evaluate('__reconFixture.activationCount()')==before_end+1
+        assert page.evaluate('__reconFixture.ap().completed')==['shoot']
+        assert page.evaluate('__reconFixture.ap().remaining')==1
+        # Wait for the normal activation completion hook before starting a new fixture.
+        page.wait_for_function('__reconFixture.activationFinished()')
         # An eliminated/unavailable approved target triggers reassessment.
         actor=page.evaluate("__reconFixture.prepareMovement()")
         page.evaluate("__reconFixture.confirmAttack('shoot')")
@@ -298,6 +330,11 @@ try:
             assert page.locator('#attackerWithinTwo').count()==(1 if mode in ('borderline','manual') else 0)
             assert page.locator('#darkOfTombDistance').count()==(1 if mode=='manual' else 0)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.evaluate("__reconFixture.prepareMovement()")
+        page.evaluate("__reconFixture.clearAttackConditions()")
+        page.evaluate("__reconFixture.confirmAttack('shoot')")
+        page.locator('#completeNpoCombat').wait_for(state='visible')
+        assert page.locator('#confirmExperimentalNpoWeapon').count()==0
         assert not errors,errors
         browser.close()
 finally:

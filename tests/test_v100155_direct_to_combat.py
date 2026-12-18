@@ -87,7 +87,7 @@ def test_blast_and_torrent_rule_steps_are_not_skipped():
     assert "if(!restoredRoll&&!guidedConfirmed&&!state.weaponRuleResolution?.continueConfirmed)" in wizard
     assert "Object.assign(conditions.definitionAnswers,answers);" in wizard
     assert "showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,true);" in wizard
-    assert "if(locked)cancel();else showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false,true);" in wizard
+    assert "if(locked||skipNpoWeaponReview)cancel();else showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false,true);" in wizard
     assert "runAutomaticCombatRolls({container:screen.dice" in wizard
     assert "else if(rollingCombat)startAutomaticCombat(saved)" in wizard
     assert "else if(locked&&!resumeGuided)startAutomaticCombat();" in wizard
