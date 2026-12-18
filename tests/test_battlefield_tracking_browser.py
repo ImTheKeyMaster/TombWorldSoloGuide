@@ -545,6 +545,7 @@ with sync_playwright() as p:
             ctx.fillStyle='#a0a0a0';ctx.fillRect(125,105,170,110);
             const codes=[0x231b,0x2ea5,0x346a,0x45b9];
             [[65,55],[735,55],[735,545],[65,545]].forEach(([x,y],i)=>{
+                if(ids[i]===null)return;
                 for(let r=0;r<8;r++)for(let c=0;c<8;c++){
                     const white=r===0||r===7||c===0||c===7||(r>=2&&r<=5&&c>=2&&c<=5&&(codes[ids[i]]>>(15-((r-2)*4+c-2)))&1);
                     ctx.fillStyle=white?'#fff':'#000';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
@@ -574,17 +575,31 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
+    # Missing tags in a combat scan must retain the prior perspective transform,
+    # rather than sending the player back through setup.
+    page.evaluate("tagFixture([null,0,1,3],90);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,complete:snapshot=>window.taggedMeasurement=snapshot})")
+    page.wait_for_function("window.taggedMeasurement!==undefined")
+    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    assert page.get_by_text('Lock Connected Walls',exact=True).count()==0
+    # An incompatible scan must fall back to manual range checks, not setup.
+    page.evaluate("tagFixture([null,0,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,manual:()=>window.manualRange=true})")
+    page.wait_for_function("document.querySelector('.rt-status').textContent.includes('could not be reliably aligned')")
+    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    assert page.get_by_text('Recalibrate Camera',exact=True).count()==0
+    page.get_by_text('Use Manual Guide',exact=True).click()
+    assert page.evaluate('window.manualRange')
     page.evaluate("tagFixture([0,2,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Recalibrate Camera',exact=True).wait_for()
+    assert page.get_by_text('Confirm Board Area',exact=True).count()==0
+    page.get_by_text('Recalibrate Camera',exact=True).click()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert 'layout changed' in page.locator('.rt-status').inner_text()
-    # A changed marker layout in a resumed game must offer the same live preview.
+    # Explicit recalibration in a resumed game must offer the same live preview.
     before=page.evaluate('captureCount')
     page.get_by_text('Live Preview',exact=True).tap()
     page.get_by_text('Capture Board',exact=True).wait_for()
     page.wait_for_function(f'captureCount>={before+3}')
     page.get_by_text('Capture Board',exact=True).tap()
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert 'layout changed' in page.locator('.rt-status').inner_text()
     # Compact calibration controls still perform the original actions.
     rotate=page.get_by_role('button',name='Rotate 90°',exact=True)
     original=page.get_by_role('button',name='Original View',exact=True)
@@ -811,7 +826,8 @@ with sync_playwright() as p:
         window.reconConfig={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],manual:()=>{},complete:()=>{window.completed=true}};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
-    stability.locator('.rt-capture-preview img').wait_for(state='visible')
+    stability.locator('.rt-capture-loading').wait_for(state='visible')
+    assert stability.locator('.rt-capture-preview img').is_hidden()
     assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert stability.locator('.rt-capture-preview').is_hidden()
@@ -837,6 +853,8 @@ with sync_playwright() as p:
     assert stability.evaluate('samples')==before
     stability.evaluate("delete document.hidden;mode='exposure';requestSizes=[]")
     stability.get_by_text('Capture Board',exact=True).tap()
+    stability.locator('.rt-capture-loading').wait_for(state='visible')
+    assert stability.locator('.rt-capture-preview img').is_hidden()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)&&maxActiveFrames===1")
     before=stability.evaluate('samples')

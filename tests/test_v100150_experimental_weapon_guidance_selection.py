@@ -88,7 +88,7 @@ def test_experimental_selection_precedes_combat_only_when_needed():
     assert "combatDraft:{selecting:true,attackType,targetId:target.id,targetName:targetName,profile}" in wizard
     assert "showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,true)" in wizard
     assert "if(sequence){state.weaponRuleResolution=null;state.npoAttackTargetId=null;}" in wizard
-    assert "const profileControl=!experimentalWeaponSelection&&availableProfiles.length>1" in wizard
+    assert "const profileControl=!automaticWeapon&&!experimentalWeaponSelection&&availableProfiles.length>1" in wizard
     assert "guidanceHtml:experimentalWeaponSelection?'':" in wizard
     assert "rulesHtml:tombWeaponRulesAtSelection()?'':`<div id=\"npoCombatRules\">" in wizard
     assert "else if(rollingCombat)startAutomaticCombat(saved)" in wizard

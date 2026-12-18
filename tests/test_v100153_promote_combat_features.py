@@ -37,7 +37,7 @@ def test_promoted_tomb_ui_is_not_gated_by_the_preview_toggle():
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP
 
 
-def test_standard_and_experimental_both_enter_necron_weapon_selector():
+def test_standard_and_experimental_choose_npo_weapon_but_preserve_pvp_selector():
     script = r"""
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const app=fs.readFileSync('app.js','utf8');
@@ -51,25 +51,29 @@ const profiles=[
  {name:'Twin gauss reapers: Focused',weaponId:'twin',profileId:'focused'},
  {name:'Twin gauss reapers: Sweeping',weaponId:'twin',profileId:'sweeping'}
 ];
-for(const enabled of [false,true]){
+for(const enabled of [false,true])for(const pvp of [false,true]){
  const state={lastActivation:{action:'Shoot',combatDraft:null},weaponRuleResolution:null,roster:[]};
- const shown=[];
+ const shown=[],automatic=[];
  const ctx={
    state,
    experimentalFeaturesEnabled:()=>enabled,
    document:{documentElement:{dataset:{ui:'tomb',experimental:enabled?'on':'off'}}},
    selectedNpoAttackTarget:()=>target,
    npoName:()=>necron.type,playerName:()=>target.type,npoAttackProfiles:()=>profiles,
-   canonicalAttackProfile:p=>p,isPvpMode:()=>false,
+   canonicalAttackProfile:p=>p,isPvpMode:()=>pvp,
+   resolveAutomaticNpoWeapon:(n,target,p,onChosen)=>{automatic.push(p);onChosen(1);},
    npoCombatGuidanceHtml:()=>'<div>Choose Sweeping when valid.</div>',
    showExperimentalNpoWeaponSelection:(...args)=>shown.push(args),
    save:()=>{},onCancel:()=>{}
  };
  const show=new Function('ctx','with(ctx){'+wizard+'\n}return showNpoAttackWizard;}')(ctx);
+ ctx.showNpoAttackWizard=show;
  show(necron,[],()=>{},()=>{});
- assert.equal(shown.length,1,'Necron selection must be presented in both modes');
- assert.equal(shown[0][3],-1,'no weapon silently preselected');
- assert.equal(state.lastActivation.combatDraft,null,'selection did not commit a combat draft');
+ assert.equal(shown.length,1,'Weapon information is presented in either mode');
+ assert.equal(shown[0][3],pvp?-1:1);
+ assert.equal(shown[0][6],!pvp,'solo profile is read-only');
+ assert.equal(automatic.length,pvp?0:1);
+ assert.equal(state.lastActivation.combatDraft?.profile?.profileId,pvp?undefined:'sweeping');
 }
 """
     result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)

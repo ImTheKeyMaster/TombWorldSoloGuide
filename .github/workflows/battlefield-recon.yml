@@ -13,6 +13,7 @@ on:
       - battlefield-tracking.css
       - tests/battlefield-tracking.test.cjs
       - tests/recon-setup-recovery.test.cjs
+      - tests/npo-auto-weapon.test.cjs
       - tests/test_battlefield_tracking_browser.py
       - tests/test_recon_app_launch.py
       - battlefield-recon.js
@@ -54,20 +55,23 @@ jobs:
           node --check battlefield-tracking.js
           node tests/battlefield-tracking.test.cjs
           node tests/recon-setup-recovery.test.cjs
+          node tests/npo-auto-weapon.test.cjs
           python tests/test_camera_bridge.py
           python tests/test_deathwatch_frag_cannon.py
       - run: |
           python -m pip install playwright pytest -r tools/webrtc-relay/requirements.txt
           python -m playwright install --with-deps chromium
-      - run: |
-          python tests/test_webrtc_relay.py
+      - name: Battlefield and PWA browser regressions
+        run: |
           python tests/test_battlefield_recon_browser.py
           python tests/test_battlefield_tracking_browser.py
           python tests/test_recon_app_launch.py
           python tests/test_deathwatch_frag_cannon_browser.py
           python tests/test_v8618_battle_result_focusability.py
           python tests/test_pwa_saved_game_offline.py
-          python -m pytest -q tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py
+          python -m pytest -q tests/test_v100150_experimental_weapon_guidance_selection.py tests/test_v100153_promote_combat_features.py tests/test_v100157_experimental_weapon_rules_selection.py tests/test_v100194_single_necron_weapon_readonly.py tests/test_v100142_offline_bootstrap.py tests/test_v100204_pwa_offline_cold_start.py tests/test_pwa_reference_pdf_exclusion.py tests/test_v10_service_worker_range_requests.py
+      - name: WebRTC relay interoperability
+        run: python tests/test_webrtc_relay.py
   windows-relay-package:
     runs-on: windows-latest
     steps:

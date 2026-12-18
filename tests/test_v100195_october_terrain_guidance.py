@@ -60,7 +60,7 @@ def test_weapon_dialogs_have_no_terrain_disclosure_and_combat_is_unchanged():
     assert "${weaponControl}" in npo
     assert "weaponSelect.addEventListener('change',renderChoices)" in player
     assert "const weaponControl=weapons.length===1" in player
-    assert "if(!singleProfile)select.addEventListener('change',updateGuidance)" in npo
+    assert "if(!readOnly)select.addEventListener('change',updateGuidance)" in npo
     assert "if(rules)rules.innerHTML=profile?weaponRulesHtml(profile):''" in npo
     assert "const STORAGE_KEY = 'tombWorldBattleGuide.v1';" in APP
 

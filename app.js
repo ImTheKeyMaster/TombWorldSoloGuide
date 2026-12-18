@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.25';
+  const APP_VERSION = '10.2.26';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -7936,7 +7936,7 @@ function showPlayerActivation(){
     $('#seekLightYes').onclick=()=>answer('yes');
   }
 
-  function showSecondaryTargetCheck({ruleId,distance,attackerSide,attackerId,activationId=null,actionId=null,primaryTargetId,targets,weaponId,weaponName,profileKey,profileName,weaponRules,onContinue,onBack}){
+  function showSecondaryTargetCheck({ruleId,distance,attackerSide,attackerId,activationId=null,actionId=null,primaryTargetId,targets,weaponId,weaponName,profileKey,profileName,weaponRules,onContinue,onBack,evaluatingWeapon=false}){
     const isBlast=ruleId==='blast';
     const primarySide=attackerSide==='player'?'npo':'player';
     const candidates=(targets||[]).filter(target=>target.id!==attackerId&&target.id!==primaryTargetId&&target.inPlay!==false&&Number(target.wounds)>0);
@@ -7957,13 +7957,13 @@ function showPlayerActivation(){
       const resolution=createWeaponRuleResolution({activationId:activationId||`${state.turningPoint}:${state.activationNumber}`,actionId:actionId||(attackerSide==='npo'?'npo-attack':'player-attack'),attackerSide,attackerId,weaponId,weaponName,profileKey,profileName,weaponRules,ruleId,primaryTargetId,targetDescriptors:[{targetId:primaryTargetId,targetSide:attackerSide==='player'?'npo':'player'}]});
       if(resolution){
         const seekLightAnswer=saved?.primaryTargetId===primaryTargetId?saved.seekLightAnswer:null;
-        state.weaponRuleResolution={...resolution,continueConfirmed:true,...(seekLightAnswer?{seekLightAnswer}:{})};
+        state.weaponRuleResolution={...resolution,evaluatingWeapon,continueConfirmed:true,...(seekLightAnswer?{seekLightAnswer}:{})};
         save();
         onContinue(state.weaponRuleResolution);
         return;
       }
     }
-    showModal(ruleId[0].toUpperCase()+ruleId.slice(1),`<p id="secondaryTargetHelp">${escapeHtml(question)}</p><p class="muted">${escapeHtml(help)}</p><div class="checklist" aria-describedby="secondaryTargetHelp">${eligible.length?eligible.map(weaponRuleTargetOption).join(''):'<p class="muted">No other operatives are available.</p>'}</div><label class="check-row required-confirmation-row"><input id="tabletopCheckConfirmed" type="checkbox"><span>I have confirmed ${allMeasured?'visibility and target eligibility':'visibility and distance'} on the tabletop.</span></label><div class="wizard-actions"><button class="btn ghost" id="secondaryTargetsBack">Back</button><button class="btn ghost" data-close>Close Guide</button><button class="btn primary" id="confirmSecondaryTargets" disabled>Continue</button></div>`);
+    showModal(evaluatingWeapon?'Check Nearby Operatives':ruleId[0].toUpperCase()+ruleId.slice(1),`<p id="secondaryTargetHelp">${escapeHtml(question)}</p><p class="muted">${escapeHtml(help)}</p><div class="checklist" aria-describedby="secondaryTargetHelp">${eligible.length?eligible.map(weaponRuleTargetOption).join(''):'<p class="muted">No other operatives are available.</p>'}</div><label class="check-row required-confirmation-row"><input id="tabletopCheckConfirmed" type="checkbox"><span>I have confirmed ${allMeasured?'visibility and target eligibility':'visibility and distance'} on the tabletop.</span></label><div class="wizard-actions"><button class="btn ghost" id="secondaryTargetsBack">Back</button><button class="btn ghost" data-close>Close Guide</button><button class="btn primary" id="confirmSecondaryTargets" disabled>Continue</button></div>`);
     $$('[data-weapon-rule-target]').forEach(input=>{input.checked=sameStep?(saved.secondaryTargetIds||[]).includes(input.value):false;});
     const confirmation=$('#tabletopCheckConfirmed');
     confirmation.checked=Boolean(sameStep&&saved.tabletopCheckConfirmed);
@@ -7974,7 +7974,7 @@ function showPlayerActivation(){
       const targetDescriptors=selectedTargets.map(target=>({targetId:target.id,targetSide:target.targetSide||(attackerSide==='player'?'npo':'player')}));
       const resolution=createWeaponRuleResolution({activationId:activationId||`${state.turningPoint}:${state.activationNumber}`,actionId:actionId||(attackerSide==='npo'?'npo-attack':'player-attack'),attackerSide,attackerId,weaponId,weaponName,profileKey,profileName,weaponRules,ruleId,primaryTargetId,secondaryTargetIds,targetDescriptors});
       if(!resolution)return;
-      state.weaponRuleResolution={...resolution,tabletopCheckConfirmed:confirmation.checked,continueConfirmed:false,...(seekLightAnswer?{seekLightAnswer}:{})};
+      state.weaponRuleResolution={...resolution,evaluatingWeapon,tabletopCheckConfirmed:confirmation.checked,continueConfirmed:false,...(seekLightAnswer?{seekLightAnswer}:{})};
       save();
     };
     $('#secondaryTargetsBack').onclick=onBack;
@@ -10659,14 +10659,77 @@ function showPlayerActivation(){
     finally{rewardsQueueInProgress=false;}
   }
 
-  function showExperimentalNpoWeaponSelection(n,profiles,attackType,selectedIndex,onContinue,onCancel){
+  // Select only from the equipped profiles. Use mission-specific priorities
+  // before comparing likely useful damage (including saves and overkill).
+  function chooseNpoAttackProfile(profiles,target,secondaryTargets=[]){
+    if(!profiles.length)return -1;
+    const enemies=secondaryTargets.filter(item=>item.targetSide!=='npo');
+    const allies=secondaryTargets.filter(item=>item.targetSide==='npo');
+    const area=p=>weaponHasRule(p,'blast')||weaponHasRule(p,'torrent');
+    const preferred=profiles.findIndex(p=>(p.weaponId==='twin-gauss-reapers'&&p.profileId==='sweeping'&&enemies.length>0)
+      ||(p.profileId==='living-lightning'&&enemies.length>0&&!allies.length));
+    if(preferred>=0)return preferred;
+    const usefulDamage=(p,t)=>{
+      const dice=p.dice||0,critical=Math.max(0,(7-p.critThreshold)/6),normal=Math.max(0,(p.critThreshold-p.hit)/6);
+      const hit=critical+normal,miss=1-hit;
+      const reroll=weaponHasRule(p,'ceaseless')?miss*.5:weaponHasRule(p,'relentless')?miss:0;
+      const crits=dice*critical*(1+reroll);
+      const hits=dice*normal*(1+reroll)+(weaponHasRule(p,'punishing')?(1-Math.pow(1-critical,dice))*Math.min(1,dice*miss):0);
+      const piercing=Math.max(0,(p.ap||0)-(t.id==='aegis'?1:0));
+      const critPiercing=weaponRuleValue(p,'piercing-crits');
+      const saves=Math.max(0,3-piercing-Math.max(0,critPiercing-piercing)*(1-Math.pow(1-critical,dice)))*(7-(Number(t.save)||3))/6;
+      const retained=Math.max(0,hits+crits-saves);
+      const damage=retained*(hits*p.normal+crits*p.crit)/Math.max(.01,hits+crits)+crits*weaponRuleValue(p,'devastating');
+      return Math.min(Number(t.wounds)||0,damage)+(weaponHasRule(p,'stun')?1-Math.pow(1-critical,dice):0);
+    };
+    let best=-1,score=-Infinity;
+    profiles.forEach((p,i)=>{
+      // A blast may never endanger an ally when a safe profile is available.
+      if(weaponHasRule(p,'blast')&&allies.length&&profiles.some(other=>!area(other)))return;
+      // Do not spend a multi-target attack on one target if a focused option
+      // is at least as useful. Mission rules take precedence over estimates.
+      const value=usefulDamage(p,target)+(area(p)?enemies.reduce((sum,t)=>sum+usefulDamage(p,t),0):0);
+      if(value>score+1e-6||(Math.abs(value-score)<=1e-6&&best>=0&&area(profiles[best])&&!area(p))){best=i;score=value;}
+    });
+    return best>=0?best:0;
+  }
+
+  function resolveAutomaticNpoWeapon(n,target,profiles,onChosen,onCancel){
+    const canonical=profiles.map(canonicalAttackProfile);
+    const area=canonical.find(p=>weaponHasRule(p,'blast')||weaponHasRule(p,'torrent'));
+    const choose=(secondary=[],resolution=null)=>{
+      const index=chooseNpoAttackProfile(canonical,target,secondary);
+      const profile=canonical[index];
+      // Keep the confirmed multi-target sequence only if its profile won.
+      const keep=resolution&&profile.weaponId===resolution.weaponId&&profile.profileId===resolution.profileKey;
+      const finish=()=>{
+        state.weaponRuleResolution=keep?{...resolution,evaluatingWeapon:false,continueConfirmed:true}:null;
+        onChosen(index);
+      };
+      if(keep&&weaponHasRule(profile,'seek-light')&&target.order==='Conceal'){
+        const resolutionKey=`npo:${state.turningPoint}:${state.activationNumber}:${n.id}:${target.id}:${profile.weaponId}:${profile.profileId}`;
+        showSeekLightCheck({target,resolutionKey,onContinue:answer=>{resolution={...resolution,resolutionKey,seekLightAnswer:answer};finish();},onBack:()=>{state.weaponRuleResolution=null;save();onCancel?.();}});
+      }else finish();
+    };
+    if(!area){choose();return;}
+    const ruleId=weaponHasRule(area,'blast')?'blast':'torrent';
+    const players=inPlayLivingPlayerOperativeIds().map(id=>({id,targetSide:'player',label:playerTargetLabel(id),ariaLabel:playerTargetAriaLabel(id),wounds:playerCurrentWounds(id),save:playerDefinition(id)?.save,inPlay:true}));
+    const allies=ruleId==='blast'?activeNpos().map(operative=>({id:operative.id,targetSide:'npo',label:npoName(operative),wounds:operative.wounds,save:operative.save,inPlay:true})):[];
+    const candidates=[...players,...allies];
+    showSecondaryTargetCheck({ruleId,distance:weaponRuleValue(area,ruleId),attackerSide:'npo',attackerId:n.id,primaryTargetId:target.id,targets:candidates,weaponId:area.weaponId,weaponName:area.weaponName,profileKey:area.profileId,profileName:area.profileName,weaponRules:area.rules,evaluatingWeapon:true,
+      onContinue:resolution=>choose(candidates.filter(t=>resolution.secondaryTargetIds.includes(t.id)),resolution),
+      onBack:()=>{state.weaponRuleResolution=null;save();onCancel?.();}});
+  }
+
+  function showExperimentalNpoWeaponSelection(n,profiles,attackType,selectedIndex,onContinue,onCancel,automatic=false){
     const singleProfile=profiles.length===1;
     const initial=singleProfile?0:selectedIndex>=0?selectedIndex:-1;
-    const choices=singleProfile?'':profiles.map((weapon,index)=>`<option value="${index}" ${index===initial?'selected':''}>${escapeHtml(canonicalAttackProfile(weapon).name)}</option>`).join('');
-    const weaponControl=singleProfile
-      ? `<div class="field"><label>Weapon</label><div class="readonly-select">${escapeHtml(canonicalAttackProfile(profiles[0]).name)}</div><input type="hidden" id="experimentalNpoWeaponProfile" value="0"></div>`
+    const readOnly=singleProfile||automatic;
+    const choices=readOnly?'':profiles.map((weapon,index)=>`<option value="${index}" ${index===initial?'selected':''}>${escapeHtml(canonicalAttackProfile(weapon).name)}</option>`).join('');
+    const weaponControl=readOnly
+      ? `<div class="field"><label>Weapon</label><div class="readonly-select">${escapeHtml(canonicalAttackProfile(profiles[initial]).name)}</div><input type="hidden" id="experimentalNpoWeaponProfile" value="${initial}"></div>`
       : `<div class="field"><label for="experimentalNpoWeaponProfile">Weapon</label><select id="experimentalNpoWeaponProfile"><option value="" ${initial<0?'selected ':''}disabled>Choose a profile...</option>${choices}</select></div>`;
-    showModal('Select Weapon',`<p>${singleProfile?'Only one weapon profile is available for this attack.':'Choose a weapon profile before resolving the attack.'}</p>
+    showModal(automatic?'NPO Weapon':'Select Weapon',`<p>${automatic?'The NPO selected its weapon profile.':singleProfile?'Only one weapon profile is available for this attack.':'Choose a weapon profile before resolving the attack.'}</p>
       ${weaponControl}
       <div id="experimentalNpoWeaponGuidance" aria-live="polite"></div>
       ${tombWeaponRulesAtSelection()?'<div id="experimentalNpoWeaponRules" aria-live="polite"></div>':''}
@@ -10679,7 +10742,7 @@ function showPlayerActivation(){
       if(rules)rules.innerHTML=profile?weaponRulesHtml(profile):'';
       confirm.disabled=!profile;
     };
-    if(!singleProfile)select.addEventListener('change',updateGuidance);
+    if(!readOnly)select.addEventListener('change',updateGuidance);
     $('#cancelExperimentalNpoWeapon').onclick=onCancel;
     confirm.onclick=()=>{
       if(confirm.disabled)return;
@@ -10732,8 +10795,8 @@ function showPlayerActivation(){
     const attackType=state.lastActivation?.action?.includes('Fight')?'melee':'shoot';
     const availableProfiles=npoAttackProfiles(n,attackType);
     const sequence=state.weaponRuleResolution;
-    const locked=sequence?.orderedTargetIds?.length>1?lockedMultiTargetProfile(sequence,n):null;
-    if(sequence?.orderedTargetIds?.length>1&&!locked){
+    const locked=sequence?.orderedTargetIds?.length>1&&!sequence.evaluatingWeapon?lockedMultiTargetProfile(sequence,n):null;
+    if(sequence?.orderedTargetIds?.length>1&&!sequence.evaluatingWeapon&&!locked){
       showMultiTargetProfileRecovery('npo',()=>{state.weaponRuleResolution=null;state.npoAttackTargetId=null;state.lastActivation={...state.lastActivation,combatDraft:null};save();closeModal();render();});
       return;
     }
@@ -10760,6 +10823,15 @@ function showPlayerActivation(){
       choosePlayerRetaliationWeapon(target.id,begin,()=>onCancel?.());
       return;
     }
+    const automaticWeapon=!isPvpMode();
+    if(automaticWeapon&&availableProfiles.length>1&&!locked&&(!savedCombat||selectingCombat&&!availableProfiles.some(p=>canonicalAttackProfile(p).weaponId===saved.profile?.weaponId&&canonicalAttackProfile(p).profileId===saved.profile?.profileId))){
+      resolveAutomaticNpoWeapon(n,target,availableProfiles,index=>{
+        state.lastActivation={...state.lastActivation,combatDraft:{selecting:true,attackType,targetId:target.id,targetName,profile:canonicalAttackProfile(availableProfiles[index])}};
+        save();
+        showNpoAttackWizard(n,attackDice,onDone,onCancel,false,false,false);
+      },onCancel);
+      return;
+    }
     const initialProfile=savedCombat?saved.profile:locked?.profile||(availableProfiles.length===1?canonicalAttackProfile(availableProfiles[0]):null);
     let selectedProfileIndex=initialProfile?availableProfiles.findIndex(profile=>{
       const candidate=canonicalAttackProfile(profile);
@@ -10779,10 +10851,10 @@ function showPlayerActivation(){
         if(sequence){state.weaponRuleResolution=null;state.npoAttackTargetId=null;}
         save();
         onCancel?.();
-      });
+      },automaticWeapon);
       return;
     }
-    const profileControl=!experimentalWeaponSelection&&availableProfiles.length>1&&!locked&&!sameCombat&&!rollingCombat
+    const profileControl=!automaticWeapon&&!experimentalWeaponSelection&&availableProfiles.length>1&&!locked&&!sameCombat&&!rollingCombat
       ? `<div class="field compact-combat-choice"><label for="npoCombatProfile">Choose Weapon Profile</label><select id="npoCombatProfile"><option value="" ${selectedProfileIndex<0?'selected ':''}disabled>Choose a profile...</option>${availableProfiles.map((profile,index)=>`<option value="${index}" ${index===selectedProfileIndex?'selected':''}>${escapeHtml(canonicalAttackProfile(profile).name)}</option>`).join('')}</select></div>`
       : '';
     const willBeDone=tombWorldEventActive('my-will-be-done')&&!sameCombat&&!rollingCombat
