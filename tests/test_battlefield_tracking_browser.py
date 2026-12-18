@@ -226,7 +226,8 @@ with sync_playwright() as p:
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.
     page.get_by_text("Resolve Shoot",exact=True).wait_for()
-    assert page.locator('.rt-refresh').inner_text()=='Refresh Camera'
+    assert page.locator('.rt-refresh').text_content()=='Refresh Camera'
+    assert not page.locator('.rt-refresh').is_visible()
     assert page.get_by_text('Live Preview',exact=True).count()==0
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     assert page.get_by_text("Review Terrain & Assess",exact=True).count()==0
@@ -500,7 +501,7 @@ with sync_playwright() as p:
     # Automatically acquire a fresh frame for the remaining action.
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',reusePrevious:true,completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
-    assert 'tracked' in page.locator('.rt-camera-state').inner_text()
+    assert 'tracked' in page.locator('.rt-camera-state').text_content()
     assert '1 AP · 0 after Dash' in page.locator('.rt-recommendation').inner_text()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     assert page.evaluate("overlayLabels.includes('1 ACTING NPO')")
