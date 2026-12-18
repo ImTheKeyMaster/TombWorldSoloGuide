@@ -98,6 +98,16 @@ hook=r"""
       Object.assign(second,{ready:true,deployed:true,battlefieldState:'deployed',dormant:false});state.roster.push(second);
       render();return second.id;
     },
+    preparePlayerMove:kind=>{
+      window.__reconFixture.prepareMovement();
+      closeModal();state.nextSide='player';state.playerActivatedIds=[];state.lastActivation=null;
+      state.playerReady=state.playerRoster.length;
+      const id=remainingPlayerOperatives()[0];
+      if(!beginPlayerActivation(id))throw Error('Player not available');
+      selectHumanPlayerAction(kind);
+      return {id,ap:state.lastActivation.remainingAp};
+    },
+    playerMove:()=>({ap:state.lastActivation.remainingAp,pending:state.lastActivation.pendingAction?.actionId||null,done:state.lastActivation.completedActionIds}),
     playerAttack:(mode)=>{
       closeModal();
       Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
@@ -329,6 +339,17 @@ try:
         page.wait_for_timeout(250)
         assert not page.locator('#modal').evaluate("(el)=>el.open")
         page.evaluate("__reconFixture.setExperimental(true)")
+        # Every ordinary movement opens the camera before committing its AP.
+        for kind in ('move','dash','charge'):
+            before=page.evaluate("(kind)=>__reconFixture.preparePlayerMove(kind)",kind)
+            page.locator('#commitHumanPlayerAction').click()
+            page.locator('.recon-tracking').wait_for(state='visible')
+            assert page.evaluate("window.__reconConfig.movingKey")=='p:'+before['id']
+            assert page.evaluate("__reconFixture.playerMove()")=={'ap':before['ap'],'pending':kind,'done':[]}
+            # Simulate camera success and a duplicate async callback; AP is committed once.
+            page.evaluate("()=>{const complete=window.__reconConfig.complete;complete({});complete({})}")
+            page.wait_for_function("window.__reconFixture.playerMove().pending===null")
+            assert page.evaluate("__reconFixture.playerMove()")=={'ap':before['ap']-1,'pending':None,'done':[kind]}
         # A fresh Player scan supplies true/false distances. An exact boundary
         # or explicit manual fallback preserves the manual input.
         for mode in ('near','far','borderline','manual'):

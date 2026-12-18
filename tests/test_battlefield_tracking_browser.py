@@ -505,7 +505,7 @@ with sync_playwright() as p:
     assert page.evaluate("accepted.id")=="reposition"
     assert page.evaluate("accepted.confirmedFollowUp")==None
     # The result comes from the image, not the proposed destination.
-    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-11)<0.4")
+    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(110-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
     assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<0.4")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
@@ -516,12 +516,12 @@ with sync_playwright() as p:
     page.evaluate("window.accepted=null")
     page.get_by_text("Move Complete",exact=True).click()
     page.wait_for_function("window.accepted?.id==='dash'")
-    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-12.5)<0.4")
+    assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
     # Player movement uses the same single-identity capture without planning an NPO move.
     page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,170)).decode())
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.playerMoved=snapshot})")
     page.wait_for_function("window.playerMoved!==undefined")
-    assert page.evaluate("Math.abs(playerMoved['p:b'].x-17)<0.4 && Math.abs(playerMoved['n:a'].x-12.5)<0.4")
+    assert page.evaluate("Math.abs(playerMoved['p:b'].x-(170-18)/264*30)<0.4 && Math.abs(playerMoved['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('playerMoved')
     # No detectable movement must ask for correction instead of inventing a new position.
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
     page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")
