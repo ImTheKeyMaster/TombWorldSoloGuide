@@ -56,7 +56,7 @@ for(const enabled of [false,true])for(const pvp of [false,true]){
  const shown=[],automatic=[];
  const ctx={
    state,
-   experimentalFeaturesEnabled:()=>enabled,
+   experimentalFeaturesEnabled:()=>enabled,reconTrackingEnabled:()=>false,
    document:{documentElement:{dataset:{ui:'tomb',experimental:enabled?'on':'off'}}},
    selectedNpoAttackTarget:()=>target,
    npoName:()=>necron.type,playerName:()=>target.type,npoAttackProfiles:()=>profiles,

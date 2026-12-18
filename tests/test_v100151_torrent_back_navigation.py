@@ -44,7 +44,7 @@ const state={
 };
 const ctx={
     reconCombatRange:()=>null,
- state,rollStarted:true,experimentalWeaponSelection:true,sequence:null,target,n,attackDice:[],onDone:()=>{},onCancel:()=>{},
+ state,rollStarted:true,experimentalWeaponSelection:true,skipNpoWeaponReview:false,reconTrackingEnabled:()=>false,sequence:null,target,n,attackDice:[],onDone:()=>{},onCancel:()=>{},
  weaponRuleResumePending:false,
  save:()=>saved++,escapeHtml:x=>String(x),
  showModal:(title,html)=>{modalTitle=title;modalMarkup=html;},
@@ -113,6 +113,14 @@ state.weaponRuleResolution=null;
 ctx.showNpoAttackWizard=(...args)=>{backRouted.push(args);openWizard(...args);};
 back();
 assert.equal(selectorShown.at(-1)[3],0,'single profile Back returns to selection instead of repeating Torrent');
+let canceled=0;
+const routed=backRouted.length;
+ctx.skipNpoWeaponReview=true;ctx.cancel=()=>canceled++;
+state.weaponRuleResolution={primaryTargetId:target.id,continueConfirmed:false,completedTargetIds:[]};
+back();
+assert.equal(canceled,1,'camera-assisted Back cancels rather than looping into a skipped weapon screen');
+assert.equal(backRouted.length,routed);
+assert.equal(state.weaponRuleResolution,null);
 """
     result = subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr or result.stdout

@@ -72,9 +72,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const src=fs.readFileSync('app.js','utf8');
 const wizard=src.slice(src.indexOf('  function showNpoAttackWizard('),src.indexOf('  function spinnerField('));
 const choose=wizard.slice(wizard.indexOf('    const experimentalWeaponSelection='),wizard.indexOf('    const profileControl='));
-function necron({preview=false,single=false,rule=false,guidance=false}={}){
+function necron({preview=false,single=false,rule=false,guidance=false,camera=false,solo=true}={}){
  const calls=[],availableProfiles=single?[{rules:rule?['Piercing 1']:[]}]:[{rules:['Piercing 1']},{rules:['Torrent 1']}];
- const ctx={document:{documentElement:{dataset:{ui:'tomb'}}},attackType:'shoot',n:{},automaticWeapon:true,
+ const ctx={document:{documentElement:{dataset:{ui:'tomb'}}},attackType:'shoot',n:{},automaticWeapon:solo,reconTrackingEnabled:()=>preview&&camera,
  availableProfiles,initialProfile:single?availableProfiles[0]:null,
  weaponConfirmed:false,resumeGuided:false,locked:null,rollingCombat:false,sameCombat:false,
  forceWeaponSelection:false,selectedProfileIndex:0,
@@ -90,6 +90,10 @@ assert.equal(necron({preview:true,single:true,rule:false}),0);
 assert.equal(necron({preview:false,single:false,rule:true}),1);
 assert.equal(necron({preview:true,single:false,rule:true}),1);
 assert.equal(necron({preview:false,single:true,guidance:true}),1);
+assert.equal(necron({preview:true,camera:true,single:true,rule:true}),0);
+assert.equal(necron({preview:true,camera:true,single:false,rule:true}),0);
+assert.equal(necron({preview:false,camera:true,single:true,rule:true}),1);
+assert.equal(necron({preview:true,camera:true,solo:false,single:false,rule:true}),1);
 
 const player=src.slice(src.indexOf('  function showPendingPlayerAttackWizard('),src.indexOf('  function showPlayerCombatResolution('));
 const fast=player.slice(player.indexOf('    const singleProfile=weapons.length===1'),player.lastIndexOf('\n  }'));

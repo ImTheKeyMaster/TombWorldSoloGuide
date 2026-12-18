@@ -1,4 +1,10 @@
-# Tomb World Battle Guide v10.2.27
+# Tomb World Battle Guide v10.2.28
+
+## v10.2.28
+
+- Experimental camera-assisted NPO shooting skips automatic weapon review and continues directly to combat or required rule questions.
+- Tactical recommendations keep camera maintenance in a collapsed Camera Tools panel.
+- Recon automatically completes an NPO activation with unused AP when no useful legal action remains on the confirmed battlefield. Uncertain model positions, terrain, ranges or unsupported rules request specific review rather than passing.
 
 ## v10.2.27
 
