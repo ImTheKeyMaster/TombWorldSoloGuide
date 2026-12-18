@@ -251,13 +251,13 @@ console.log('High-detail recovery, terrain conflict review, uncertain foreground
   const {markers}=require('../battlefield-tracking.js').calibration;
   const w=800,h=650,rgba=new Uint8ClampedArray(w*h*4).fill(45);
   const points=[[65,55],[735,75],[715,555],[75,575]],codes=[0x231b,0x2ea5,0x346a,0x45b9];
-  function paint(cx,cy,id,angle=0,scaleX=1){
+  function paint(cx,cy,id,angle=0,scaleX=1,black=15,whiteValue=230){
     const c=Math.cos(angle),s=Math.sin(angle);
     for(let y=cy-45;y<=cy+45;y++)for(let x=cx-45;x<=cx+45;x++){
       const u=Math.floor(((x-cx)/scaleX*c+(y-cy)*s)/6+4),v=Math.floor((-(x-cx)/scaleX*s+(y-cy)*c)/6+4);
       if(u<0||u>7||v<0||v>7)continue;
       const white=u===0||v===0||u===7||v===7||(u>=2&&u<=5&&v>=2&&v<=5&&(codes[id]>>(15-((v-2)*4+u-2)))&1);
-      rgba.set([white?230:15,white?230:15,white?230:15,255],(y*w+x)*4);
+      const value=white?whiteValue:black;rgba.set([value,value,value,255],(y*w+x)*4);
     }
   }
   function check(points,ids,scaleX=1){
@@ -272,6 +272,19 @@ console.log('High-detail recovery, terrain conflict review, uncertain foreground
   }
   function permutations(ids){return ids.length===1?[ids]:ids.flatMap((id,i)=>permutations(ids.filter((_,j)=>i!==j)).map(t=>[id,...t]));}
   for(const ids of permutations([0,1,2,3]))check(points,ids);
+  // Brightly illuminated dark borders can exceed the legacy 125 threshold.
+  // Uneven illumination can also require a different threshold at each corner.
+  for(const tones of [[[150,238],[150,238],[150,238],[150,238]],[[20,115],[155,240],[80,230],[145,240]]]){
+    rgba.fill(45);
+    points.forEach(([x,y],i)=>paint(x,y,i,.12+i*Math.PI/2,1,...tones[i]));
+    const result=markers(rgba,w,h);
+    a(result,'bright or mixed-exposure four-tag set detected');
+    a.deepEqual(result.map(p=>p.id),[0,1,2,3]);
+    result.forEach((p,i)=>a(Math.hypot(p.x-points[i][0],p.y-points[i][1])<2));
+    // A duplicated ID only visible at a different exposure must remain unsafe.
+    paint(400,320,0,0,1,20,115);
+    a.equal(markers(rgba,w,h),null,'duplicate across illumination levels rejected');
+  }
   // A camera rotation must not change the normalized physical corner sequence.
   const original=check(points,[2,0,1,3]);
   const rotated=new Uint8ClampedArray(rgba.length);

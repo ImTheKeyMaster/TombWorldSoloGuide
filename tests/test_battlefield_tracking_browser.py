@@ -41,6 +41,8 @@ with sync_playwright() as p:
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     assert page.locator('input[type=file]').count()==0
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
+    assert 'Perspective not corrected' in page.locator('.rt-status').inner_text()
+    assert 'Manual crop' in page.locator('.rt-camera-state').inner_text()
     assert page.evaluate("captureCount>=3")
     # Mobile capture displays the photo directly below the compact refresh row.
     assert page.evaluate("""()=>{
@@ -548,7 +550,7 @@ with sync_playwright() as p:
                 if(ids[i]===null)return;
                 for(let r=0;r<8;r++)for(let c=0;c<8;c++){
                     const white=r===0||r===7||c===0||c===7||(r>=2&&r<=5&&c>=2&&c<=5&&(codes[ids[i]]>>(15-((r-2)*4+c-2)))&1);
-                    ctx.fillStyle=white?'#fff':'#000';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
+                    ctx.fillStyle=white?'#f5f5f5':'#969696';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
                 }
             });
             const dest=document.createElement('canvas');dest.width=angle?src.height:src.width;dest.height=angle?src.width:src.height;
@@ -564,6 +566,7 @@ with sync_playwright() as p:
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
     assert '4 AprilTags detected' in page.locator('.rt-camera-state').inner_text()
+    assert 'Perspective corrected' in page.locator('.rt-camera-state').inner_text()
     assert page.get_by_text('Live Preview',exact=True).is_visible()
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
     assert page.evaluate("document.querySelector('canvas').getContext('2d').getImageData(120,88,1,1).data[0]>130")

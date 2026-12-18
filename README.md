@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.26
+# Tomb World Battle Guide v10.2.27
+
+## v10.2.27
+
+- Experimental Recon: adapt AprilTag detection to bright and uneven lighting while retaining exact ID, quiet-zone, duplicate and board-geometry checks. Show whether perspective correction succeeded; manual crops are explicitly labeled when the four tags cannot be reliably recognized. No relay update required.
 
 ## v10.2.26
 

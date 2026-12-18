@@ -501,31 +501,59 @@ function calibrationCore(){
       }
       return matches.length===1?matches[0]:null;
     }
-    // The white quiet zone separates each dark tag from surrounding terrain.
+    // Keep the fast path for ordinary black-and-white tags, then retry with
+    // different segmentation levels. Under bright or uneven tabletop lighting,
+    // a printed black border can be considerably lighter than the fixed 125
+    // cutoff. Decoding still requires exact IDs, a dark border and quiet zone.
     const maxSize=Math.min(w,h)*.14;
-    for(let i=0;i<gray.length;i++){
-      if(seen[i]||gray[i]>=125)continue;
-      const queue=[i],rows=new Map();seen[i]=1;let minX=w,maxX=0,minY=h,maxY=0;
-      for(let j=0;j<queue.length;j++){
-        const k=queue[j],x=k%w,y=Math.floor(k/w);
-        minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
-        const row=rows.get(y);if(row){row[0]=Math.min(row[0],x);row[1]=Math.max(row[1],x);}else rows.set(y,[x,x]);
-        for(const n of [x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1])
-          if(n>=0&&!seen[n]&&gray[n]<125){seen[n]=1;queue.push(n);}
+    function findAt(cutoff){
+      seen.fill(0);const pass=[[],[],[],[]];
+      // The white quiet zone separates each dark tag from surrounding terrain.
+      for(let i=0;i<gray.length;i++){
+        if(seen[i]||gray[i]>=cutoff)continue;
+        const queue=[i],rows=new Map();seen[i]=1;let minX=w,maxX=0,minY=h,maxY=0;
+        for(let j=0;j<queue.length;j++){
+          const k=queue[j],x=k%w,y=Math.floor(k/w);
+          minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+          const row=rows.get(y);if(row){row[0]=Math.min(row[0],x);row[1]=Math.max(row[1],x);}else rows.set(y,[x,x]);
+          for(const n of [x>0?k-1:-1,x<w-1?k+1:-1,y>0?k-w:-1,y<h-1?k+w:-1])
+            if(n>=0&&!seen[n]&&gray[n]<cutoff){seen[n]=1;queue.push(n);}
+        }
+        const bw=maxX-minX+1,bh=maxY-minY+1;
+        if(bw<12||bh<12||Math.max(bw,bh)>maxSize||bw/bh<.5||bw/bh>2||queue.length<bw*bh*.3)continue;
+        const points=[];for(const [y,[l,r]] of rows)points.push({x:l,y},{x:r,y});
+        const q=hull(points);
+        while(q.length>4){
+          let best=0,area=Infinity;
+          for(let j=0;j<q.length;j++){const a=Math.abs(cross(q[(j+q.length-1)%q.length],q[j],q[(j+1)%q.length]));if(a<area){area=a;best=j;}}
+          q.splice(best,1);
+        }
+        if(q.length!==4||q.some((p,j)=>length(p,q[(j+1)%4])<10))continue;
+        const id=decode(q);
+        if(id!==null){const center=project(q,.5,.5);if(center)pass[id].push({...center,id,quad:q});}
       }
-      const bw=maxX-minX+1,bh=maxY-minY+1;
-      if(bw<12||bh<12||Math.max(bw,bh)>maxSize||bw/bh<.5||bw/bh>2||queue.length<bw*bh*.3)continue;
-      const points=[];for(const [y,[l,r]] of rows)points.push({x:l,y},{x:r,y});
-      const q=hull(points);
-      while(q.length>4){
-        let best=0,area=Infinity;
-        for(let j=0;j<q.length;j++){const a=Math.abs(cross(q[(j+q.length-1)%q.length],q[j],q[(j+1)%q.length]));if(a<area){area=a;best=j;}}
-        q.splice(best,1);
-      }
-      if(q.length!==4||q.some((p,j)=>length(p,q[(j+1)%4])<10))continue;
-      const id=decode(q);
-      if(id!==null){const center=project(q,.5,.5);if(center)found[id].push({...center,id,quad:q});}
+      return pass;
     }
+    let complete=null;
+    for(const cutoff of [125,185,155,95,205]){
+      const pass=findAt(cutoff);
+      // Same ID from multiple thresholds is evidence for the same physical
+      // tag, not a duplicate. Reject a genuinely separate decoded location.
+      for(let id=0;id<4;id++){
+        for(const p of pass[id]){
+          const prior=found[id][0];
+          if(!prior)found[id].push(p);
+          else if(length(prior,p)>Math.max(3,Math.min(length(prior.quad[0],prior.quad[1]),length(p.quad[0],p.quad[1]))*.35))return null;
+        }
+      }
+      // Prefer four consistently segmented tags when a single exposure level
+      // works. Mixed illumination may need the accumulated per-tag detections.
+      if(pass.every(items=>items.length===1)){
+        if(!complete)complete=pass;
+        if(cutoff===125)break;
+      }
+    }
+    if(complete)for(let i=0;i<4;i++)found[i]=complete[i];
     if(found.some(a=>a.length!==1))return null;
     const corners=found.map(a=>a[0]),mid={x:corners.reduce((v,p)=>v+p.x,0)/4,y:corners.reduce((v,p)=>v+p.y,0)/4};
     // Image y increases downwards, so increasing angle is clockwise.
@@ -1237,11 +1265,11 @@ function trackingUI(){
         setRefreshAction('Refresh Camera',true);
         if(!config.measure)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
       }else if(stage==='crop'){
-        tell('Adjust the frame to fit the playable area. Flip the perspective if you sit opposite the camera.');
+        tell(autoRectified?'Adjust the frame to fit the playable area. Flip the perspective if you sit opposite the camera.':'Perspective not corrected. Retry Live Preview with all four AprilTags visible, or confirm a manual crop if the board is square.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
         const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
         adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
-        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);update();},'ghost'));
+        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);cameraState.textContent='Camera connected · Original view';update();},'ghost'));
         controls.append(adjustments,button('Flip Perspective 180°',()=>rotatePhoto(2),'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
@@ -1395,7 +1423,7 @@ function trackingUI(){
         if(!confirmCrop(true))showScanRecovery();
         return;
       }
-      if(autoRectified)cameraState.textContent='Camera connected · 4 AprilTags detected · 30 × 22 in board';
+      cameraState.textContent=autoRectified?'Camera connected · 4 AprilTags detected · Perspective corrected':'Camera connected · AprilTags not fully detected · Manual crop';
       update();
     }
     function rotateFrame(){
@@ -1439,7 +1467,7 @@ function trackingUI(){
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
-          cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'');
+          cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'')+(!autoRectified?' · Manual crop':'');
           if(config.measure){
             // Range questions only need verified model coordinates. If a model
             // is uncertain, leave that individual distance to manual confirmation.
