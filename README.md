@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.29
+# Tomb World Battle Guide v10.2.30
+
+## v10.2.30
+
+- Experimental Recon uses the NPO’s intended movement waypoint as a search hint, verifies the actual new base with local before/after changes, and retains stationary identities. For off-plan or player movement, the changed regions supply a fallback when the appearance template fails. Unchanged or ambiguous images still require correction. No relay update required.
 
 ## v10.2.29
 

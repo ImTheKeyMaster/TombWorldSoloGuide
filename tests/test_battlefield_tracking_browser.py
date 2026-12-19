@@ -7,14 +7,17 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def image(actor_x=100, actor_y=100, player_x=150):
+def image(actor_x=100, actor_y=100, player_x=150, turned=False):
     w=h=300
     rows=bytearray()
     for y in range(h):
         rows.append(0)
         for x in range(w):
             cx,cy=(actor_x,actor_y) if (x-actor_x)**2+(y-actor_y)**2<8**2 else ((player_x,100) if (x-player_x)**2+(y-100)**2<8**2 else (0,0))
-            rows.extend((100+(x-cx)*8,100+(y-cy)*8,190) if cx else (30,30,30))
+            if turned and (cx,cy)==(actor_x,actor_y):
+                rows.extend((180+(y-cy)*5,100+(x-cx)*5,55))
+            else:
+                rows.extend((100+(x-cx)*8,100+(y-cy)*8,190) if cx else (30,30,30))
     def chunk(k,d):return struct.pack(">I",len(d))+k+d+struct.pack(">I",zlib.crc32(k+d))
     return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(rows))+chunk(b"IEND",b"")
 
@@ -494,8 +497,8 @@ with sync_playwright() as p:
     assert page.get_by_text("Review Mission Layout",exact=True).count()==0
     assert page.evaluate("['1 ACTING NPO','2 MOVE HERE'].every(label=>overlayLabels.includes(label))")
     # Move the actual model to a location different from the planned endpoint.
-    def set_photo(x,y=100):
-        page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(x,y)).decode())
+    def set_photo(x,y=100,turned=False):
+        page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(x,y,turned=turned)).decode())
     set_photo(110)
     page.evaluate("window.accepted=null;window.acceptedSnapshot=null")
     count=page.evaluate("captureCount")
@@ -577,10 +580,20 @@ with sync_playwright() as p:
     page.get_by_text('Camera Connection',exact=True).click()
     page.get_by_text('Camera Tools',exact=True).click()
     assert page.evaluate("['1 ACTING NPO','2 MOVE HERE'].every(label=>overlayLabels.includes(label))")
-    set_photo(120)
-    page.evaluate("window.accepted=null")
+    # Follow the actual planned waypoint, with a small tabletop placement
+    # error and substantially different miniature appearance after rotation.
+    # Old 7×7 appearance matching alone cannot recognize this capture.
+    _,px,py=page.evaluate("overlayAnchors.filter(([label])=>label==='2').at(-1)")
+    actual_x=round(18+px*264/600)-2
+    actual_y=round(53.2+py*193.6/440)+2
+    set_photo(actual_x,actual_y,turned=True)
+    page.evaluate("window.accepted=null;window.acceptedSnapshot=null")
     page.get_by_text("Move Complete",exact=True).click()
     page.wait_for_function("window.accepted?.id==='reposition'")
+    actual=page.evaluate("acceptedSnapshot['n:a']")
+    assert abs(actual['x']-(actual_x-18)/264*30)<.4,actual
+    assert abs(actual['y']-(actual_y-53.2)/193.6*22)<.4,actual
+    assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<.4")
     assert page.evaluate("window.accepted.confirmedFollowUp")==None
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
     page.evaluate("document.querySelector('#modal').close();document.body.append(document.querySelector('#host'));document.querySelector('#modal').remove()")

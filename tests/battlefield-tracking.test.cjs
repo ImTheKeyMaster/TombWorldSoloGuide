@@ -405,3 +405,49 @@ console.log('Automatic unexpected movement, rotation, stationary identity and am
   for(let y=38;y<=62;y++)for(let x=38;x<=62;x++)if(Math.hypot(x-50,y-50)>10)after.fill(190,(y*w+x)*4,(y*w+x)*4+3);
   a.equal(c.compareBoard(before,after,w,h,{},[{x:50,y:50}],[{x:50,y:50,r:7}]).terrainStable,false);
 }
+
+// A known planned NPO move must not depend on matching an old appearance
+// template against a differently textured, rotated miniature on a tomb tile.
+{
+  const w=240,h=176,r=11,origin={x:62,y:46},intended={x:144,y:93},actual={x:148,y:97};
+  const board={x0:0,y0:0,x1:w,y1:h,width:30,height:22};
+  const stationary={x:196,y:127,r};
+  function scene(point,rotated=false,extra=null){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const tile=(Math.floor(x/28)+Math.floor(y/28))%3,edge=x%28<2||y%28<2;
+      let rgb=edge?[100,96,89]:[170+tile*15+(x*3+y*5)%13,154+tile*12+(x+y)%11,148+tile*14];
+      // Stationary circular scatter at another possible waypoint.
+      if(Math.hypot(x-188,y-44)<r)rgb=[73,66,55];
+      for(const [center,turn] of [[point,rotated],[stationary,false],[extra,true]]){
+        if(!center)continue;
+        const dx=x-center.x,dy=y-center.y,d=Math.hypot(dx,dy);
+        if(d>r)continue;
+        if(d>=r-2)rgb=[87,78,68];
+        else if(turn)rgb=[70+(dx+11)*8,118+(dy+11)*3,103+((dx+dy+22)%5)*12];
+        else rgb=[146+(dy+11)*3,70+(dx+11)*3,62+(dy+11)*2];
+      }
+      const i=(y*w+x)*4;data.set([...rgb,255],i);
+    }
+    return data;
+  }
+  const before=scene(origin),after=scene(actual,true);
+  const prior={...origin,r,template:c.patch(before,w,h,origin,r)},other={...stationary,template:c.patch(before,w,h,stationary,r)};
+  const old={a:prior,b:other},roster=[{key:'a'},{key:'b'}];
+  const scan=(next,expected=null)=>c.track(old,next,w,h,board,roster,new Set(['a']),before,()=>false,'a',expected);
+  a(c.matchScore(prior.template,c.patch(after,w,h,actual,r))>9,'old appearance is unreliable');
+  const guided=scan(after,intended);
+  a(guided.a&&c.dist(guided.a,actual)<=3,JSON.stringify(guided.a));
+  a(c.dist(guided.a,intended)>2,'actual base center, not planned waypoint');
+  a.deepEqual(guided.b,other,'stationary model retained');
+  // The expected waypoint is static terrain. The real miniature is elsewhere.
+  const offPlan={x:107,y:132},off=scan(scene(offPlan,true),{x:188,y:44});
+  a(off.a&&c.dist(off.a,offPlan)<=3,JSON.stringify(off.a));
+  // Unplanned player movement can use the unique new base without a matching template.
+  const unplanned=scan(after);
+  a(unplanned.a&&c.dist(unplanned.a,actual)<=3,JSON.stringify(unplanned.a));
+  a.equal(scan(before,intended).a,null,'no genuine movement: no projection');
+  a.equal(scan(scene(null),intended).a,null,'no miniature at the waypoint: no projection');
+  a.equal(scan(scene(actual,true,offPlan)).a,null,'multiple new bases: correction required');
+  console.log('Destination-guided and unplanned movement on textured terrain passed.');
+}

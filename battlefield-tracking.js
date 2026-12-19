@@ -73,7 +73,7 @@ function trackingCore(){
   }
   // Use the previous photograph, not just activation bookkeeping: a model
   // can move during a reaction or an event, and a rotated base can look different.
-  function motionMap(before,data,w,h){
+  function motionMap(before,data,w,h,local=false){
     if(!before||before.length!==data.length)return null;
     const offsets=[];
     for(let c=0;c<3;c++){
@@ -85,8 +85,14 @@ function trackingCore(){
       let row=0;
       for(let x=0;x<w;x++){
         const i=(y*w+x)*4;
-        const delta=(Math.abs(data[i]-before[i]-offsets[0])+Math.abs(data[i+1]-before[i+1]-offsets[1])+Math.abs(data[i+2]-before[i+2]-offsets[2]))/3;
-        row+=delta>24?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
+        const difference=j=>(Math.abs(data[i]-before[j]-offsets[0])+Math.abs(data[i+1]-before[j+1]-offsets[1])+Math.abs(data[i+2]-before[j+2]-offsets[2]))/3;
+        let delta=difference(i);
+        // Ignore a one-pixel mismatch along printed tile and wall edges. A
+        // moved base changes an area, not just the edge of a stationary tile.
+        if(local&&delta>15){for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          if(x+dx>=0&&x+dx<w&&y+dy>=0&&y+dy<h)delta=Math.min(delta,difference(i+(dy*w+dx)*4));
+        }}
+        row+=delta>(local?15:24)?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
       }
     }
     return (p,r)=>{
@@ -104,7 +110,59 @@ function trackingCore(){
     }
     return variants;
   }
-  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null){
+  // With one known mover, the old appearance is not its identity. Rotation,
+  // lighting and a different printed tile change the 7×7 appearance template.
+  // Use the actual new base rim plus localized before/after evidence instead.
+  function locateMovement(before,data,w,h,board,prior,claimed,blocked,expected=null){
+    const r=Math.max(5,Math.round(prior.r||7)),motion=motionMap(before,data,w,h,true);
+    if(!motion||motion(prior,r)<.09)return null;
+    const legal=p=>p.x>=board.x0+r&&p.x<=board.x1-r&&p.y>=board.y0+r&&p.y<=board.y1-r&&
+      dist(prior,p)>r*.55&&!claimed.some(c=>dist(c,p)<(c.r+r)*.85)&&!blocked(p,r);
+    // Demand concentrated changed pixels at the new base, not a lighting
+    // shift, a wall edge, or an unchanged miniature already at the waypoint.
+    function evidence(p){
+      if(!legal(p))return 0;
+      const near=motion(p,r),center=motion(p,r*.55),wide=motion(p,r*1.8);
+      return near>=.13&&center>=.10&&near-wide>=.045?near+center*.35:0;
+    }
+    const snap=snapCore().snap;
+    function fitted(seed,guided=false){
+      const hit=snap(data,w,h,seed,r);
+      // In a board-wide search the disappearance blob is not a destination.
+      // Short planned moves may overlap the old base, but require the hint.
+      if(!hit||!evidence(hit)||(!guided&&dist(hit,prior)<r*1.45))return null;
+      return {x:hit.x,y:hit.y,r,template:patch(data,w,h,hit,r)};
+    }
+    // The app already supplied the NPO's intended destination. Start there,
+    // but fit the photographed base; never project the waypoint as a position.
+    if(expected&&Number.isFinite(expected.x)&&Number.isFinite(expected.y)){
+      const hit=fitted(expected,true);
+      if(hit&&dist(hit,expected)<=r*1.3)return hit;
+    }
+    // A player has no predicted destination, and a tabletop NPO can finish
+    // somewhere other than the suggested point. Search distinctive new
+    // motion regions; reject when two separate photographed bases qualify.
+    const candidates=[],step=Math.max(2,Math.round(r/3));
+    for(let y=Math.ceil(board.y0+r);y<=board.y1-r;y+=step)
+      for(let x=Math.ceil(board.x0+r);x<=board.x1-r;x+=step){
+        const p={x,y},score=evidence(p);
+        if(score&&dist(p,prior)>=r*1.45)candidates.push({...p,score});
+      }
+    candidates.sort((a,b)=>b.score-a.score);
+    const seeds=[];
+    for(const c of candidates){
+      if(seeds.every(p=>dist(p,c)>r*1.6))seeds.push(c);
+      if(seeds.length>=6)break;
+    }
+    const hits=[];
+    for(const seed of seeds){
+      const hit=fitted(seed);
+      if(hit&&hits.every(p=>dist(p,hit)>r*1.3))hits.push(hit);
+      if(hits.length>1)return null;
+    }
+    return hits[0]||null;
+  }
+  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null,expected=null){
     const results={},claimed=[],motion=motionMap(before,data,w,h);
     const live=roster.filter(m=>old[m.key]);
     const moved=m=>Boolean(motion&&motion(old[m.key],old[m.key].r||7)>.15);
@@ -120,7 +178,14 @@ function trackingCore(){
     const ordered=live.filter(m=>!onlyKey||m.key===onlyKey).sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
     for(const m of ordered){
       const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
-      if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
+      if(onlyKey&&expected){
+        const hit=locateMovement(before,data,w,h,board,prior,claimed,blocked,expected);
+        if(hit){results[m.key]=hit;claimed.push(hit);continue;}
+      }
+      if(onlyKey&&!hasMotion){
+        const hit=expected?null:locateMovement(before,data,w,h,board,prior,claimed,blocked);
+        results[m.key]=hit;if(hit)claimed.push(hit);continue;
+      }
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
@@ -162,7 +227,10 @@ function trackingCore(){
       const best=candidates[0],second=best&&candidates.find(c=>dist(c,best)>radius*1.65);
       const confident=Boolean(best&&best.score<=9&&(!second||second.score-best.score>=1.1));
       if(confident){results[m.key]={x:best.x,y:best.y,r:radius,template:patch(data,w,h,best,radius)};claimed.push(results[m.key]);}
-      else results[m.key]=null;
+      else{
+        const hit=onlyKey&&!expected?locateMovement(before,data,w,h,board,prior,claimed,blocked):null;
+        results[m.key]=hit;if(hit)claimed.push(hit);
+      }
     }
     return results;
   }
@@ -1516,7 +1584,8 @@ function trackingUI(){
           mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single);
+          const expected=pendingMove?.actor===single?pendingMove.destination:null;
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected);
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
             postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};
