@@ -759,7 +759,7 @@ with sync_playwright() as p:
         for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:orientation.add_style_tag(path=str(ROOT/f))
         orientation.add_script_tag(path=str(ROOT/"camera-feed.js"))
         orientation.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
-        orientation.evaluate("window.tagFixture="+fixture)
+        orientation.evaluate("()=>{window.tagFixture="+fixture+";}")
         orientation.evaluate("""ids=>{
             tagFixture(ids,180);
             window.fetch=async()=>new Response(cameraFrame,{headers:{'Content-Type':'image/png'}});
