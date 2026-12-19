@@ -1689,7 +1689,7 @@ function trackingUI(){
       work.hidden=false;reused=false;
       const message=quick?'Fresh photo captured':automatic?'Stable frame captured':'Photo selected for review';
       cameraState.textContent='Camera connected · '+message;
-      connection.reportCamera('Camera connected. '+message+'.','success');
+      connection.reportCamera('Camera connected. '+(automatic&&!quick?'Stable image captured':message)+'.','success');
       resetCalibration(true);
     }
     let controller=null;

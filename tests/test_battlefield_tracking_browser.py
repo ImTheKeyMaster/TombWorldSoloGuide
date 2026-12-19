@@ -542,17 +542,25 @@ with sync_playwright() as p:
     assert page.get_by_text('Use This Photo',exact=True).is_hidden()
     # Drag the highlighted marker with the existing magnifier. The final
     # coordinate is the reviewed marker, not the old or proposed location.
+    page.locator('.recon-frame canvas').scroll_into_view_if_needed()
     box=page.locator('.recon-frame canvas').bounding_box()
     x=box['x']+box['width']*(170-18)/264
     y=box['y']+box['height']*(100-53.2)/193.6
-    page.mouse.move(x,y);page.mouse.down()
+    def touch_mark(kind,x,y):
+        touch.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[{"x":x,"y":y}] if kind in ('touchStart','touchMove') else []})
+    touch_mark('touchStart',x,y)
     assert page.locator('.rt-drag-loupe').is_visible()
     original=float(page.locator('.rt-drag-loupe').get_attribute('data-center-x'))
     assert abs(original/600*30-(170-18)/264*30)<.4,original
-    page.mouse.move(x+box['width']*5/600,y,steps=3)
+    touch_mark('touchMove',x+box['width']*14/600,y)
+    touch_mark('touchCancel',x,y)
+    assert page.locator('.rt-drag-loupe').is_hidden()
+    touch_mark('touchStart',x,y)
+    assert abs(float(page.locator('.rt-drag-loupe').get_attribute('data-center-x'))-original)<.1
+    touch_mark('touchMove',x+box['width']*14/600,y)
     adjusted=float(page.locator('.rt-drag-loupe').get_attribute('data-center-x'))
-    assert abs(adjusted-original-5)<2
-    page.mouse.up()
+    assert abs(adjusted-original-14)<2
+    touch_mark('touchEnd',x,y)
     assert page.locator('.rt-drag-loupe').is_hidden()
     assert page.evaluate("window.playerMoved===undefined")
     review.tap()
