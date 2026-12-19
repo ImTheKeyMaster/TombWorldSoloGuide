@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.30
+# Tomb World Battle Guide v10.2.31
+
+## v10.2.31
+
+- Experimental Recon takes one fresh photograph for completed moves and routine calibrated scans, without the separate stability or photo approval prompt. Player and NPO moves prioritize the same before/after base detection, open a highlighted position review with touch dragging and magnification, and require confirmation before continuing. Initial setup stability checks and uncertain-position recovery remain. No relay update required.
 
 ## v10.2.30
 
