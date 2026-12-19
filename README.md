@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.32
+# Tomb World Battle Guide v10.2.33
+
+## v10.2.33
+
+- Battlefield Recon tactical photos show the current numbered movement and attack instructions without unlabeled amber rings for future goals or hatchways. Future hatchway warnings remain in the action text, and amber position-confirmation and terrain-editing highlights are unchanged.
 
 ## v10.2.32
 
