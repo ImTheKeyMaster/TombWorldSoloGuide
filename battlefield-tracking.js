@@ -178,14 +178,11 @@ function trackingCore(){
     const ordered=live.filter(m=>!onlyKey||m.key===onlyKey).sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
     for(const m of ordered){
       const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
-      if(onlyKey&&expected){
+      if(onlyKey){
         const hit=locateMovement(before,data,w,h,board,prior,claimed,blocked,expected);
         if(hit){results[m.key]=hit;claimed.push(hit);continue;}
       }
-      if(onlyKey&&!hasMotion){
-        const hit=expected?null:locateMovement(before,data,w,h,board,prior,claimed,blocked);
-        results[m.key]=hit;if(hit)claimed.push(hit);continue;
-      }
+      if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
@@ -227,10 +224,7 @@ function trackingCore(){
       const best=candidates[0],second=best&&candidates.find(c=>dist(c,best)>radius*1.65);
       const confident=Boolean(best&&best.score<=9&&(!second||second.score-best.score>=1.1));
       if(confident){results[m.key]={x:best.x,y:best.y,r:radius,template:patch(data,w,h,best,radius)};claimed.push(results[m.key]);}
-      else{
-        const hit=onlyKey&&!expected?locateMovement(before,data,w,h,board,prior,claimed,blocked):null;
-        results[m.key]=hit;if(hit)claimed.push(hit);
-      }
+      else results[m.key]=null;
     }
     return results;
   }
@@ -1115,7 +1109,7 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
-    let pendingMove=null,postMoveComparison=null;
+    let pendingMove=null,postMoveComparison=null,moveReviewed=false;
     const movingKey=()=>pendingMove?.actor||config.movingKey||null;
     let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??config.defaultPerspective??2,rawQuad=null,forceRecalibration=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><div class="rt-capture-loading" role="status" hidden>Preparing battlefield image…</div><img alt="Latest camera image" hidden><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
@@ -1278,6 +1272,8 @@ function trackingUI(){
         // Aim at the finger's current position; selection happens only on release.
         const p=canvasPoint(e);
         if(board&&core.inside(p,board))center=p;
+      }else if(dragging?.kind==='move-review'&&stage==='move-review'){
+        center=positions[dragging.key];
       }else if(dragging?.kind==='piece'&&terrainLocked&&stage==='terrain'&&mapLayout){
         const piece=dragging.piece;
         // Magnify the actual edited marker, including an off-center grab or a
@@ -1329,9 +1325,9 @@ function trackingUI(){
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
-      canvas.classList.toggle('rt-identify-mode',stage==='identify');
+      canvas.classList.toggle('rt-identify-mode',stage==='identify'||stage==='move-review');
       if(!frame)return;
-      draw(canvas,frame,positions,models,board,stage==='identify'&&mapLayout?[]:walls,stage==='identify'&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,stage==='identify'?selected:null);
+      draw(canvas,frame,positions,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,['identify','move-review'].includes(stage)?selected:null);
       if(stage==='identify'&&pendingPlacement){
         const ctx=canvas.getContext('2d'),p=pendingPlacement.hit;
         ctx.save();ctx.setLineDash([4,3]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,p.r+1,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#f0c66a';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
@@ -1377,7 +1373,7 @@ function trackingUI(){
     function update(){
       hideLoupe();
       setRefreshAction(canPosition()?'Live Preview':'Refresh Camera');
-      const layoutChanged=setPlanLayout(stage==='plan'&&Boolean(plan));
+      const layoutChanged=setPlanLayout(stage==='move-review'||stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='recovery'){
@@ -1391,6 +1387,19 @@ function trackingUI(){
         adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
         if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);cameraState.textContent='Camera connected · Original view';update();},'ghost'));
         controls.append(adjustments,button('Flip Perspective 180°',()=>rotatePhoto(2),'ghost'));
+      }else if(stage==='move-review'){
+        const m=models.find(m=>m.key===selected);
+        tell('Confirm the new miniature position.');
+        const info=document.createElement('div');info.className='rt-plan';
+        info.innerHTML='<strong>'+esc(m.name)+' · New Position</strong><p>Drag the highlighted marker to adjust it if needed.</p>';
+        recommendation.hidden=false;recommendation.append(info);
+        const confirm=button('Confirm New Position',()=>{
+          if(!live()||dragging||!positions[selected])return;
+          const p=positions[selected],data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
+          p.template=core.patch(data,frame.width,frame.height,p,p.r);
+          moveReviewed=true;confirm.disabled=true;assess();
+        },'primary');
+        controls.append(confirm);
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
@@ -1533,7 +1542,7 @@ function trackingUI(){
     function resetCalibration(attemptAutomatic=false){
       if(!raw)return;
       hideLoupe();
-      postMoveComparison=null;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
+      postMoveComparison=null;moveReviewed=false;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
       const reuse=attemptAutomatic===true&&!config.setup&&Boolean(s.frame&&s.board&&s.capture)&&!forceRecalibration;
       if(config.measure&&!reuse&&!movingKey()){showScanRecovery();return;}
       if(!prepareCalibration(reuse)){showScanRecovery();return;}
@@ -1615,6 +1624,9 @@ function trackingUI(){
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
+      if(movingKey()&&!moveReviewed&&positions[movingKey()]){
+        selected=movingKey();plan=null;nextPlan=null;stage='move-review';update();return;
+      }
       if(postMoveComparison&&!layoutEdited){
         const {before,data,priorLayout,old,key}=postMoveComparison;
         const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,priorLayout?.doors||[],[old,positions[key]]);
@@ -1668,15 +1680,16 @@ function trackingUI(){
     function hideCapturePreview(){
       capturePreview.hidden=true;loading.hidden=true;previewImage.hidden=true;usePhoto.hidden=true;usePhoto.onclick=null;previewImage.removeAttribute('src');
     }
-    function acceptCapture(photo,automatic){
+    function acceptCapture(photo,automatic,quick=false){
       hideCapturePreview();
       sourceResolution=(photo.sourceWidth||photo.width)+' × '+(photo.sourceHeight||photo.height)+' px';
       const scale=Math.min(1,1200/Math.max(photo.width,photo.height));
       raw=scale===1?photo:resized(photo,Math.round(photo.width*scale),Math.round(photo.height*scale));
       if(raw!==photo)detailFrames.set(raw,photo);
       work.hidden=false;reused=false;
-      cameraState.textContent=automatic?'Camera connected · Stable frame captured':'Camera connected · Photo selected for review';
-      connection.reportCamera(automatic?'Camera connected. Stable image captured.':'Camera connected. Photo selected for review.','success');
+      const message=quick?'Fresh photo captured':automatic?'Stable frame captured':'Photo selected for review';
+      cameraState.textContent='Camera connected · '+message;
+      connection.reportCamera('Camera connected. '+message+'.','success');
       resetCalibration(true);
     }
     let controller=null;
@@ -1742,10 +1755,19 @@ function trackingUI(){
       if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
       const ticket=++seq;positioning=null;controller?.abort();controller=new AbortController();
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
-      setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell(movingKey()?'Scanning the moved miniature. Keep hands clear of the board.':'Keep hands and dice clear of the board.');
+      setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell(movingKey()?'Scanning the moved miniature.':'Capturing the battlefield. Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
       setPlanLayout(false);if(movingKey())get('.rt-manual').textContent='Continue Without Tracking';pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
       try{
+        if(movingKey()||(!config.setup&&s.frame&&s.capture&&!forceRecalibration)){
+          // The calibrated overhead camera is stationary during play. A
+          // completed move is reviewed by the player; other scans still check
+          // board alignment and model identity. Stability polling is setup-only.
+          const next=await cameraFrame(signal);
+          if(!live()||ticket!==seq)return;
+          if(signal.aborted)throw Error('Camera timed out');
+          acceptCapture(next,true,true);return;
+        }
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
           const next=await cameraFrame(signal);
@@ -1807,7 +1829,7 @@ function trackingUI(){
     // Identification commits on pointer release and can immediately resize the
     // dialog. Cancel the compatibility click at touchstart so it cannot act on
     // a different control after the layout changes. Pointer events still run.
-    canvas.addEventListener('touchstart',e=>{if(stage==='identify'&&frame&&live()&&e.cancelable)e.preventDefault();},{passive:false});
+    canvas.addEventListener('touchstart',e=>{if(['identify','move-review'].includes(stage)&&frame&&live()&&e.cancelable)e.preventDefault();},{passive:false});
     canvas.addEventListener('pointerdown',e=>{
       if(!frame||!live()||dragging||e.button!==0)return;
       suppressCanvasClick=false;
@@ -1817,6 +1839,10 @@ function trackingUI(){
         const handle=corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0]||(p.x>=crop.x&&p.x<=crop.x+crop.w&&p.y>=crop.y&&p.y<=crop.y+crop.h?'move':null);
         if(!handle)return;
         e.preventDefault();dragging={kind:'crop',handle,p,rect:{...crop},id:e.pointerId};
+      }else if(stage==='move-review'&&positions[selected]&&board&&core.inside(p,board)){
+        const start=positions[selected],grab=core.dist(p,start)<=Math.max(start.r,18*frame.width/canvas.getBoundingClientRect().width);
+        e.preventDefault();dragging={kind:'move-review',key:selected,p,start:{...start},grab,id:e.pointerId};
+        if(!grab)adjustMovedMarker(p);
       }else if(stage==='identify'&&selected&&board&&core.inside(p,board)){
         dragging={kind:'identify',key:selected,p,id:e.pointerId};
       }else if(stage==='terrain'&&mapLayout){
@@ -1834,12 +1860,15 @@ function trackingUI(){
         }
       }else return;
       canvas.setPointerCapture(e.pointerId);
-      if(['piece','identify'].includes(dragging.kind))showLoupe(e);
+      if(['piece','identify','move-review'].includes(dragging.kind))showLoupe(e);
     });
     canvas.addEventListener('pointermove',e=>{
       if(dragging?.id!==e.pointerId||!live())return;
       const p=canvasPoint(e),dx=p.x-dragging.p.x,dy=p.y-dragging.p.y;
-      if(dragging.kind==='identify'){
+      if(dragging.kind==='move-review'){
+        adjustMovedMarker(dragging.grab?{x:dragging.start.x+dx,y:dragging.start.y+dy}:p);
+        showLoupe(e);
+      }else if(dragging.kind==='identify'){
         showLoupe(e);
       }else if(dragging.kind==='crop'&&stage==='crop'){
         crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
@@ -1857,7 +1886,17 @@ function trackingUI(){
     const endDrag=e=>{
       if(dragging?.id!==e.pointerId)return;
       const gesture=dragging;dragging=null;hideLoupe();
-      if(gesture.kind==='identify'){
+      if(gesture.kind==='move-review'){
+        suppressCanvasClick=true;
+        if(stage==='move-review'&&selected===gesture.key){
+          if(e.type==='pointerup'&&live()){
+            const p=canvasPoint(e);
+            adjustMovedMarker(gesture.grab?{x:gesture.start.x+p.x-gesture.p.x,y:gesture.start.y+p.y-gesture.p.y}:p);
+            if(alreadyAssigned(positions[selected]))positions[selected]=gesture.start;
+          }else positions[selected]=gesture.start;
+          repaint();
+        }
+      }else if(gesture.kind==='identify'){
         // Pointer capture delivers the final position even outside the photo.
         // Ignore cancelled gestures, stale selections, and the following click.
         suppressCanvasClick=true;
@@ -1867,6 +1906,11 @@ function trackingUI(){
       }else if(gesture.kind!=='crop'&&gesture.moved)suppressCanvasClick=true;
     };
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
+    function adjustMovedMarker(p){
+      const old=positions[selected],r=old.r;
+      positions[selected]={...old,x:Math.max(board.x0+r,Math.min(board.x1-r,p.x)),y:Math.max(board.y0+r,Math.min(board.y1-r,p.y))};
+      repaint();
+    }
     const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
     function commitPlacement(hit){
       pendingPlacement=null;
@@ -1875,7 +1919,8 @@ function trackingUI(){
       const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
       positions[selected]={x:hit.x,y:hit.y,r:hit.r,template:core.patch(data,frame.width,frame.height,hit,hit.r)};
       const index=models.indexOf(m);
-      selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;update();
+      selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;
+      if(movingKey()&&models.every(m=>positions[m.key]))assess();else update();
     }
     function identifyAt(p){
       const m=models.find(m=>m.key===selected);if(!m)return;

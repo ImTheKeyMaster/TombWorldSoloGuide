@@ -7,14 +7,14 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def image(actor_x=100, actor_y=100, player_x=150, turned=False):
+def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=False):
     w=h=300
     rows=bytearray()
     for y in range(h):
         rows.append(0)
         for x in range(w):
             cx,cy=(actor_x,actor_y) if (x-actor_x)**2+(y-actor_y)**2<8**2 else ((player_x,100) if (x-player_x)**2+(y-100)**2<8**2 else (0,0))
-            if turned and (cx,cy)==(actor_x,actor_y):
+            if (turned and (cx,cy)==(actor_x,actor_y)) or (player_turned and (cx,cy)==(player_x,100)):
                 rows.extend((180+(y-cy)*5,100+(x-cx)*5,55))
             else:
                 rows.extend((100+(x-cx)*8,100+(y-cy)*8,190) if cx else (30,30,30))
@@ -503,28 +503,62 @@ with sync_playwright() as p:
     page.evaluate("window.accepted=null;window.acceptedSnapshot=null")
     count=page.evaluate("captureCount")
     page.get_by_text("Move Complete",exact=True).click()
+    review=page.get_by_text("Confirm New Position",exact=True)
+    review.wait_for()
+    assert page.evaluate("window.accepted===null"), 'Movement must wait for position confirmation'
+    assert page.locator('.rt-recommendation').get_by_text('Warrior · New Position',exact=True).is_visible()
+    assert page.evaluate("captureCount")==count+1, 'A completed move should take one fresh photo'
+    assert page.get_by_text('Use This Photo',exact=True).is_hidden()
+    assert page.locator('.rt-identify').is_hidden()
+    review.tap()
     page.wait_for_function("window.accepted?.movementConfirmed===true")
-    assert page.evaluate("captureCount")>=count+3
     assert page.evaluate("accepted.id")=="reposition"
     assert page.evaluate("accepted.confirmedFollowUp")==None
     # The result comes from the image, not the proposed destination.
     assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(110-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
     assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<0.4")
+    count=page.evaluate("captureCount")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()
     assert 'tracked' in page.locator('.rt-camera-state').text_content()
+    assert page.evaluate("captureCount")==count+1
+    assert page.get_by_text('Use This Photo',exact=True).is_hidden()
     assert '1 AP · 0 after Dash' in page.locator('.rt-recommendation').inner_text()
     assert page.get_by_text("Confirm Board Area",exact=True).count()==0
     set_photo(125)
     page.evaluate("window.accepted=null")
     page.get_by_text("Move Complete",exact=True).click()
+    review.wait_for()
+    assert page.evaluate("window.accepted===null")
+    review.tap()
     page.wait_for_function("window.accepted?.id==='dash'")
     assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
     # Player movement uses the same single-identity capture without planning an NPO move.
-    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,170)).decode())
+    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,170,player_turned=True)).decode())
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.playerMoved=snapshot})")
+    review.wait_for()
+    assert page.evaluate("window.playerMoved===undefined")
+    assert page.locator('.rt-recommendation').get_by_text('Gunner · New Position',exact=True).is_visible()
+    assert page.get_by_text('Use This Photo',exact=True).is_hidden()
+    # Drag the highlighted marker with the existing magnifier. The final
+    # coordinate is the reviewed marker, not the old or proposed location.
+    box=page.locator('.recon-frame canvas').bounding_box()
+    x=box['x']+box['width']*(170-18)/264
+    y=box['y']+box['height']*(100-53.2)/193.6
+    page.mouse.move(x,y);page.mouse.down()
+    assert page.locator('.rt-drag-loupe').is_visible()
+    original=float(page.locator('.rt-drag-loupe').get_attribute('data-center-x'))
+    assert abs(original/600*30-(170-18)/264*30)<.4,original
+    page.mouse.move(x+box['width']*5/600,y,steps=3)
+    adjusted=float(page.locator('.rt-drag-loupe').get_attribute('data-center-x'))
+    assert abs(adjusted-original-5)<2
+    page.mouse.up()
+    assert page.locator('.rt-drag-loupe').is_hidden()
+    assert page.evaluate("window.playerMoved===undefined")
+    review.tap()
     page.wait_for_function("window.playerMoved!==undefined")
-    assert page.evaluate("Math.abs(playerMoved['p:b'].x-(170-18)/264*30)<0.4 && Math.abs(playerMoved['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('playerMoved')
+    assert abs(page.evaluate("playerMoved['p:b'].x")-adjusted/600*30)<.1
+    assert page.evaluate("Math.abs(playerMoved['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('playerMoved')
     # No detectable movement must ask for correction instead of inventing a new position.
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
     page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")
@@ -589,6 +623,17 @@ with sync_playwright() as p:
     set_photo(actual_x,actual_y,turned=True)
     page.evaluate("window.accepted=null;window.acceptedSnapshot=null")
     page.get_by_text("Move Complete",exact=True).click()
+    review.wait_for()
+    assert page.evaluate("window.accepted===null")
+    for height in (844,740):
+        page.set_viewport_size({"width":390,"height":height})
+        assert page.evaluate("""
+            ()=>{const box=q=>document.querySelector(q).getBoundingClientRect();
+            const photo=box('.recon-frame'),summary=box('.rt-recommendation'),confirm=box('.rt-controls .primary');
+            return photo.x>=0&&photo.right<=innerWidth&&photo.bottom<=summary.top&&summary.bottom<=confirm.top&&confirm.bottom<=innerHeight&&confirm.height>=44;}
+        """), f"Position review should fit a 390×{height} dialog"
+    page.set_viewport_size({"width":390,"height":844})
+    review.tap()
     page.wait_for_function("window.accepted?.id==='reposition'")
     actual=page.evaluate("acceptedSnapshot['n:a']")
     assert abs(actual['x']-(actual_x-18)/264*30)<.4,actual
