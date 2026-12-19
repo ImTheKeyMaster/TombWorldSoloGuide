@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.31
+# Tomb World Battle Guide v10.2.32
+
+## v10.2.32
+
+- Camera Recon defaults to a 180-degree flip of the raw overhead feed; AprilTag rectification avoids an additional flip when the reference board is already oriented. Confirmed raw and rectified perspective choices are remembered separately across app reloads and new games. No relay update required.
 
 ## v10.2.31
 
