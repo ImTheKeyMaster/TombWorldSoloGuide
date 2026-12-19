@@ -1111,7 +1111,23 @@ function trackingUI(){
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
     let pendingMove=null,postMoveComparison=null,moveReviewed=false;
     const movingKey=()=>pendingMove?.actor||config.movingKey||null;
-    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??config.defaultPerspective??2,rawQuad=null,forceRecalibration=false;
+    const perspectiveKey='tombWorldSolo.reconPerspective.v1';
+    const validRotation=value=>Number.isInteger(value)&&value>=0&&value<4;
+    function savedPerspectives(){
+      try{return JSON.parse(localStorage.getItem(perspectiveKey))||{};}catch{return {};}
+    }
+    function preferredPerspective(mode){
+      const saved=savedPerspectives()[mode];
+      // AprilTags already establish a stable board orientation. In particular,
+      // marker 0 at the player's far-left corner needs no extra flip. Only the
+      // unrectified camera feed defaults to the opposite-side (180°) view.
+      return validRotation(config.defaultPerspective)?config.defaultPerspective:validRotation(saved)?saved:mode==='tagged'?0:2;
+    }
+    function savePerspective(){
+      try{localStorage.setItem(perspectiveKey,JSON.stringify({...savedPerspectives(),[orientationMode]:photoRotation}));}catch{}
+    }
+    let orientationMode=s.capture?(s.capture.rectified?'tagged':'raw'):null;
+    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??preferredPerspective('raw'),rawQuad=null,forceRecalibration=false;
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><div class="rt-capture-loading" role="status" hidden>Preparing battlefield image…</div><img alt="Latest camera image" hidden><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const loupe=document.createElement('canvas');
@@ -1385,7 +1401,7 @@ function trackingUI(){
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
         const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
         adjustments.append(button('Rotate 90°',()=>rotatePhoto(1),'ghost'));
-        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;photoRotation=0;crop=calibration.fit(frame.width,frame.height);cameraState.textContent='Camera connected · Original view';update();},'ghost'));
+        if(autoRectified)adjustments.append(button('Original View',()=>{frame=raw;autoRectified=false;markerOrder=null;rawQuad=null;orientationMode='raw';photoRotation=0;crop=calibration.fit(frame.width,frame.height);cameraState.textContent='Camera connected · Original view';update();},'ghost'));
         controls.append(adjustments,button('Flip Perspective 180°',()=>rotatePhoto(2),'ghost'));
       }else if(stage==='move-review'){
         const m=models.find(m=>m.key===selected);
@@ -1524,6 +1540,14 @@ function trackingUI(){
         }
         frame=corrected;crop={x:pad,y:pad,w,h};autoRectified=true;
       }else crop=calibration.fit(frame.width,frame.height);
+      const mode=autoRectified?'tagged':'raw';
+      if(prior){
+        photoRotation=prior.perspective??preferredPerspective(mode);
+        orientationMode=mode;
+      }else if(orientationMode!==mode){
+        photoRotation=preferredPerspective(mode);
+        orientationMode=mode;
+      }
       for(let i=0;i<photoRotation;i++)rotateFrame();
       if(prior){
         if(prior.rectified!==autoRectified||(prior.markerOrder||null)!==markerOrder||(prior.perspective||0)!==photoRotation||Math.abs(frame.width/frame.height-prior.aspect)>.015)return false;
@@ -1568,6 +1592,8 @@ function trackingUI(){
     function confirmCrop(automatic=false){
       if(!live()||!crop)return false;
       automatic=automatic===true;
+      // Save an intentional board-area confirmation, not a transient preview.
+      if(!automatic)savePerspective();
       const previousFrame=frame,previousCrop={...crop};
       capture={rectified:autoRectified,markerOrder,rawQuad,rawAspect:raw.width/raw.height,perspective:photoRotation,aspect:frame.width/frame.height,rect:{x:crop.x/frame.width,y:crop.y/frame.height,w:crop.w/frame.width,h:crop.h/frame.height}};
       const out=document.createElement('canvas'),landscape=crop.w>crop.h;
@@ -1670,7 +1696,14 @@ function trackingUI(){
     }
     function orientedThumbnail(source){
       let small=thumbnail(source);
-      for(let i=0;i<photoRotation;i++)small=rotatedPhoto(small);
+      // The live preview is a raw camera image, not the rectified tag view.
+      // Match the selected tagged orientation when its source transform is known.
+      let turns=orientationMode==='raw'?photoRotation:preferredPerspective('raw');
+      if(orientationMode==='tagged'&&rawQuad){
+        const dx=(rawQuad[1].x-rawQuad[0].x)*raw.width,dy=(rawQuad[1].y-rawQuad[0].y)*raw.height;
+        turns=(photoRotation-Math.round(Math.atan2(dy,dx)/(Math.PI/2))+4)%4;
+      }
+      for(let i=0;i<turns;i++)small=rotatedPhoto(small);
       return small;
     }
     function showCapturePreview(small){

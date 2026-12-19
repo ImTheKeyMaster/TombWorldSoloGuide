@@ -665,15 +665,19 @@ with sync_playwright() as p:
                     ctx.fillStyle=white?'#f5f5f5':'#969696';ctx.fillRect(x-24+c*6,y-24+r*6,6,6);
                 }
             });
-            const dest=document.createElement('canvas');dest.width=angle?src.height:src.width;dest.height=angle?src.width:src.height;
-            const d=dest.getContext('2d');if(angle){d.translate(src.height,0);d.rotate(Math.PI/2);}d.drawImage(src,0,0);
+            const dest=document.createElement('canvas');dest.width=angle===90?src.height:src.width;dest.height=angle===90?src.width:src.height;
+            const d=dest.getContext('2d');
+            if(angle===90){d.translate(src.height,0);d.rotate(Math.PI/2);}
+            if(angle===180){d.translate(src.width,src.height);d.rotate(Math.PI);}
+            d.drawImage(src,0,0);
             window.cameraFrame=Uint8Array.from(atob(dest.toDataURL().split(',')[1]),c=>c.charCodeAt(0));
         };
-        tagFixture([2,0,1,3]);reconConfig={...reconConfig,defaultPerspective:undefined,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
+        tagFixture([0,3,1,2],180);reconConfig={...reconConfig,defaultPerspective:undefined,token:{},setup:true,models:[],missionNumber:null,actorKey:null,complete:()=>window.tagsConfirmed=true};
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""")
     page.get_by_text('Confirm Board Area',exact=True).wait_for()
-    # The default is already flipped 180 degrees; it must match the old manually flipped view.
+    # The opposite-side camera is upside down, but tag 0 is already the far-left
+    # corner after rectification. Applying another 180° would invert the board.
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
     page.get_by_text('Confirm Board Area',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
@@ -686,18 +690,18 @@ with sync_playwright() as p:
     page.locator('.rt-check input').check()
     page.get_by_text('Finish Recon Setup',exact=True).click()
     assert page.evaluate("window.tagsConfirmed")
-    page.evaluate("tagFixture([2,0,1,3],90);reconConfig={...reconConfig,setup:false};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.evaluate("tagFixture([0,3,1,2],90);reconConfig={...reconConfig,setup:false};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert page.evaluate("document.querySelector('canvas').width===600&&document.querySelector('canvas').height===440")
     # Missing tags in a combat scan must retain the prior perspective transform,
     # rather than sending the player back through setup.
-    page.evaluate("tagFixture([null,0,1,3],90);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,complete:snapshot=>window.taggedMeasurement=snapshot})")
+    page.evaluate("tagFixture([null,3,1,2],90);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,complete:snapshot=>window.taggedMeasurement=snapshot})")
     page.wait_for_function("window.taggedMeasurement!==undefined")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert page.get_by_text('Lock Connected Walls',exact=True).count()==0
     # An incompatible scan must fall back to manual range checks, not setup.
-    page.evaluate("tagFixture([null,0,1,3]);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,manual:()=>window.manualRange=true})")
+    page.evaluate("tagFixture([null,3,1,2]);TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,manual:()=>window.manualRange=true})")
     page.wait_for_function("document.querySelector('.rt-status').textContent.includes('could not be reliably aligned')")
     assert page.get_by_text('Confirm Board Area',exact=True).count()==0
     assert page.get_by_text('Recalibrate Camera',exact=True).count()==0
@@ -742,6 +746,56 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('.rt-camera-state').textContent.includes('tracked')")
     assert page.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
     assert not errors,errors
+    # Use a real HTTPS origin so localStorage survives full document reloads.
+    # Reproduce the user's opposite-side camera and far-left tag 0 / far-right
+    # tag 3 arrangement. A tagged view must not receive a second flip.
+    orientation=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
+    orientation.on("pageerror",lambda e: errors.append(str(e)))
+    orientation.route("https://orientation.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="on"><body><div id="host"></div></body></html>'))
+    orientation.goto("https://orientation.test/")
+    fixture=page.evaluate("tagFixture.toString()")
+    def orientation_capture(ids,reload=False):
+        if reload:orientation.reload()
+        for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:orientation.add_style_tag(path=str(ROOT/f))
+        orientation.add_script_tag(path=str(ROOT/"camera-feed.js"))
+        orientation.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+        orientation.evaluate("()=>{window.tagFixture="+fixture+";}")
+        orientation.evaluate("""ids=>{
+            tagFixture(ids,180);
+            window.fetch=async()=>new Response(cameraFrame,{headers:{'Content-Type':'image/png'}});
+            const config={token:{},turn:1,scanKey:'1',activated:[],ready:[],models:[],setup:true,valid:()=>true,actionOrder:()=>[],complete:()=>{}};
+            TombWorldReconTracking.open(document.querySelector('#host'),config);
+        }""",ids)
+        orientation.get_by_text('Confirm Board Area',exact=True).wait_for()
+        assert orientation.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    def confirm_orientation(flipped=False):
+        orientation.get_by_text('Confirm Board Area',exact=True).tap()
+        orientation.get_by_text('Confirm Operative Positions',exact=True).wait_for()
+        assert orientation.evaluate("""flipped=>{
+            const c=document.querySelector('canvas'),ctx=c.getContext('2d');
+            const a=ctx.getImageData(c.width*.2,c.height*.2,1,1).data[0];
+            const b=ctx.getImageData(c.width*.8,c.height*.8,1,1).data[0];
+            return flipped?b>130&&a<100:a>130&&b<100;
+        }""",flipped),"Board orientation must match the confirmed viewpoint"
+    tags=[0,3,1,2]
+    orientation_capture(tags)
+    confirm_orientation()
+    orientation_capture(tags,reload=True)
+    # Manually change the perspective and confirm it; reopening must remember it.
+    orientation.get_by_text('Flip Perspective 180°',exact=True).tap()
+    confirm_orientation(flipped=True)
+    orientation_capture(tags,reload=True)
+    confirm_orientation(flipped=True)
+    # Raw camera rotation stays 180° independently of the tag preference.
+    orientation_capture([None]*4,reload=True)
+    confirm_orientation()
+    orientation_capture(tags,reload=True)
+    orientation.get_by_text('Flip Perspective 180°',exact=True).tap()
+    confirm_orientation()
+    orientation_capture(tags,reload=True)
+    confirm_orientation()
+    assert orientation.evaluate("JSON.parse(localStorage.getItem('tombWorldSolo.reconPerspective.v1')).tagged===0&&JSON.parse(localStorage.getItem('tombWorldSolo.reconPerspective.v1')).raw===2")
+    orientation.close()
     # Bright frame / dark interior can look like board edges, but not valid
     # AprilTags. The capture must retain all pixels and allow manual framing.
     page.evaluate("""() => {
