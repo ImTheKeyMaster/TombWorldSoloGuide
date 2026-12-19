@@ -496,6 +496,16 @@ with sync_playwright() as p:
     assert page.get_by_text("Move Complete",exact=True).is_enabled()
     assert page.get_by_text("Review Mission Layout",exact=True).count()==0
     assert page.evaluate("['1 ACTING NPO','2 MOVE HERE'].every(label=>overlayLabels.includes(label))")
+    # Strategic goals must not put unlabeled amber circles on the current
+    # move. The amber highlight is retained for explicit position review.
+    def has_amber_ring():
+        return page.evaluate("""()=>{
+            const c=document.querySelector('.recon-frame canvas'),p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+            for(let i=0;i<p.length;i+=4)if(p[i]===240&&p[i+1]===198&&p[i+2]===106)return true;
+            return false;
+        }""")
+    assert not has_amber_ring()
+    assert 'Amber:' not in page.locator('.rt-tactical-details').text_content()
     # Move the actual model to a location different from the planned endpoint.
     def set_photo(x,y=100,turned=False):
         page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(x,y,turned=turned)).decode())
@@ -507,6 +517,7 @@ with sync_playwright() as p:
     review.wait_for()
     assert page.evaluate("window.accepted===null"), 'Movement must wait for position confirmation'
     assert page.locator('.rt-recommendation').get_by_text('Warrior · New Position',exact=True).is_visible()
+    assert has_amber_ring(), 'The detected moved miniature should remain highlighted during review'
     assert page.evaluate("captureCount")==count+1, 'A completed move should take one fresh photo'
     assert page.get_by_text('Use This Photo',exact=True).is_hidden()
     assert page.locator('.rt-identify').is_hidden()

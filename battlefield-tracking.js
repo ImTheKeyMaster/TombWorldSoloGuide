@@ -1050,7 +1050,7 @@ function trackingUI(){
     if(plan){
       const origin=positions[plan.actor];
       if(origin){
-        const green='#76f5a8',red='#ff7f83',amber='#f0c66a',labels=[],marks=[];
+        const green='#76f5a8',red='#ff7f83',labels=[],marks=[];
         let marker=1;
         const tag=(p,text,color,radius=13)=>{
           ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='left';ctx.textBaseline='middle';
@@ -1082,8 +1082,6 @@ function trackingUI(){
               marks.push([t,(marker++)+' '+(charge?'CHARGE TARGET':future?'POTENTIAL TARGET':attack?'ATTACK TARGET':'POTENTIAL TARGET'),red]);
             }
           }
-          if(p.hatchway)ring(p.hatchway,amber,9,true);
-          if(!t&&!nextPlan){const goal=positions[p.goalTarget]||p.goal;if(goal)ring(goal,amber,Math.max(12,goal.r||10),true);}
           return d||start;
         }
         ring(origin,green,Math.max(12,origin.r||10),projected);
@@ -1500,7 +1498,7 @@ function trackingUI(){
             (remaining&&!next?'<p>Remaining AP will be assessed after this action is resolved.</p>':'')+
             (plan.followUp&&!nextPlan?'<p>Potential follow-up: '+esc(plan.followUp)+'</p>':'')+
             (config.completedActions?.length?'<p>Completed: '+esc(config.completedActions.join(', '))+'</p>':'')+
-            '<small>Green: movement (dashed for next action). Red: attack target. Amber: future goal or hatchway. Follow the numbered markers in order.</small>';
+            '<small>Green: movement (dashed for next action). Red: attack target. Follow the numbered markers in order.</small>';
           const skipped=plan.skipped||[];
           if(skipped.length){
             const note=document.createElement('p');note.textContent='Higher-priority routes not found: '+skipped.map(s=>s.action+' ('+s.reason+')').join('; ');explanations.append(note);
