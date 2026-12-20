@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.34
+# Tomb World Battle Guide v10.2.35
+
+## v10.2.35
+
+- Battlefield Recon distinguishes hatchways from breach points, opens useful hatchways for 1 AP, and saves individual terrain states. Confirmed player terrain actions identify a uniquely reachable mapped feature; ambiguous changes remain reviewable. NPOs route through open breaches but do not perform Breach. Teleport routing considers guard positions, empty-pad arrivals and useful pad approaches.
 
 ## v10.2.34
 
