@@ -94,6 +94,8 @@ def test_reinforcement_placement_bindings_work_with_zero_or_multiple_rows():
       const assert=require('node:assert/strict');
       let elements=[];
       let confirmations=[];
+      const state={{}};
+      const reconReinforcementReview={{token:state,reviewed:new Set(['n:npo-1','n:npo-2'])}};
       const $$=()=>elements;
       const confirmReinforcementPlacement=(id,confirmed)=>confirmations.push([id,confirmed]);
       // A saved game without pending reinforcements previously crashed on startup.
@@ -110,4 +112,5 @@ def test_reinforcement_placement_bindings_work_with_zero_or_multiple_rows():
       elements[0].onChange();
       elements[1].onChange();
       assert.deepEqual(confirmations,[['npo-1',true],['npo-2',false]]);
+      assert.deepEqual([...reconReinforcementReview.reviewed],['n:npo-1']);
     """)
