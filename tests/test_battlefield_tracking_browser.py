@@ -616,6 +616,16 @@ with sync_playwright() as p:
     review.tap()
     page.wait_for_function("window.pixelMove!==undefined")
     assert page.evaluate("Math.abs(pixelMove['p:b'].x-(220-18)/264*30)<0.4"),page.evaluate('pixelMove')
+    # Short overlapping moves of a low-rim-contrast miniature should also
+    # produce a suggested marker, not another identity-selection workflow.
+    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,224,player_pixel_only=True)).decode())
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.shortPixelMove=snapshot})")
+    review.wait_for()
+    assert page.locator('.rt-identify').is_hidden()
+    assert page.evaluate("window.shortPixelMove===undefined")
+    review.tap()
+    page.wait_for_function("window.shortPixelMove!==undefined")
+    assert page.evaluate("Math.abs(shortPixelMove['p:b'].x-(224-18)/264*30)<0.4"),page.evaluate('shortPixelMove')
     # No detectable movement must ask for correction instead of inventing a new position.
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
     page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")

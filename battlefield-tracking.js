@@ -88,29 +88,72 @@ function trackingCore(){
   }
   // Use the previous photograph, not just activation bookkeeping: a model
   // can move during a reaction or an event, and a rotated base can look different.
-  function motionMap(before,data,w,h,local=false,chromatic=false){
+  function motionMap(before,data,w,h,local=false,chromatic=false,adaptive=false){
     if(!before||before.length!==data.length)return null;
-    const offsets=[];
+    const offsets=[],gains=[],sampleStep=adaptive?Math.max(19,Math.ceil(w*h/20000)):19;
+    const percentile=(values,p)=>values[Math.floor((values.length-1)*p)];
     for(let c=0;c<3;c++){
-      const samples=[];for(let i=c;i<data.length;i+=4*19)samples.push(data[i]-before[i]);
-      samples.sort((a,b)=>a-b);offsets.push(samples[Math.floor(samples.length/2)]);
+      let gain=1;
+      if(adaptive){
+        const a=[],b=[];for(let i=c;i<data.length;i+=4*sampleStep){a.push(before[i]);b.push(data[i]);}
+        a.sort((x,y)=>x-y);b.sort((x,y)=>x-y);
+        const ar=percentile(a,.8)-percentile(a,.2),br=percentile(b,.8)-percentile(b,.2);
+        if(ar>=20&&br>=20)gain=bounded(br/ar,.8,1.25);
+      }
+      const samples=[];for(let i=c;i<data.length;i+=4*sampleStep)samples.push(data[i]-before[i]*gain);
+      samples.sort((a,b)=>a-b);offsets.push(samples[Math.floor(samples.length/2)]);gains.push(gain);
+    }
+    const difference=adaptive?(i,j)=>Math.max(
+      Math.abs(data[i]-bounded(before[j]*gains[0]+offsets[0],0,255)),
+      Math.abs(data[i+1]-bounded(before[j+1]*gains[1]+offsets[1],0,255)),
+      Math.abs(data[i+2]-bounded(before[j+2]*gains[2]+offsets[2],0,255))
+    ):(i,j)=>{
+      const a=Math.abs(data[i]-before[j]-offsets[0]),b=Math.abs(data[i+1]-before[j+1]-offsets[1]),c=Math.abs(data[i+2]-before[j+2]-offsets[2]);
+      return chromatic?Math.max(a,b,c):(a+b+c)/3;
+    };
+    let threshold=chromatic?22:local?15:24,shiftX=0,shiftY=0;
+    if(adaptive){
+      // Small calibration/camera jitter moves the entire photograph, not a
+      // single miniature. Register the before image against the stationary
+      // board before looking for weak changes. Ignore large local outliers.
+      const limit=Math.max(1,Math.min(3,Math.round(Math.max(w,h)/600))),spacing=Math.max(5,Math.round(Math.sqrt(w*h/2500)));
+      const registration=(dx,dy)=>{
+        let sum=0,count=0;
+        for(let y=limit;y<h-limit;y+=spacing)for(let x=limit;x<w-limit;x+=spacing){
+          sum+=Math.min(30,difference((y*w+x)*4,((y+dy)*w+x+dx)*4));count++;
+        }
+        return sum/Math.max(1,count);
+      };
+      const zero=registration(0,0);let best=zero;
+      if(zero>1){
+        for(let dy=-limit;dy<=limit;dy++)for(let dx=-limit;dx<=limit;dx++){
+          if(!dx&&!dy)continue;
+          const score=registration(dx,dy);
+          if(score<best){best=score;shiftX=dx;shiftY=dy;}
+        }
+        if(zero-best<Math.max(.5,zero*.18))shiftX=shiftY=0;
+      }
+      const noise=[];
+      for(let i=0;i<data.length;i+=4*sampleStep){
+        const x=i/4%w+shiftX,y=Math.floor(i/4/w)+shiftY;
+        if(x>=0&&x<w&&y>=0&&y<h)noise.push(difference(i,(y*w+x)*4));
+      }
+      noise.sort((a,b)=>a-b);threshold=Math.max(6,percentile(noise,.85)*1.35+4);
     }
     const stride=w+1,integral=new Uint32Array(stride*(h+1));
     for(let y=0;y<h;y++){
       let row=0;
       for(let x=0;x<w;x++){
-        const i=(y*w+x)*4;
-        const difference=j=>{
-          const a=Math.abs(data[i]-before[j]-offsets[0]),b=Math.abs(data[i+1]-before[j+1]-offsets[1]),c=Math.abs(data[i+2]-before[j+2]-offsets[2]);
-          return chromatic?Math.max(a,b,c):(a+b+c)/3;
-        };
-        let delta=difference(i);
+        const i=(y*w+x)*4,xx=x+shiftX,yy=y+shiftY;
+        if(xx<0||xx>=w||yy<0||yy>=h){integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;continue;}
+        const j=(yy*w+xx)*4,direct=difference(i,j);let delta=direct;
         // Ignore a one-pixel mismatch along printed tile and wall edges. A
         // moved base changes an area, not just the edge of a stationary tile.
-        if(local&&delta>15){for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-          if(x+dx>=0&&x+dx<w&&y+dy>=0&&y+dy<h)delta=Math.min(delta,difference(i+(dy*w+dx)*4));
+        if(local&&delta>(adaptive?threshold:15)){for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          if(xx+dx>=0&&xx+dx<w&&yy+dy>=0&&yy+dy<h)delta=Math.min(delta,difference(i,j+(dy*w+dx)*4));
         }}
-        row+=delta>(chromatic?22:local?15:24)?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
+        if(adaptive)delta=.4*direct+.6*delta;
+        row+=delta>threshold?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
       }
     }
     return (p,r)=>{
@@ -143,11 +186,11 @@ function trackingCore(){
   // Compare actual camera pixels before downsampling. A metallic/red detail
   // can change a channel substantially while its averaged luminance barely
   // changes. Only use matching native rasters, never interpolated evidence.
-  function nativeMotion(detail,w,h){
+  function nativeMotion(detail,w,h,adaptive=false){
     const a=detail?.previous,b=detail?.current;
     if(!a||!b||a.data?.length!==a.width*a.height*4||b.data?.length!==b.width*b.height*4||a.width!==b.width||a.height!==b.height||a.width<=w||a.height<=h||
       Math.abs(a.width/w-a.height/h)>.02)return null;
-    const motion=motionMap(a.data,b.data,b.width,b.height,true,true);
+    const motion=motionMap(a.data,b.data,b.width,b.height,true,true,adaptive);
     return motion?(p,r)=>motion({x:p.x*b.width/w,y:p.y*b.height/h},r*b.width/w):null;
   }
   // If the base rim blends into the tabletop, use the spatial extent of the
@@ -198,6 +241,74 @@ function trackingCore(){
     // threshold or falling back to a different raster.
     const coarse=pixelDestination(motionMap(before,data,w,h,true,true),board,prior,r,claimed,blocked);
     return coarse||pixelDestination(nativeMotion(detail,w,h),board,prior,r,claimed,blocked);
+  }
+  // Recovery for weak, fragmented or overlapping before/after changes.
+  // This uses the footprint of the difference, not a miniature template.
+  function recoverPixelMotion(motion,board,prior,r,claimed,blocked){
+    if(!motion||motion(prior,r)<.035)return null;
+    const step=Math.max(1,Math.round(r/8)),cols=Math.ceil((board.x1-board.x0)/step),rows=Math.ceil((board.y1-board.y0)/step);
+    const weights=new Float32Array(cols*rows),visited=new Uint8Array(cols*rows),clusters=[];
+    const point=i=>({x:board.x0+(i%cols+.5)*step,y:board.y0+(Math.floor(i/cols)+.5)*step});
+    const legal=p=>p.x>=board.x0+r&&p.x<=board.x1-r&&p.y>=board.y0+r&&p.y<=board.y1-r&&
+      !claimed.some(c=>dist(c,p)<(c.r+r)*.85)&&!blocked(p,r);
+    // Join nearby pieces of a single change even when the base and a weapon
+    // are separated by unchanged floor-coloured pixels. Do not join across
+    // an entire base diameter.
+    const link=Math.max(1,Math.min(3,Math.ceil(r*.23/step)));
+    for(let i=0;i<weights.length;i++){
+      const p=point(i);
+      if(claimed.some(c=>dist(p,c)<c.r*1.2))continue;
+      const change=motion(p,step*.65);if(change>=.20)weights[i]=Math.min(1,change+.2);
+    }
+    for(let i=0;i<weights.length;i++){
+      if(!weights[i]||visited[i])continue;
+      const queue=[i];visited[i]=1;
+      let mass=0,sx=0,sy=0,minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,nearOld=false;
+      for(let k=0;k<queue.length;k++){
+        const index=queue[k],p=point(index),weight=weights[index];
+        mass+=weight;sx+=p.x*weight;sy+=p.y*weight;
+        minX=Math.min(minX,p.x);minY=Math.min(minY,p.y);maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);
+        if(dist(prior,p)<r*1.05)nearOld=true;
+        const x=index%cols,y=Math.floor(index/cols);
+        for(let dy=-link;dy<=link;dy++)for(let dx=-link;dx<=link;dx++){
+          const xx=x+dx,yy=y+dy,n=yy*cols+xx;
+          if(xx>=0&&xx<cols&&yy>=0&&yy<rows&&weights[n]&&!visited[n]){visited[n]=1;queue.push(n);}
+        }
+      }
+      const center={x:sx/mass,y:sy/mass},width=maxX-minX+step,height=maxY-minY+step,area=mass*step*step;
+      if(area>=Math.PI*r*r*.045)clusters.push({center,width,height,area,queue,nearOld});
+    }
+    const compact=c=>c.area>=Math.PI*r*r*.12&&c.area<=Math.PI*r*r*2.8&&Math.min(c.width,c.height)>=r*.45&&
+      Math.max(c.width,c.height)<=r*3.25&&Math.max(c.width,c.height)<=Math.min(c.width,c.height)*3;
+    const distant=clusters.filter(c=>!c.nearOld&&compact(c)&&legal(c.center)&&dist(c.center,prior)>r*1.25&&
+      motion(c.center,r)>=.065&&motion(c.center,r)-motion(c.center,r*1.8)>=.025);
+    if(distant.length>1)return {ambiguous:true};
+    // Overlapping old/new bases share one change footprint. For a translated
+    // footprint, its change centroid lies midway between the two positions.
+    // Require real departure and arrival evidence on opposite sides before
+    // proposing the reflection of the old centre across that centroid.
+    const related=clusters.filter(c=>c.nearOld||dist(c.center,prior)<r*1.65);
+    let mass=0,sx=0,sy=0,short=null;
+    const cells=related.flatMap(c=>c.queue);
+    if(cells.length&&related.every(c=>c.width<=r*4&&c.height<=r*4)){
+      for(const i of cells){const p=point(i),v=weights[i];mass+=v;sx+=p.x*v;sy+=p.y*v;}
+      const p={x:2*sx/mass-prior.x,y:2*sy/mass-prior.y},d=dist(p,prior);
+      if(d>=Math.max(2,r*.25)&&d<=r*2.15&&legal(p)&&mass*step*step>=Math.PI*r*r*.13&&mass*step*step<=Math.PI*r*r*3){
+        const ux=(p.x-prior.x)/d,uy=(p.y-prior.y)/d;
+        let departed=0,arrived=0,outside=0;
+        for(const i of cells){const q=point(i),dx=q.x-prior.x,dy=q.y-prior.y,v=weights[i]*step*step;
+          const along=dx*ux+dy*uy,across=Math.abs(dx*uy-dy*ux);
+          if(across>r*.95||along < -r*1.3||along>d+r*1.3){outside+=v;continue;}
+          if(along < -r*.30)departed+=v;
+          if(along > Math.max(r*.65,d+r*.22))arrived+=v;
+        }
+        const minimum=Math.PI*r*r*.025;
+        if(departed>=minimum&&arrived>=minimum&&Math.min(departed,arrived)>=Math.max(departed,arrived)*.16&&outside<mass*step*step*.25)short=p;
+      }
+    }
+    if(distant.length&&short&&dist(distant[0].center,short)>r)return {ambiguous:true};
+    const position=distant[0]?.center||short;
+    return position?{position}:null;
   }
   // With one known mover, the old appearance is not its identity. Rotation,
   // lighting and a different printed tile change the appearance template.
@@ -279,8 +390,18 @@ function trackingCore(){
         // difference between the two photographs can identify its destination.
         const r=Math.max(5,radius),change=pixelMove(before,data,w,h,board,prior,r,claimed,blocked,detail);
         if(change?.ambiguous){results[m.key]=null;continue;}
-        const p=change?.position;
-        if(p){results[m.key]={...p,r,template:patch(data,w,h,p,r)};claimed.push(results[m.key]);continue;}
+        let p=change?.position;
+        if(!p){
+          const recovered=recoverPixelMotion(motionMap(before,data,w,h,true,true,true),board,prior,r,claimed,blocked)||
+            recoverPixelMotion(nativeMotion(detail,w,h,true),board,prior,r,claimed,blocked);
+          if(recovered?.ambiguous){results[m.key]=null;continue;}
+          p=recovered?.position;
+          if(p){
+            const snapping=snapCore(),fit=snapping.snapDetail(detail?.current,w,h,p,r)||snapping.snap(data,w,h,p,r);
+            if(fit&&dist(fit,p)<=r*.35&&dist(fit,prior)>=Math.max(2,r*.25)&&!blocked(fit,r)&&!claimed.some(c=>dist(c,fit)<(c.r+r)*.85))p=fit;
+          }
+        }
+        if(p){results[m.key]={x:p.x,y:p.y,r,template:patch(data,w,h,p,r)};claimed.push(results[m.key]);continue;}
       }
       if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
@@ -290,7 +411,8 @@ function trackingCore(){
       const finePrior=hasDetail?nativePatch(detail.previous,w,h,prior,radius,0,fineGrid):null;
       const fineTemplates=finePrior?(broad?rotatedTemplates(finePrior,fineGrid):[finePrior]):[];
       const eligible=p=>p.x>=board.x0+radius&&p.x<=board.x1-radius&&p.y>=board.y0+radius&&p.y<=board.y1-radius&&
-        !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius);
+        !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius)&&
+        (!onlyKey||dist(p,prior)>radius*1.3);
       function score(p,fast=false){
         const grid=fast?searchGrid:trackingGrid,variants=fast?fastTemplates:templates;
         const sample=patch(data,w,h,p,radius,0,grid);
@@ -1921,7 +2043,9 @@ function trackingUI(){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
         const key=movingKey();
-        const single=key&&s.mapped&&s.positions[key]&&models.every(m=>s.positions[m.key])?key:null;
+        // Terrain may need a separate review after a hatch changes. That
+        // does not remove an already identified moving miniature's identity.
+        const single=key&&s.positions[key]&&models.every(m=>s.positions[m.key])?key:null;
         let comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)));
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
