@@ -309,6 +309,48 @@ function trackingCore(){
     const reachable=doors.filter(d=>(d.kind||'hatch')===kind&&(kind!=='breach'||!d.open)&&featureInReach(board,position,base,d));
     return reachable.length===1?reachable[0]:null;
   }
+  // A rules check is deliberately three-valued: true, false, or uncertain.
+  // A centre-to-centre distance alone cannot establish Control Range through a wall.
+  function enemyControlRange({board,positions,models,walls=[],terrain=[],mapped=false,actorKey}){
+    const actor=models.find(m=>m.key===actorKey),enemies=models.filter(m=>m.side!==actor?.side);
+    if(!actor)return null;
+    if(!enemies.length)return false;
+    if(!board||!mapped)return null;
+    const snapshot=rangeSnapshot(board,positions,models),a=snapshot[actorKey];
+    if(!a)return null;
+    const barriers=walls.map(w=>w.map(p=>physical(p,board)));
+    const pads=terrain.filter(t=>t.kind==='teleport').map(t=>({...physical(t,board),r:t.r/(board.x1-board.x0)*board.width}));
+    const tolerance=.15;
+    // A continuous wall spanning both base projections separates every
+    // possible top-down sight line. Door ends and corner cases stay manual.
+    function separated(b,[p,q]){
+      const dx=q.x-p.x,dy=q.y-p.y,len=Math.hypot(dx,dy);
+      if(!len)return false;
+      const projection=u=>((u.x-p.x)*dx+(u.y-p.y)*dy)/len;
+      const side=u=>((u.x-p.x)*dy-(u.y-p.y)*dx)/len;
+      const sa=side(a),sb=side(b),pa=projection(a),pb=projection(b);
+      return sa*sb<0&&Math.abs(sa)>=a.r-tolerance&&Math.abs(sb)>=b.r-tolerance
+        &&Math.min(pa-a.r,pb-b.r)>tolerance&&Math.max(pa+a.r,pb+b.r)<len-tolerance;
+    }
+    let uncertain=false;
+    for(const enemy of enemies){
+      const b=snapshot[enemy.key];
+      if(!b){uncertain=true;continue;}
+      const edge=dist(a,b)-a.r-b.r;
+      if(edge<-.15){uncertain=true;continue;}
+      if(barriers.some(w=>separated(b,w)))continue;
+      // Pad-edge contact is a special Control Range rule. Leave the
+      // tolerance band around pad occupancy and contact to tabletop review.
+      const padContact=pads.some(t=>dist(a,t)+a.r<=t.r+.05&&Math.abs(dist(b,t)-t.r-b.r)<=.12
+        ||dist(b,t)+b.r<=t.r+.05&&Math.abs(dist(a,t)-t.r-a.r)<=.12);
+      const padPossible=pads.some(t=>dist(a,t)<=t.r+.15&&Math.abs(dist(b,t)-t.r-b.r)<=.28
+        ||dist(b,t)<=t.r+.15&&Math.abs(dist(a,t)-t.r-a.r)<=.28);
+      if(edge>1+tolerance&&!padPossible)continue;
+      if((edge<1-tolerance||padContact)&&!barriers.some(([p,q])=>segmentGap(a,b,p,q)<.12))return true;
+      uncertain=true;
+    }
+    return uncertain?null:false;
+  }
   function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1}){
     const report=(code,message,actor=null)=>{diagnostics.push({code,message,actor:actor?.key||null});return null;};
     if(!board)return report('board','The playable board has not been calibrated.');
@@ -577,7 +619,7 @@ function trackingCore(){
     if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
     return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature};
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1749,7 +1791,7 @@ function trackingUI(){
             // Range questions only need verified model coordinates. If a model
             // is uncertain, leave that individual distance to manual confirmation.
             // Preserve the prior full tracking baseline when any identity is missing.
-            if(missing.length){if(!comparison.terrainStable)s.mapped=false;config.complete(core.rangeSnapshot(board,positions,models));return true;}
+            if(missing.length){if(!comparison.terrainStable)s.mapped=false;completeMeasurement();return true;}
             assess();return true;
           }
           if(!missing.length&&(mapped||postMoveComparison)&&!config.setup){assess();return true;}
@@ -1761,6 +1803,11 @@ function trackingUI(){
       }
       if(automatic){frame=previousFrame;crop=previousCrop;board=null;capture=null;stage='crop';return false;}
       positions={};walls=[];objectives=[];mapped=false;selected='';openDoors=[...s.openDoors];terrainLocked=false;mapEdits={};refreshMap(true);stage=mapLayout?'terrain':'identify';update();return true;
+    }
+    function completeMeasurement(){
+      const snapshot=core.rangeSnapshot(board,positions,models);
+      const control=config.controlCheck?core.enemyControlRange({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped,actorKey:config.controlCheck}):null;
+      config.complete(snapshot,control);
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
@@ -1778,7 +1825,7 @@ function trackingUI(){
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
-      if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
+      if(config.setup||config.measure){completeMeasurement();return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.filter(d=>d.open||d.kind==='hatch').map(d=>d.id),mapFit,mapEdits);
       const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn};
       diagnostics=[];plan=core.plan({...input,diagnostics});nextPlan=null;
@@ -2103,13 +2150,21 @@ function trackingUI(){
     host.dataset.rtMounted='1';const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','Approved tactical movement or attack overlay');host.append(canvas);
     const {frame,positions,models,board,walls,objectives,plan}=preview;draw(canvas,frame,positions,models,board,walls,objectives,plan,false);
   }
+  function confirmedEnemyControlRange({token,turn,activationNumber,missionNumber,models,actorKey}){
+    const s=session;
+    if(!s||s.token!==token||s.turn!==turn||Number(s.scanKey?.split(':')[1])!==activationNumber||!s.mapped||!s.board||!s.mapFit)return null;
+    const layout=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
+    if(!layout)return null;
+    return core.enemyControlRange({board:s.board,positions:s.positions,models,walls:s.walls,terrain:layout.terrain,mapped:true,actorKey});
+  }
+  function invalidatePosition(token,key){if(session?.token===token)delete session.positions[key];}
   function recordTerrainAction(token,missionNumber,key,base,kind){
     const s=session;
     if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
     const layout=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
     if(!layout)return null;
     const door=core.inferTerrainFeature(s.board,s.positions[key],base,layout.doors,kind);
-    if(!door)return null;
+    if(!door){s.mapped=false;return null;}
     s.openDoors=door.open?s.openDoors.filter(id=>id!==door.id):[...s.openDoors,door.id];
     s.walls=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits).walls;
     s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),door.id])];
@@ -2117,7 +2172,7 @@ function trackingUI(){
   }
   function clearPreview(){preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction};
+  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

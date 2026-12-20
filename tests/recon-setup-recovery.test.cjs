@@ -64,5 +64,34 @@ function fixture({experimental=true,scan='ok',turn=0,playerTeamLoadStatus='loade
   assert.equal(unassigned.end(verdict),true);assert.equal(unassigned.end(verdict),false);
   assert.equal(unassigned.calls.begun,1);assert.equal(unassigned.calls.completed,0);
   const alreadyActive=endFixture({ctx:{actor:null}});assert.equal(alreadyActive.end(verdict),false);
+
+  const breachSource=block('  function checkBreachEnemyRange(', '  function renderBreachSarcophagusStep(');
+  const makeBreach=new Function('ctx',`with(ctx){${breachSource};return checkBreachEnemyRange;}`);
+  function breachFixture({experimental=true,known=null,enemies=true,scan=true}={}){
+    const context={operativeId:'p1',activationId:'2:5:player:p1',step:'enemy-control-range',remainingAp:2};
+    const state={phase:'firefight',turningPoint:2,activationNumber:4,missionActionContext:context};
+    const stage={playerOperativeId:'p1'},calls={scan:0,clear:0,save:0,render:0,toast:0};
+    const ctx={state,reconTrackingEnabled:()=>experimental,reconBreachChecks:new WeakMap(),
+      activeNpos:()=>enemies?[{id:'n1',type:'Warrior'}]:[],playerDefinition:()=>({baseSize:32}),npoDefinition:()=>({baseSize:32}),
+      mission:()=>({number:'04'}),missionActivationId:()=>context.activationId,
+      window:{TombWorldReconTracking:{confirmedEnemyControlRange:(input)=>{assert.equal(input.token,state);assert.equal(input.actorKey,'p:p1');assert.equal(input.activationNumber,4);assert.equal(input.models.length,2);return known;}}},
+      clearPendingBreach:()=>{calls.clear++;state.missionActionContext=null;},showToast:()=>calls.toast++,
+      save:()=>calls.save++,renderBreachSarcophagusStep:()=>calls.render++,
+      showReconTracking:(_a,_b,_c,measurement)=>{calls.scan++;calls.measurement=measurement;return scan;},recordReconLaunchError:()=>{}};
+    const fn=makeBreach(ctx);
+    return {state,context,calls,check:()=>fn(stage,context)};
+  }
+  let b=breachFixture({known:false});assert.equal(b.check(),true);assert.equal(b.context.step,'confirmation');assert.equal(b.context.enemyControlRangeSource,'recon');assert.equal(b.calls.scan,0);assert.equal(b.context.remainingAp,2);
+  b=breachFixture({known:true});assert.equal(b.check(),true);assert.equal(b.calls.clear,1);assert.equal(b.calls.toast,1);assert.equal(b.context.remainingAp,2);assert.equal(b.calls.scan,0);
+  b=breachFixture({enemies:false});assert.equal(b.check(),true);assert.equal(b.context.step,'confirmation');assert.equal(b.calls.scan,0);
+  b=breachFixture();assert.equal(b.check(),true);assert.equal(b.calls.measurement.controlCheck,'p:p1');b.calls.measurement.complete({},false);assert.equal(b.context.step,'confirmation');assert.equal(b.calls.render,1);
+  b=breachFixture();assert.equal(b.check(),true);b.calls.measurement.complete({},true);assert.equal(b.calls.clear,1);assert.equal(b.context.remainingAp,2);
+  for(const mode of ['manual','closed','complete']){
+    b=breachFixture();assert.equal(b.check(),true);b.calls.measurement[mode]({},null);assert.equal(b.context.step,'enemy-control-range');assert.equal(b.calls.render,1);assert.equal(b.check(),false);assert.equal(b.calls.scan,1);
+  }
+  b=breachFixture({scan:false});assert.equal(b.check(),false);assert.equal(b.check(),false);assert.equal(b.calls.scan,1);
+  b=breachFixture({experimental:false,known:false});assert.equal(b.check(),false);assert.equal(b.calls.scan,0);assert.equal(b.context.step,'enemy-control-range');
+  b=breachFixture();assert.equal(b.check(),true);b.state.activationNumber++;b.calls.measurement.complete({},false);assert.equal(b.calls.render,0);assert.equal(b.context.step,'enemy-control-range');
+  console.log('Camera Breach Sarcophagus automatic control-range and safe fallback checks passed.');
   console.log('Recon setup recovery and automatic activation completion regression checks passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

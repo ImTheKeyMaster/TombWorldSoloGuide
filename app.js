@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.36';
+  const APP_VERSION = '10.2.37';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5218,6 +5218,7 @@ document.addEventListener('touchend',function(e){
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
   function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
   let reconAutoAttempt=null,reconManualActivation=null,reconCombatMeasurement=null,reconPlayerScanAttempt=null;
+  const reconBreachChecks=new WeakMap();
   function reconActivationKey(){return state.turningPoint+':'+state.activationNumber;}
   function reconManualForActivation(){return reconManualActivation?.token===state&&reconManualActivation.key===reconActivationKey();}
   function reconUseManual(){
@@ -5255,11 +5256,15 @@ document.addEventListener('touchend',function(e){
     return reconCombatRange('player',stage.playerOperativeId,'player',stage.playerOperativeId,targetSide,targetId,inches,reconPlayerActionKey(stage,attackType));
   }
   function scanCompletedMovement(side,id,valid,complete){
-    if(!reconTrackingEnabled()||!canBuildPlayerRoster())return false;
+    const movingKey=(side==='player'?'p:':'n:')+id;
+    const invalidate=()=>window.TombWorldReconTracking?.invalidatePosition?.(state,movingKey);
+    if(!reconTrackingEnabled()||!canBuildPlayerRoster()){invalidate();return false;}
     let finished=false;
     const resume=()=>{if(finished||!valid())return;finished=true;complete();};
-    try{return Boolean(showReconTracking(null,false,false,{id,valid,movingKey:(side==='player'?'p:':'n:')+id,complete:resume,manual:resume}));}
-    catch(error){recordReconLaunchError(error);return false;}
+    try{
+      if(showReconTracking(null,false,false,{id,valid,movingKey,complete:resume,manual:()=>{invalidate();resume();}}))return true;
+    }catch(error){recordReconLaunchError(error);}
+    invalidate();return false;
   }
   function showReconTracking(actor=null,setup=false,reusePrevious=false,measurement=null){
     if(!reconTrackingEnabled())return;
@@ -5280,10 +5285,10 @@ document.addEventListener('touchend',function(e){
     const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&state.activationNumber===activationNumber&&modal.open&&(measurement?measurement.valid():setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
     const finishSetup=(captured=false)=>{if(!valid())return;reconSetupFinishedFor=state;if(captured){reconCaptureCompletedFor=state;reconLaunchError='';}closeModal();if(phase==='between')void startTurningPoint({skipRecon:true});else render();};
     let accepted=false;
-    showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
+    showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control)=>measurement?measurement.complete(snapshot,control):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -11606,6 +11611,28 @@ function showPlayerActivation(){
     save();renderBreachSarcophagusStep(stage);
   }
 
+  function checkBreachEnemyRange(stage,context){
+    if(!reconTrackingEnabled()||state.phase!=='firefight')return false;
+    const token=state,turn=state.turningPoint,activationNumber=state.activationNumber,id=context.operativeId,actorKey='p:'+id;
+    const valid=()=>state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&state.missionActionContext===context&&context.step==='enemy-control-range'&&context.activationId===missionActivationId('player',id);
+    const resolve=within=>{
+      if(!valid()||typeof within!=='boolean')return false;
+      if(within){clearPendingBreach(stage);showToast('Breach unavailable: operative is within NPO control range. No AP spent.');return true;}
+      context.enemyControlRangeConfirmed=true;context.enemyControlRangeSource='recon';context.step='confirmation';save();renderBreachSarcophagusStep(stage);return true;
+    };
+    const enemies=activeNpos();
+    if(!enemies.length)return resolve(false);
+    if(reconBreachChecks.has(context))return resolve(reconBreachChecks.get(context));
+    const models=[{key:actorKey,side:'player',base:Number(playerDefinition(id)?.baseSize)},...enemies.map(n=>({key:'n:'+n.id,side:'npo',base:Number(npoDefinition(n.type)?.baseSize)}))];
+    const known=window.TombWorldReconTracking.confirmedEnemyControlRange?.({token,turn,activationNumber,missionNumber:mission()?.number,models,actorKey});
+    if(typeof known==='boolean'){reconBreachChecks.set(context,known);return resolve(known);}
+    reconBreachChecks.set(context,null);
+    const resume=(_snapshot,within)=>{if(!valid())return;reconBreachChecks.set(context,typeof within==='boolean'?within:null);if(!resolve(within))renderBreachSarcophagusStep(stage);};
+    try{if(showReconTracking(null,false,false,{id,valid,controlCheck:actorKey,complete:resume,manual:()=>resume(null,null),closed:()=>resume(null,null)}))return true;}
+    catch(error){recordReconLaunchError(error);}
+    return false;
+  }
+
   function renderBreachSarcophagusStep(stage){
     const context=state.missionActionContext;
     if(!context||context.missionId!==state.missionId||context.actionId!=='breachSarcophagus')return stage.sequential?cancelCurrentHumanPlayerAction():showPlayerActivation(stage);
@@ -11621,15 +11648,16 @@ function showPlayerActivation(){
       return;
     }
     if(context.step==='enemy-control-range'){
+      if(checkBreachEnemyRange(stage,context))return;
       showModal('Breach Sarcophagus',`<h3 id="breachEnemyQuestion">Is this operative outside the control range of every NPO?</h3><p>An operative cannot perform Breach while it is within an enemy operative’s control range.</p><div class="wizard-actions"><button class="btn ghost" id="breachEnemyNo">No</button><button class="btn primary" id="breachEnemyYes">Yes</button></div><div class="wizard-actions breach-navigation"><button class="btn ghost" id="breachBackToControl" aria-label="Back to the sarcophagus control-range question">Back</button></div>`,undefined,'breach-enemy-range');
       $('#breachEnemyNo').onclick=()=>clearPendingBreach(stage);
-      $('#breachEnemyYes').onclick=()=>{context.enemyControlRangeConfirmed=true;context.step='confirmation';save();renderBreachSarcophagusStep(stage);};
+      $('#breachEnemyYes').onclick=()=>{context.enemyControlRangeConfirmed=true;context.enemyControlRangeSource='manual';context.step='confirmation';save();renderBreachSarcophagusStep(stage);};
       $('#breachBackToControl').onclick=()=>{context.enemyControlRangeConfirmed=null;context.step='control-range';save();renderBreachSarcophagusStep(stage);};
       return;
     }
     const total=Number(objectiveEngine?.getObjectiveValue('destructionPoints')||state.missionState?.destruction||0);
-    showModal('Breach Sarcophagus',`<div class="summary-box"><strong>${escapeHtml(playerName(context.operativeId))}</strong><br>AP available: ${context.remainingAp}<br>Breach AP cost: ${context.apCost}<br>Destruction Points: ${total} / 20</div><p>Spend ${context.apCost} AP. The Guide automatically rolls 2D6 and adds the total to the sarcophagus’s Destruction Points.</p><div class="wizard-actions breach-navigation"><button class="btn primary" id="performBreach">Perform Breach</button></div><div class="wizard-actions breach-navigation"><button class="btn ghost" id="breachBackToEnemy" aria-label="Back to the enemy control-range question">Back</button></div>`,undefined,'breach-confirmation');
-    $('#breachBackToEnemy').onclick=()=>{context.enemyControlRangeConfirmed=null;context.step='enemy-control-range';save();renderBreachSarcophagusStep(stage);};
+    showModal('Breach Sarcophagus',`<div class="summary-box"><strong>${escapeHtml(playerName(context.operativeId))}</strong><br>AP available: ${context.remainingAp}<br>Breach AP cost: ${context.apCost}<br>Destruction Points: ${total} / 20${context.enemyControlRangeSource==='recon'?'<br>Camera: outside NPO control range':''}</div><p>Spend ${context.apCost} AP. The Guide automatically rolls 2D6 and adds the total to the sarcophagus’s Destruction Points.</p><div class="wizard-actions breach-navigation"><button class="btn primary" id="performBreach">Perform Breach</button></div><div class="wizard-actions breach-navigation"><button class="btn ghost" id="breachBackToEnemy" aria-label="Back to the previous Breach question">Back</button></div>`,undefined,'breach-confirmation');
+    $('#breachBackToEnemy').onclick=()=>{const automated=context.enemyControlRangeSource==='recon';context.enemyControlRangeConfirmed=null;context.enemyControlRangeSource=null;context.step=automated?'control-range':'enemy-control-range';if(automated)context.controlRangeConfirmed=null;save();renderBreachSarcophagusStep(stage);};
     $('#performBreach').onclick=()=>performBreachSarcophagus(stage);
   }
 
