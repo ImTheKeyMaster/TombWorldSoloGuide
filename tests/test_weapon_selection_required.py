@@ -58,7 +58,7 @@ function run(value, targetId='scarab') {
         projectedNpoWounds:()=>10,
         selectedPlayerWeaponIndex:select,
         weaponSelect:{value,tagName:'SELECT',focus:()=>record.focusCount++},
-        weapons,stage:{playerOperativeId:'sharpshooter'},attackType:'shoot',
+        weapons,stage:{playerOperativeId:'sharpshooter'},attackType:'shoot',useTargetMap:false,fallbackRangeCheck:false,
         renderChoices:()=>record.choiceRenders++,
         showToast:msg=>record.toasts.push(msg),
         playerWeaponProfile:()=>{record.profileCalls++;return {weaponId:'good'};}

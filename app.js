@@ -9115,7 +9115,8 @@ function showPlayerActivation(){
           ? `This ${secondShoot?'second ':''}Shoot with ${weapon.name} requires ${requiredAp} AP; only ${remainingAp} AP ${remainingAp===1?'remains':'remain'}. Cancel and choose another action.`
           : '';
       }
-      $('#openCombatResolution').disabled=!target||!weapon||insufficientAp||(useTargetMap&&(selectedAssessment?.status==='out'||selectedAssessment?.status==='uncertain'&&!$('#reconTargetVerified').checked))||(fallbackRangeCheck&&(fallbackRange===false||fallbackRange===null&&!$('#reconFallbackVerified').checked));
+      $('#openCombatResolution').disabled=!target||!weapon||insufficientAp;
+      if(useTargetMap&&(selectedAssessment?.status==='out'||selectedAssessment?.status==='uncertain'&&!$('#reconTargetVerified').checked)||fallbackRangeCheck&&(fallbackRange===false||fallbackRange===null&&!$('#reconFallbackVerified').checked))$('#openCombatResolution').disabled=true;
     };
     targetSelect.addEventListener('change',renderChoices);
     if(useExperimentalTargetRail&&!useTargetMap){
