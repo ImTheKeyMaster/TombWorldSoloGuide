@@ -2414,6 +2414,10 @@ html[data-ui="tomb"] .player-combat-target-item .experimental-roster-name{
   width:100%;min-height:2.1em;margin:3px 0 1px;line-height:1.05;
   -webkit-box-orient:vertical;-webkit-line-clamp:2
 }
+
+html[data-ui="tomb"] .player-combat-target-number{display:block;color:inherit;font-size:.85rem;line-height:1.15;font-weight:850;text-align:center;margin:3px 0}
+html[data-ui="tomb"] .player-combat-target-item.selected .player-combat-target-number{color:var(--green)}
+html[data-ui="tomb"] .player-combat-target-rail .player-combat-target-item:has(.player-combat-target-number){min-height:166px}
 html[data-ui="tomb"] .player-combat-target-wounds{
   display:block;margin-top:auto;text-align:center;white-space:nowrap;
   color:#a9c3b4;font-size:.68rem;font-weight:850
