@@ -25,6 +25,27 @@ setSource('http://10.10.10.1/stream');assert.equal(getSource(),'http://10.10.10.
   const failure=native.frame();const failedId=native.takeNativeRequest();native.finishNativeRequest(failedId,null,'Camera unreachable');await assert.rejects(failure,/Camera unreachable/);
   const controller=new AbortController(),aborted=native.frame(controller.signal);const abortedId=native.takeNativeRequest();controller.abort();await assert.rejects(aborted,/cancelled/);assert.equal(native.finishNativeRequest(abortedId,'/9j/2Q==',null),false);
   const invalid=native.frame();native.finishNativeRequest(native.takeNativeRequest(),'not-a-jpeg',null);await assert.rejects(invalid,/Invalid or oversized/);
+  // The disclosure must remain under manual control in every camera mode.
+  for(const [search,stored] of [
+    ['?camera=scriptable',{}],['',{}],['',{'tomb-world-camera-feed':'http://10.10.10.1/live.jpg'}],
+    ['',{'tomb-world-webrtc-code':'paired','tomb-world-webrtc-active':'1'}]
+  ]){
+    const status={dataset:{}},controls=Array.from({length:4},()=>({setAttribute(){}})),inputs=Array.from({length:3},()=>({}));
+    const details={open:false,querySelector:selector=>selector==='[role=status]'?status:{},
+      querySelectorAll:selector=>selector==='input'?inputs:controls,addEventListener(){}};
+    const page={window:{location:{search}},location:{protocol:'https:'},URL,URLSearchParams,Map,Date,Math,
+      document:{createElement:()=>details},localStorage:{getItem:key=>stored[key]||null,setItem(){}}};
+    vm.runInNewContext(fs.readFileSync(require.resolve('../camera-feed.js'),'utf8'),page);
+    const panel=page.window.TombWorldCamera.settings({append(){}},()=>{});
+    assert.equal(panel.open,false,'every new disclosure starts closed');
+    panel.reportCamera('Stability not confirmed','error');assert.equal(panel.open,false);
+    assert.equal(status.textContent,'Stability not confirmed');
+    panel.open=true;
+    panel.reportCamera('Connecting','busy');panel.reportCamera('Camera unavailable','error');assert.equal(panel.open,true);
+    panel.open=false;
+    panel.reportCamera('Camera connected','success');panel.reportCamera('Camera unavailable','error');assert.equal(panel.open,false);
+  }
+  console.log('Camera Connection disclosure remains under manual control in all camera modes.');
   console.log('Scriptable request queue, JPEG delivery, errors and cancellation passed.');
   console.log('Camera URL validation and chunked MJPEG extraction passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

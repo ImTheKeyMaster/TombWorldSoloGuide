@@ -56,6 +56,7 @@ with sync_playwright() as p:
     # The settings stay open and provide immediate feedback on direct connection,
     # including a browser-blocked request, followed by a successful retry.
     page.evaluate("""()=>{window.fetch=async url=>{window.lastFeed=url;throw Error('Failed to fetch')}}""")
+    assert page.locator('.rt-camera-settings').get_attribute('open') is None
     page.get_by_text('Camera Connection',exact=True).click()
     connection=page.locator('.rt-camera-settings')
     # Opening the complete connection panel must not put it ahead of the photo.
@@ -1061,14 +1062,19 @@ with sync_playwright() as p:
     assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
     assert stability.locator('.rt-work').is_hidden()
     assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")
-    # The uncertain capture opens connection details automatically; the photo
-    # and its manual confirmation must still be above those details.
+    # An uncertain capture must keep connection settings collapsed by default.
+    # Explicitly opening them still puts the photo and its confirmation first.
+    assert stability.locator('.rt-camera-settings').get_attribute('open') is None
+    assert stability.locator('.rt-camera-config-status').is_hidden()
+    stability.get_by_text('Camera Connection',exact=True).click()
     stability.wait_for_function("""()=>{
         const box=q=>document.querySelector(q).getBoundingClientRect();
         return box('.rt-capture-preview').top>=box('.rt-refresh').bottom&&
             box('.rt-camera-settings').top>=box('.rt-capture-preview').bottom;
     }""")
     assert stability.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    stability.get_by_text('Camera Connection',exact=True).click()
+    assert stability.locator('.rt-camera-settings').get_attribute('open') is None
     stability.get_by_text('Use This Photo',exact=True).click()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert stability.locator('.rt-capture-preview').is_hidden()
@@ -1079,6 +1085,10 @@ with sync_playwright() as p:
     assert stability.get_by_text('Use This Photo',exact=True).is_hidden()
     assert stability.locator('.rt-capture-preview').is_hidden()
     assert stability.locator('.rt-work').is_hidden()
+    assert stability.locator('.rt-camera-settings').get_attribute('open') is None
+    stability.get_by_text('Camera Connection',exact=True).click()
+    assert 'Camera unreachable' in stability.locator('.rt-camera-config-status').inner_text()
+    stability.get_by_text('Camera Connection',exact=True).click()
     # Reopening or leaving the setup host must not keep polling the camera.
     stability.evaluate("mode='exposure';samples=0")
     stability.get_by_text('Refresh Camera',exact=True).tap()
