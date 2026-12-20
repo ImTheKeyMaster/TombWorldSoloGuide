@@ -7,13 +7,14 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=False):
+def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=False, reinforcement=False):
     w=h=300
     rows=bytearray()
     for y in range(h):
         rows.append(0)
         for x in range(w):
             cx,cy=(actor_x,actor_y) if (x-actor_x)**2+(y-actor_y)**2<8**2 else ((player_x,100) if (x-player_x)**2+(y-100)**2<8**2 else (0,0))
+            if reinforcement and (x-200)**2+(y-100)**2<8**2:cx,cy=200,100
             if (turned and (cx,cy)==(actor_x,actor_y)) or (player_turned and (cx,cy)==(player_x,100)):
                 rows.extend((180+(y-cy)*5,100+(x-cx)*5,55))
             else:
@@ -227,6 +228,29 @@ with sync_playwright() as p:
     assert page.evaluate("TombWorldReconTracking.withinRange(measured,'n:a','p:b',2)") is False
     assert page.evaluate("TombWorldReconTracking.withinRange(measured,'n:a','p:b',8)") is True
     assert page.get_by_text("Resolve Shoot",exact=True).count()==0
+    # New models must be identified rather than silently omitted from the scan.
+    page.evaluate("data=>window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))",base64.b64encode(image(reinforcement=True)).decode())
+    page.evaluate("""()=>{window.reinforcedConfig={...reconConfig,measure:true,identifyAll:true,ready:['n:a','n:c'],changedKeys:['n:c'],models:[...reconConfig.models,{...reconConfig.models[0],key:'n:c',name:'Reinforcement'}],complete:snapshot=>window.reinforced=snapshot};TombWorldReconTracking.open(document.querySelector('#host'),reinforcedConfig)}""")
+    page.locator('.rt-identify').wait_for(state='visible')
+    assert 'Reinforcement' in page.locator('.rt-identify-name').inner_text()
+    assert page.locator('.rt-identify-progress').inner_text()=='2/3 identified'
+    assert page.evaluate("window.reinforced===undefined")
+    tap(207,73)
+    if page.get_by_text('Confirm Miniature Position',exact=True).is_visible():
+        page.get_by_text('Confirm Miniature Position',exact=True).click()
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.wait_for_function("window.reinforced && reinforced['n:a'] && reinforced['p:b'] && reinforced['n:c']")
+    # Shooting must also identify a previously unknown target before mapping it.
+    page.evaluate("""()=>{TombWorldReconTracking.invalidatePosition(reconConfig.token,'n:c');TombWorldReconTracking.open(document.querySelector('#host'),{...reinforcedConfig,targeting:true,identifyAll:false,complete:(snapshot,control,targeting)=>window.reinforcedTargeting=targeting})}""")
+    page.locator('.rt-identify').wait_for(state='visible')
+    assert page.locator('.rt-identify-progress').inner_text()=='2/3 identified'
+    assert page.evaluate("window.reinforcedTargeting===undefined")
+    tap(207,73)
+    if page.get_by_text('Confirm Miniature Position',exact=True).is_visible():
+        page.get_by_text('Confirm Miniature Position',exact=True).click()
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.wait_for_function("window.reinforcedTargeting?.positions['n:c']")
+    page.evaluate("data=>window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))",base64.b64encode(image()).decode())
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.
     page.get_by_text("Resolve Shoot",exact=True).wait_for()
