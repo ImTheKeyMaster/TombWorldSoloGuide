@@ -82,6 +82,47 @@ console.log('Dense 13×13 miniature identity and ambiguity regressions passed.')
 }
 console.log('Native-resolution miniature identity and safe fallback checks passed.');
 
+// A completed movement already identifies the actor. Even with no detectable
+// circular rim or useful appearance template, a unique base-sized pixel
+// change can suggest the destination for the existing move review.
+{
+  const w=160,h=120,r=10,origin={x:32,y:32},destination={x:105,y:74},extra={x:125,y:28};
+  const board={x0:0,y0:0,x1:w,y1:h},roster=[{key:'a'},{key:'b'}],stationary={x:60,y:90,r};
+  const blank=new Uint8ClampedArray(w*h*4).fill(100);
+  function draw(data,p,colour,scale=1){
+    const W=w*scale;
+    // Square, red, low-contrast patch with no circular base rim. The base is
+    // camouflaged against the board; the painted model occupies its middle.
+    for(let y=-7*scale;y<7*scale;y++)for(let x=-7*scale;x<7*scale;x++){
+      const rgb=typeof colour==='function'?colour(x,y):colour;
+      data.set([...rgb,255],((p.y*scale+y)*W+p.x*scale+x)*4);
+    }
+  }
+  const previous=blank.slice(),current=blank.slice();
+  draw(previous,origin,[150,78,78]);draw(current,destination,[80,150,78]);
+  const old={a:{...origin,r,template:c.patch(previous,w,h,origin,r)},b:{...stationary,template:c.patch(previous,w,h,stationary,r)}};
+  const scan=(before,after,detail=null,blocked=()=>false)=>c.track(old,after,w,h,board,roster,new Set(['a']),before,blocked,'a',null,detail);
+  a.equal(c.snapping.snap(current,w,h,destination,r),null,'rim fitting cannot identify this patch');
+  a(c.matchScore(old.a.template,c.patch(current,w,h,destination,r))>9,'old appearance does not match');
+  const found=scan(previous,current);a(found.a&&c.dist(found.a,destination)<=2,JSON.stringify(found.a));
+  a.deepEqual(found.b,old.b,'other confirmed identities are left alone');
+  a.equal(scan(previous,blank).a,null,'disappearance alone is not movement');
+  a.equal(scan(previous,current,null,()=>true).a,null,'blocking terrain cannot be a destination');
+  const two=current.slice();draw(two,extra,[80,150,78]);a.equal(scan(previous,two).a,null,'two distinct change regions are ambiguous');
+  const shadow=current.slice();for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x>76&&y<40)shadow.fill(180,(y*w+x)*4,(y*w+x)*4+3);
+  a(scan(previous,shadow).a&&c.dist(scan(previous,shadow).a,destination)<=2,'large diffuse change is not a base-sized destination');
+  // Detail is visible in the real source but averaged away at logical scale.
+  const scale=2,highBlank=new Uint8ClampedArray(w*h*4*scale*scale).fill(100),highBefore=highBlank.slice(),highAfter=highBlank.slice();
+  const pattern=(x,y)=>(x+y)%2===0?[174,40,86]:[26,160,114];
+  draw(highBefore,origin,pattern,scale);draw(highAfter,destination,pattern,scale);
+  const native={previous:{width:w*scale,height:h*scale,data:highBefore},current:{width:w*scale,height:h*scale,data:highAfter}};
+  a.equal(scan(blank,blank).a,null,'no apparent movement in the reduced image');
+  const high=scan(blank,blank,native);a(high.a&&c.dist(high.a,destination)<=2,JSON.stringify(high.a));
+  const highTwo=highAfter.slice();draw(highTwo,extra,pattern,scale);
+  a.equal(scan(blank,blank,{...native,current:{...native.current,data:highTwo}}).a,null,'ambiguous native change still requires correction');
+}
+console.log('Movement from pixel changes without identifiable rims, genuine native pixels, and ambiguity passed.');
+
 const cal=c.calibration,rect=cal.fit(400,600);
 a(Math.abs(rect.w/rect.h-22/30)<1e-10);
 const resized=cal.drag(rect,'se',-50,-80,400,600);

@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=False, reinforcement=False):
+def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=False, reinforcement=False, player_pixel_only=False):
     w=h=300
     rows=bytearray()
     for y in range(h):
@@ -15,6 +15,9 @@ def image(actor_x=100, actor_y=100, player_x=150, turned=False, player_turned=Fa
         for x in range(w):
             cx,cy=(actor_x,actor_y) if (x-actor_x)**2+(y-actor_y)**2<8**2 else ((player_x,100) if (x-player_x)**2+(y-100)**2<8**2 else (0,0))
             if reinforcement and (x-200)**2+(y-100)**2<8**2:cx,cy=200,100
+            if player_pixel_only and (cx,cy)==(player_x,100):cx,cy=0,0
+            if player_pixel_only and abs(x-player_x)<6 and abs(y-100)<6:
+                rows.extend((55,210,75));continue
             if (turned and (cx,cy)==(actor_x,actor_y)) or (player_turned and (cx,cy)==(player_x,100)):
                 rows.extend((180+(y-cy)*5,100+(x-cx)*5,55))
             else:
@@ -603,6 +606,16 @@ with sync_playwright() as p:
     page.wait_for_function("window.playerMoved!==undefined")
     assert abs(page.evaluate("playerMoved['p:b'].x")-adjusted/600*30)<.1
     assert page.evaluate("Math.abs(playerMoved['n:a'].x-(125-18)/264*30)<0.4"), page.evaluate('playerMoved')
+    # A known mover that no longer resembles its prior appearance still gets
+    # a reviewable position based on a compact change to the actual pixels.
+    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,220,player_pixel_only=True)).decode())
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.pixelMove=snapshot})")
+    review.wait_for()
+    assert page.locator('.rt-identify').is_hidden()
+    assert page.evaluate("window.pixelMove===undefined")
+    review.tap()
+    page.wait_for_function("window.pixelMove!==undefined")
+    assert page.evaluate("Math.abs(pixelMove['p:b'].x-(220-18)/264*30)<0.4"),page.evaluate('pixelMove')
     # No detectable movement must ask for correction instead of inventing a new position.
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
     page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")
