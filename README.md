@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.36
+# Tomb World Battle Guide v10.2.37
+
+## v10.2.37
+
+- Camera-enabled Experimental Breach Sarcophagus checks enemy control range from confirmed bases and mapped terrain, refreshing the battlefield when needed. Clearly legal positions skip the enemy-range question; clearly blocked actions are cancelled without spending AP. Uncertain measurements retain tabletop confirmation. Standard mode is unchanged.
 
 ## v10.2.36
 

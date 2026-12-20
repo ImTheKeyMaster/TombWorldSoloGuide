@@ -556,3 +556,21 @@ console.log('Automatic unexpected movement, rotation, stationary identity and am
   a(!c.plan({...jump,positions:{...jump.positions,'p:b':pads[1]}})?.teleport,'do not assume occupied pad swap');
   console.log('Teleport guard, hold, empty arrival, Turning Point and Dash restrictions passed.');
 }
+
+// A tracked mission action must distinguish actual control from distance alone.
+{
+  const actor={key:'p:a',side:'player',base:32},enemy={key:'n:b',side:'npo',base:32};
+  const check={board,mapped:true,models:[actor,enemy],actorKey:actor.key,positions:{'p:a':{x:100,y:100},'n:b':{x:118,y:100}}};
+  a.equal(c.enemyControlRange(check),true);
+  a.equal(c.enemyControlRange({...check,positions:{...check.positions,'n:b':{x:140,y:100}}}),false);
+  a.equal(c.enemyControlRange({...check,positions:{...check.positions,'n:b':{x:123,y:100}}}),null,'borderline base distance needs review');
+  a.equal(c.enemyControlRange({...check,walls:[[{x:109,y:0},{x:109,y:300}]]}),false,'full closed wall separates nearby bases');
+  a.equal(c.enemyControlRange({...check,walls:[[{x:109,y:0},{x:109,y:94}],[{x:109,y:106},{x:109,y:300}]]}),true,'open hatch allows control');
+  a.equal(c.enemyControlRange({...check,walls:[[{x:109,y:0},{x:109,y:102}]]}),null,'near a wall end visibility is uncertain');
+  a.equal(c.enemyControlRange({...check,mapped:false}),null);
+  a.equal(c.enemyControlRange({...check,positions:{'p:a':check.positions['p:a']}}),null);
+  a.equal(c.enemyControlRange({...check,models:[actor]}),false,'no living NPOs cannot prevent the action');
+  const pad={x:100,y:100,r:15,kind:'teleport'};
+  a.equal(c.enemyControlRange({...check,terrain:[pad],positions:{...check.positions,'n:b':{x:121.3,y:100}},models:[{...actor,base:25},enemy]}),true,'touching an occupied pad gives control');
+  console.log('Mission action control-range checks: close, far, wall, hatch, teleport, and uncertain identity passed.');
+}
