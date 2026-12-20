@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.42
+# Tomb World Battle Guide v10.2.43
+
+## v10.2.43
+
+- Battlefield Recon recovers overlapping/short, faint and fragmented known-mover pixel changes using noise-adaptive channel differences, exposure compensation, small-photo-shift registration and compact change regions. It estimates short translations from both sides of the old/new footprint rather than masking the old base entirely. It rejects the disappearing old location as a movement target, retains ambiguous cases for manual correction, and offers the existing draggable review before applying the position. Known-mover tracking no longer depends on terrain already being confirmed. An 84-case stress matrix covers movement, contrast and exposure plus unchanged/noisy/ambiguous negatives.
 
 ## v10.2.42
 

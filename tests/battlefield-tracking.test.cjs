@@ -118,10 +118,61 @@ console.log('Native-resolution miniature identity and safe fallback checks passe
   const native={previous:{width:w*scale,height:h*scale,data:highBefore},current:{width:w*scale,height:h*scale,data:highAfter}};
   a.equal(scan(blank,blank).a,null,'no apparent movement in the reduced image');
   const high=scan(blank,blank,native);a(high.a&&c.dist(high.a,destination)<=2,JSON.stringify(high.a));
+  const weakPattern=(x,y)=>(x+y)%2===0?[111,91,100]:[89,109,100];
+  const weakBefore=highBlank.slice(),weakAfter=highBlank.slice();
+  draw(weakBefore,origin,weakPattern,scale);draw(weakAfter,destination,weakPattern,scale);
+  const weakNative={previous:{...native.previous,data:weakBefore},current:{...native.current,data:weakAfter}};
+  const weakHigh=scan(blank,blank,weakNative);a(weakHigh.a&&c.dist(weakHigh.a,destination)<=3,'recover faint changes in genuine camera pixels');
   const highTwo=highAfter.slice();draw(highTwo,extra,pattern,scale);
   a.equal(scan(blank,blank,{...native,current:{...native.current,data:highTwo}}).a,null,'ambiguous native change still requires correction');
 }
 console.log('Movement from pixel changes without identifiable rims, genuine native pixels, and ambiguity passed.');
+
+// Stress the single-mover path: below-base-width translations, diagonal moves,
+// interrupted colour patches, weak contrast, and camera exposure changes.
+// The previous tracker missed or mislocated many of these clear differences.
+{
+  const w=180,h=130,r=12,origin={x:55,y:65},bounds={x0:0,y0:0,x1:w,y1:h},roster=[{key:'a'}];
+  function fixture(p,kind,turned=false,exposure=0,extra=null,dx=0,dy=0,noise=0){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const X=x-dx,Y=y-dy,v=80+Math.floor(X/22)*14+Math.floor(Y/26)*10+(X%7+7)%7+(Y%3+3)%3;
+      let rgb=[v+10,v,v-7];
+      for(const center of [p,extra]){
+        if(!center)continue;
+        const xx=X-center.x,yy=Y-center.y,inside=Math.max(Math.abs(xx),Math.abs(yy))<8;
+        const paint=turned?[v-20,v+55,v-25]:[v+55,v-20,v-25];
+        if(kind==='square'&&inside)rgb=paint;
+        if(kind==='weak'&&inside)rgb=turned?[v-9,v+19,v-9]:[v+19,v-9,v-9];
+        if(kind==='fragment'&&Math.abs(xx)<9&&Math.abs(yy)<8&&((Math.abs(xx)>=4&&Math.abs(yy)>=3)||Math.abs(xx)<2))rgb=paint;
+        if(kind==='rim'&&Math.hypot(xx,yy)<=r)rgb=Math.hypot(xx,yy)>r-2?[v-60,v-60,v-60]:paint;
+      }
+      const n=noise*((x*31+y*17)%7-3)/3;
+      data.set([...rgb.map(v=>Math.round(v*(1+exposure)+exposure*20+n)),255],(y*w+x)*4);
+    }
+    return data;
+  }
+  let detected=0,precise=0;
+  for(const kind of ['square','weak','fragment','rim']){
+    const before=fixture(origin,kind),old={a:{...origin,r,template:c.patch(before,w,h,origin,r)}};
+    const scan=after=>c.track(old,after,w,h,bounds,roster,new Set(['a']),before,()=>false,'a').a;
+    for(const exposure of [0,.08,-.08])for(const [dx,dy] of [[3,3],[5,-6],[9,8],[15,-10],[21,5],[30,25],[70,25]]){
+      const expected={x:origin.x+dx,y:origin.y+dy},found=scan(fixture(expected,kind,true,exposure));
+      a(found&&c.dist(found,expected)<=r*.5+.01,JSON.stringify({kind,exposure,dx,dy,found:found&&[found.x,found.y]}));
+      detected++;if(c.dist(found,expected)<=4)precise++;
+    }
+    a.equal(scan(before),null,'unchanged board');
+    a.equal(scan(fixture(origin,kind,false,.08)),null,'exposure-only change');
+    a.equal(scan(fixture(null,kind,true)),null,'disappearance without an arrival');
+    a.equal(scan(fixture(origin,kind,true)),null,'in-place appearance change');
+    a.equal(scan(fixture({x:105,y:45},kind,true,0,{x:145,y:88})),null,'multiple candidates require review');
+    if(kind==='rim')for(const [dx,dy,n,exposure] of [[1,0,0,0],[1,1,0,0],[0,0,5,0],[0,0,5,.12],[1,0,3,.10]]){
+      a.equal(scan(fixture(origin,kind,false,exposure,null,dx,dy,n)),null,'board-wide jitter/noise is not a miniature move');
+    }
+  }
+  a.equal(detected,84);a(precise>=82);
+  console.log(`Movement stress matrix: ${detected}/84 located, ${precise}/84 within four logical pixels; ambiguity, noise and exposure negatives passed.`);
+}
 
 const cal=c.calibration,rect=cal.fit(400,600);
 a(Math.abs(rect.w/rect.h-22/30)<1e-10);
