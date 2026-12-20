@@ -24,7 +24,7 @@ class ReinforcementCheckboxInteractionTests(unittest.TestCase):
     def test_real_confirmation_logic_survives_rerender_and_controls_strategy(self):
         confirmation = "function confirmReinforcementPlacement(id,confirmed)" + self.function_source(
             "confirmReinforcementPlacement(id,confirmed)", "rollInitiative()"
-        )
+        ).removesuffix("async ")
         script = f"""
 const assert=require('assert');
 const state={{
@@ -36,6 +36,8 @@ const state={{
   reinforcementState:{{status:'placement',operativeIds:['a','b']}}
 }};
 let rendered;
+const TOMB_CRAWLER_TYPE='Canoptek Tomb Crawler';
+function isHumanNpoReplacementPending(){{return false;}}
 function save(){{}}
 function render(){{
   rendered={{

@@ -53,6 +53,20 @@ hook=r"""
       if(!auto)showReconTracking();
       return n.id;
     },
+    prepareReinforcements:()=>{
+      closeModal();
+      Object.assign(state,{phase:'strategy',turningPoint:2,strategyStage:'summary',strategyData:{viewStep:'review',events:[],reinforcements:[],grade:1,suggestedInitiative:'player'},strategyPipeline:{current:'complete',completed:['ready','initiative','event','reinforcement']},threat:3});
+      state.roster=[];
+      const existing=createNpo('Necron Warrior',undefined,{ready:true});
+      state.roster.push(existing);
+      for(let i=0;i<2;i++)state.roster.push(createNpo('Canoptek Macrocyte Warrior',undefined,{ready:false,deployed:false,reinforcement:{turningPoint:2,placementConfirmed:false}}));
+      const ids=state.roster.map(n=>n.id);
+      state.reinforcementState={turningPoint:2,status:'placement',operativeIds:ids.slice(1),blocked:0,blockedByCapacity:0,blockedByInventory:0,blockedOperativeIds:[]};
+      reconReinforcementReview=null;
+      const original=window.TombWorldReconTracking.open;
+      window.__reinforcementScans=[];window.TombWorldReconTracking.open=(host,config)=>{if(config.identifyAll&&!config.targeting)window.__reinforcementScans.push(config);original(host,config);};
+      render();return ids;
+    },
     npoBases:()=>Object.fromEntries(Object.values({...npoDefinitions,...tombsBeyondCountingNpoDefinitions}).map(d=>[d.id,d.baseSize])),
     recoverBase:(type,baseSize)=>normalizeNpo({type,wounds:npoDefinition(type).wounds,baseSize}).baseSize,
     simulateRosterReload:()=>{
@@ -241,6 +255,31 @@ try:
         toggle.click()
         page.keyboard.press("Escape")
         assert page.evaluate("__reconFixture.state()")==before
+        # The completed deployment batch must open an identification-only scan.
+        existing,first,second=page.evaluate("__reconFixture.prepareReinforcements()")
+        page.locator(f'[data-reinforcement-placement="{first}"]').check()
+        assert page.evaluate("window.__reinforcementScans.length")==0
+        page.locator(f'[data-reinforcement-placement="{second}"]').check()
+        page.locator(".recon-tracking").wait_for(state="visible")
+        assert page.evaluate("window.__reinforcementScans.length")==1
+        assert set(page.evaluate("window.__reinforcementScans[0].changedKeys"))=={'n:'+first,'n:'+second}
+        assert set(page.evaluate("window.__reinforcementScans[0].models.filter(m=>m.side==='npo').map(m=>m.id)"))=={existing,first,second}
+        assert page.evaluate("__reconFixture.state().phase")=="strategy"
+        assert page.evaluate("window.__reinforcementScans[0].measure && !window.__reinforcementScans[0].actorKey")
+        page.evaluate("window.__reinforcementScans[0].complete({})")
+        page.locator("#modal").wait_for(state="hidden")
+        page.evaluate("__reconFixture.rerender()")
+        page.wait_for_timeout(100)
+        assert page.evaluate("window.__reinforcementScans.length")==1
+        # An edited placement invalidates only that miniature.
+        page.locator(f'[data-reinforcement-placement="{first}"]').uncheck()
+        page.locator(f'[data-reinforcement-placement="{first}"]').check()
+        page.locator(".recon-tracking").wait_for(state="visible")
+        assert page.evaluate("window.__reinforcementScans[1].changedKeys")==['n:'+first]
+        page.get_by_text("Use Manual Guide",exact=True).click()
+        page.locator("#modal").wait_for(state="hidden")
+        assert page.evaluate("__reconFixture.state().phase")=="strategy"
+        page.evaluate("__reconFixture.prepare()")
         actor=page.evaluate("__reconFixture.prepareMovement()")
         assert page.evaluate("window.__reconConfig.models.filter(m=>m.side==='npo').every(m=>m.portrait.includes('NecronActivation/necron-warrior'))")
         assert page.evaluate("window.__reconConfig.models.filter(m=>m.side==='player').every(m=>m.portrait.includes('TombUI/Deathwatch/'))")

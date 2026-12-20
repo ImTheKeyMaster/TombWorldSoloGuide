@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.38
+# Tomb World Battle Guide v10.2.39
+
+## v10.2.39
+
+- Camera-enabled Experimental play scans the battlefield after reinforcement placement, preserves confidently identified models, and requests identification of newly deployed or uncertain models before combat. Shooting maps require all living targets to be identified; manual targeting remains available when camera tracking cannot be completed.
 
 ## v10.2.38
 

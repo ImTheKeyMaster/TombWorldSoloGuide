@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.38';
+  const APP_VERSION = '10.2.39';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -4474,7 +4474,7 @@ document.addEventListener('touchend',function(e){
     $('#dismissGradeMilestone')?.addEventListener('click',()=>{state.gradeMilestone=null;save();render();});
     $$('[data-player-operative]').forEach(button=>button.addEventListener('click',()=>showPlayerOperativeStatus(button.dataset.playerOperative)));
     $('#startTp')?.addEventListener('click',()=>void startTurningPoint());
-    $$('[data-reinforcement-placement]').forEach(input=>input.addEventListener('change',()=>confirmReinforcementPlacement(input.dataset.reinforcementPlacement,input.checked)));
+    $$('[data-reinforcement-placement]').forEach(input=>input.addEventListener('change',()=>{if(!input.checked&&reconReinforcementReview?.token===state)reconReinforcementReview.reviewed.delete('n:'+input.dataset.reinforcementPlacement);confirmReinforcementPlacement(input.dataset.reinforcementPlacement,input.checked);}));
     $('#retryBlockedReinforcements')?.addEventListener('click',event=>{
       if(!canRetryBlockedReinforcements())return;
       event.currentTarget.disabled=true;
@@ -4512,7 +4512,7 @@ document.addEventListener('touchend',function(e){
     $('#backStrategyActions')?.addEventListener('click',()=>showStrategyViewStep('actions','events'));
     $('#continueStrategyReview')?.addEventListener('click',()=>showStrategyViewStep('review','events'));
     $('#backStrategyEvents')?.addEventListener('click',()=>showStrategyViewStep('events','review'));
-    $('#continueStrategy')?.addEventListener('click',()=>{if(!canCompleteStrategyPhase())return;beginFirefight(state.strategyData?.suggestedInitiative==='npo'?'npo':'player');});
+    $('#continueStrategy')?.addEventListener('click',()=>{if(!canCompleteStrategyPhase()||scanReinforcementPositions())return;beginFirefight(state.strategyData?.suggestedInitiative==='npo'?'npo':'player');});
     $('#ceaselessScuttling')?.addEventListener('click',showCeaselessScuttling);
     $('#scuttlingSetup')?.addEventListener('click',confirmSoloCeaselessScuttlingSetup);
     $('#scuttlingNoLegalSetup')?.addEventListener('click',resolveCeaselessScuttlingWithoutSetup);
@@ -5217,7 +5217,7 @@ document.addEventListener('touchend',function(e){
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
   function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
-  let reconAutoAttempt=null,reconManualActivation=null,reconCombatMeasurement=null,reconPlayerScanAttempt=null;
+  let reconAutoAttempt=null,reconManualActivation=null,reconCombatMeasurement=null,reconPlayerScanAttempt=null,reconReinforcementReview=null;
   const reconBreachChecks=new WeakMap();
   function reconActivationKey(){return state.turningPoint+':'+state.activationNumber;}
   function reconManualForActivation(){return reconManualActivation?.token===state&&reconManualActivation.key===reconActivationKey();}
@@ -5235,7 +5235,38 @@ document.addEventListener('touchend',function(e){
     try{if(showReconTracking(actor))return true;}catch(error){recordReconLaunchError(error);if(modal.open)closeModal();}
     reconUseManual();return false;
   }
+  function scanReinforcementPositions(){
+    if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='strategy'||state.strategyStage!=='summary'||strategyViewStep()!=='review'||state.reinforcementState.status!=='complete'||state.reinforcementState.turningPoint!==state.turningPoint)return false;
+    const token=state,turn=state.turningPoint;
+    const keys=activeNpos().filter(n=>state.reinforcementState.operativeIds.includes(n.id)&&n.reinforcement?.placementConfirmed).map(n=>'n:'+n.id);
+    if(!keys.length)return false;
+    if(reconReinforcementReview?.token!==token||reconReinforcementReview.turn!==turn)reconReinforcementReview={token,turn,reviewed:new Set(),active:false};
+    const review=reconReinforcementReview,pending=keys.filter(key=>!review.reviewed.has(key));
+    if(!pending.length)return false;
+    if(review.active||modal.open)return true;
+    if(!canBuildPlayerRoster())return true;
+    const valid=()=>state===token&&state.turningPoint===turn&&state.phase==='strategy'&&state.strategyStage==='summary'&&strategyViewStep()==='review'&&state.reinforcementState.status==='complete'&&pending.every(key=>state.reinforcementState.operativeIds.includes(key.slice(2))&&activeNpos().some(n=>'n:'+n.id===key&&n.reinforcement?.placementConfirmed));
+    // A returned physical model must never inherit a position from an earlier life.
+    pending.forEach(key=>window.TombWorldReconTracking.invalidatePosition?.(token,key));
+    review.active=true;
+    let finished=false;
+    const finish=()=>{
+      if(finished)return;
+      finished=true;review.active=false;
+      if(!valid())return;
+      pending.forEach(key=>review.reviewed.add(key));
+      if(modal.open)closeModal();
+      render();
+    };
+    try{
+      if(showReconTracking(null,false,false,{valid,identifyAll:true,changedKeys:pending,complete:finish,manual:finish,closed:finish}))return true;
+    }catch(error){recordReconLaunchError(error);}
+    showToast('Reinforcement camera scan unavailable. Use the manual guide or refresh at the next scan.');
+    finish();
+    return false;
+  }
   function autoOpenBattlefieldRecon(){
+    if(state.phase==='strategy'){scanReinforcementPositions();return;}
     if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='firefight'||state.nextSide!=='npo'||state.completed||state.gameEnd||state.activeNpoId||modal.open||state.pendingDice||state.fightState||state.combatState||!readyNpos().length)return;
     tryAutoRecon();
   }
@@ -5288,7 +5319,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -8991,7 +9022,7 @@ function showPlayerActivation(){
     const actorKey='p:'+stage.playerOperativeId;
     const measurement=reconCombatMeasurement;
     const targetScene=requiresRangeScan&&measurement?.token===state&&measurement.key===reconActivationKey()&&measurement.actionKey===reconPlayerActionKey(stage,attackType)&&measurement.id===stage.playerOperativeId?measurement.targeting:null;
-    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&window.TombWorldReconTracking?.renderTargetMap);
+    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&targets.every(n=>targetScene.positions['n:'+n.id])&&window.TombWorldReconTracking?.renderTargetMap);
     const mapTargets=useTargetMap?targets.map((n,index)=>({key:'n:'+n.id,id:n.id,name:npoName(n),number:index+1})):[];
     let targetAssessments={},rangeCheckKey=null,selectedAssessment=null;
     const fallbackRangeCheck=requiresRangeScan&&!useTargetMap;

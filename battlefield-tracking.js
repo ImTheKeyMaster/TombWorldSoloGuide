@@ -1276,6 +1276,7 @@ function trackingUI(){
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
     let pendingMove=null,postMoveComparison=null,moveReviewed=false;
     const movingKey=()=>pendingMove?.actor||config.movingKey||null;
+    const fullIdentification=Boolean(config.identifyAll||config.targeting);
     const perspectiveKey='tombWorldSolo.reconPerspective.v1';
     const validRotation=value=>Number.isInteger(value)&&value>=0&&value<4;
     function savedPerspectives(){
@@ -1568,9 +1569,9 @@ function trackingUI(){
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='recovery'){
-        tell(config.measure&&!movingKey()?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
+        tell(config.measure&&!movingKey()&&!fullIdentification?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
         setRefreshAction('Refresh Camera',true);
-        if(!config.measure||movingKey())controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+        if(!config.measure||movingKey()||fullIdentification)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
       }else if(stage==='crop'){
         tell(autoRectified?'Adjust the frame to fit the playable area. Flip the perspective if needed.':'Perspective not corrected. Retry Live Preview with all four AprilTags visible, or confirm a manual crop if the board is square.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
@@ -1605,7 +1606,7 @@ function trackingUI(){
           },'primary'));
           if(pendingPlacement.reason==='terrain'&&mapLayout)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
-        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||postMoveComparison||(config.measure&&!movingKey()))assess();else{stage='terrain';update();}},'primary'));
+        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||postMoveComparison||(config.measure&&!movingKey()&&!fullIdentification))assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
           if(!terrainLocked){
@@ -1745,7 +1746,7 @@ function trackingUI(){
       hideLoupe();
       postMoveComparison=null;moveReviewed=false;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
       const reuse=attemptAutomatic===true&&!config.setup&&Boolean(s.frame&&s.board&&s.capture)&&!forceRecalibration;
-      if(config.measure&&!reuse&&!movingKey()){showScanRecovery();return;}
+      if(config.measure&&!reuse&&!movingKey()&&!fullIdentification){showScanRecovery();return;}
       if(!prepareCalibration(reuse)){showScanRecovery();return;}
       photoFrame.hidden=false;stage='crop';
       if(reuse){
@@ -1808,7 +1809,7 @@ function trackingUI(){
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
           cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'')+(!autoRectified?' · Manual crop':'');
-          if(config.measure&&!key){
+          if(config.measure&&!key&&!fullIdentification){
             // Range questions only need verified model coordinates. If a model
             // is uncertain, leave that individual distance to manual confirmation.
             // Preserve the prior full tracking baseline when any identity is missing.
@@ -1817,7 +1818,7 @@ function trackingUI(){
           }
           if(!missing.length&&(mapped||postMoveComparison)&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
-          stage=key&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
+          stage=(key||fullIdentification)&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
           if(stage==='terrain'&&!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');
           return true;
         }
@@ -1843,7 +1844,7 @@ function trackingUI(){
         if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');return;}
         mapped=Boolean(s.mapped);
       }
-      if(!mapped&&(!config.measure||movingKey())){stage='terrain';update();return;}
+      if(!mapped&&(!config.measure||movingKey()||fullIdentification)){stage='terrain';update();return;}
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
