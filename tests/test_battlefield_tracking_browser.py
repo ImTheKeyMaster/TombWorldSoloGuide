@@ -1068,7 +1068,7 @@ with sync_playwright() as p:
     stability.locator('.rt-capture-loading').wait_for(state='visible')
     assert stability.locator('.rt-capture-preview img').is_hidden()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)&&maxActiveFrames===1")
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===2400)&&maxActiveFrames===1")
     before=stability.evaluate('samples')
     stability.wait_for_timeout(900)
     assert stability.evaluate('samples')==before
@@ -1082,14 +1082,14 @@ with sync_playwright() as p:
     assert stability.evaluate('samples')==count
     stability.get_by_text('Capture Board',exact=True).tap()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)")
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===2400)")
     # A still-moving board must not be auto-confirmed when stopping preview.
     stability.evaluate("mode='moving';samples=0;requestSizes=[]")
     stability.get_by_text('Live Preview',exact=True).tap()
     stability.wait_for_function("samples>=3")
     stability.get_by_text('Capture Board',exact=True).tap()
     stability.get_by_text('Use This Photo',exact=True).wait_for(timeout=15000)
-    assert stability.evaluate("requestSizes.filter(n=>n===1920).length===12&&requestSizes.filter(n=>n===720).length>=3&&maxActiveFrames===1")
+    assert stability.evaluate("requestSizes.filter(n=>n===2400).length===12&&requestSizes.filter(n=>n===720).length>=3&&maxActiveFrames===1")
     assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
     assert stability.locator('.rt-work').is_hidden()
     assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")
