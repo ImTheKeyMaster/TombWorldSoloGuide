@@ -963,12 +963,18 @@ with sync_playwright() as p:
     }""")
     native.get_by_text('Confirm Board Area',exact=True).wait_for()
     assert native.evaluate('nativeCount>=3')
+    assert native.locator('.rt-camera-settings').get_attribute('open') is None
+    assert native.get_by_text('Source: iPhone Camera Bridge (Scriptable)',exact=True).is_hidden()
+    native.get_by_text('Camera Connection',exact=True).click()
     assert native.get_by_text('Source: iPhone Camera Bridge (Scriptable)',exact=True).is_visible()
     assert native.locator('.rt-camera-config-status').inner_text()=='Camera connected. Stable image captured.'
     assert native.get_by_text('Connect Directly',exact=True).count()==0
+    native.get_by_text('Camera Connection',exact=True).click()
     native.evaluate("window.nativeFailure='Camera unreachable'")
     native.locator('.rt-refresh').click()
     native.wait_for_function("document.querySelector('.rt-camera-config-status').textContent.includes('Camera unreachable')")
+    assert native.locator('.rt-camera-settings').get_attribute('open') is None
+    assert 'Camera unreachable' in native.locator('.rt-camera-state').inner_text()
     native.evaluate("window.nativeFailure=null")
     native.locator('.rt-refresh').click()
     native.get_by_text('Confirm Board Area',exact=True).wait_for()
