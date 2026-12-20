@@ -574,3 +574,29 @@ console.log('Automatic unexpected movement, rotation, stationary identity and am
   a.equal(c.enemyControlRange({...check,terrain:[pad],positions:{...check.positions,'n:b':{x:121.3,y:100}},models:[{...actor,base:25},enemy]}),true,'touching an occupied pad gives control');
   console.log('Mission action control-range checks: close, far, wall, hatch, teleport, and uncertain identity passed.');
 }
+
+
+// Short-range and unlimited weapon movement use the actual equipped profile,
+// and a useful unobstructed firing position rather than a 0.3-inch nudge.
+{
+  const board={x0:0,y0:0,x1:300,y1:220,width:30,height:22};
+  const actor={key:'n:a',side:'npo',ready:true,base:28,move:7,ap:2,canShoot:true,focus:'shoot',wounds:7};
+  const enemy={key:'p:b',side:'player',ready:true,base:40,order:'Engage',wounds:5};
+  const walls=[[{x:100,y:0},{x:100,y:105}]],positions={'n:a':{x:70,y:100},'p:b':{x:180,y:100}};
+  for(const range of [4,6,8,Infinity]){
+    const models=[{...actor,range},enemy];
+    const result=c.plan({board,models,positions,walls,mapped:true,actionOrder:()=>['Shoot','Reposition']});
+    a.equal(result.id,'reposition');a.equal(result.followUp,'shoot');a(result.distance>1&&result.distance<=7);
+    a(result.shotDistance<=range);a(c.segmentGap(result.destination,positions['p:b'],...walls[0])>1.2);
+    a.equal(result.shotRange,Number.isFinite(range)?range:null);
+  }
+  const models=[actor,enemy],scene={board,models,positions,mapped:true,walls:[]};
+  a.equal(c.targetingAssessment(scene,'p:b','n:a',8).status,'out');
+  a.equal(c.targetingAssessment(scene,'p:b','n:a',Infinity).status,'eligible');
+  a.equal(c.targetingAssessment({...scene,walls},'p:b','n:a',Infinity).status,'uncertain');
+  const r=(actor.base+enemy.base)/50.8,at={...positions,'n:a':{x:180-(6+r)*10,y:100}};
+  a.equal(c.targetingAssessment({...scene,positions:at},'p:b','n:a',6).status,'uncertain');
+  a.equal(c.targetingAssessment({...scene,positions:{'p:b':positions['p:b']}},'p:b','n:a',6).status,'uncertain');
+  a.equal(c.targetingAssessment({...scene,positions:{...positions,'n:a':{x:135,y:100}}},'p:b','n:a',6).status,'eligible');
+}
+console.log('Profile-aware robust NPO firing positions and player targeting measurements passed.');

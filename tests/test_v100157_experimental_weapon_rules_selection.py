@@ -97,16 +97,16 @@ assert.equal(necron({preview:true,camera:true,solo:false,single:false,rule:true}
 
 const player=src.slice(src.indexOf('  function showPendingPlayerAttackWizard('),src.indexOf('  function showPlayerCombatResolution('));
 const fast=player.slice(player.indexOf('    const singleProfile=weapons.length===1'),player.lastIndexOf('\n  }'));
-for(const preview of [false,true])for(const hasRules of [false,true]){
+for(const preview of [false,true])for(const hasRules of [false,true])for(const camera of ['off','mapped','fallback']){
  const calls=[];
- const ctx={weapons:[{}],stage:{playerOperativeId:'p'},attackType:'shoot',
+ const ctx={weapons:[{}],stage:{playerOperativeId:'p'},attackType:'shoot',useTargetMap:camera==='mapped',fallbackRangeCheck:camera==='fallback',
  singleTarget:{id:'t',type:'warrior'},npoDefinition:()=>({id:'warrior'}),activeNpos:()=>[],
  playerWeaponProfile:()=>({rules:hasRules?['Piercing 1']:[]}),weaponHasRule:()=>false,
  tombWeaponRulesAtSelection:()=>true,weaponRulesHtml:profile=>profile?.rules?.length?'rules':'',
  isPvpMode:()=>false,isDeathwatchPlayerTeam:()=>false,darkDistance:false,showPlayerCombatResolution:()=>calls.push('auto'),
  onResolved:()=>{},onCancel:()=>{}};
  new Function('ctx','with(ctx){'+fast+'}')(ctx);
- assert.equal(calls.length,hasRules?0:1);
+ assert.equal(calls.length,hasRules||camera!=='off'?0:1);
 }
 assert.match(player,/weaponRulesHtml\(profile,\{semanticHeading:true\}\)/);
 """

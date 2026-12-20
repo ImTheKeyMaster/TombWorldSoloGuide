@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.37
+# Tomb World Battle Guide v10.2.38
+
+## v10.2.38
+
+- Battlefield Recon magnifier uses longer high-contrast aiming ticks. Numbered NPO target cards keep their identity suffix visible. Camera-enabled Experimental shooting selects a profile first, displays base-edge range over the calibrated photograph, disables out-of-range targets and updates the map when the weapon changes; uncertain measurements require tabletop confirmation. NPO repositioning prefers useful, reliable firing positions and displays predicted shot distance and weapon range.
 
 ## v10.2.37
 

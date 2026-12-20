@@ -124,6 +124,24 @@ hook=r"""
       const snapshot={[('p:'+id)]:{x:1,y:1,r:.63},[('n:'+n.id)]:{x:mode==='near'?3:mode==='far'?12:4.26,y:1,r:.63}};
       window.__reconConfig.complete(snapshot);
     },
+    prepareTargetMap:()=>{
+      closeModal();
+      Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
+      state.activationNumber++;state.eventState.active=[];reconPlayerScanAttempt=null;reconCombatMeasurement=null;
+      state.roster=[];for(let i=0;i<3;i++){const n=createNpo('Necron Warrior',undefined,{ready:true});Object.assign(n,{ready:true,deployed:true,battlefieldState:'deployed',dormant:false});state.roster.push(n);}const roster=state.roster;
+      state.playerRoster=['breacher','aegis',...state.playerRoster.filter(id=>!['breacher','aegis'].includes(id)).slice(0,3)];
+      state.playerCasualtyIds=[];state.playerOperativeStates={};state.playerCount=state.playerReady=state.playerRoster.length;initializePlayerWounds();
+      const id='breacher',stage={playerOperativeId:id};
+      showPendingPlayerAttackWizard(stage,'shoot',()=>{},()=>{});
+      const config=window.__reconConfig,board={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+      if(!config.targeting)throw Error('Targeting scan not configured');
+      const frame=document.createElement('canvas');frame.width=600;frame.height=440;const ctx=frame.getContext('2d');ctx.fillStyle='#8e8476';ctx.fillRect(0,0,600,440);
+      const positions={['p:'+id]:{x:100,y:100,r:15},['n:'+roster[0].id]:{x:150,y:100,r:13},['n:'+roster[1].id]:{x:250,y:100,r:13},['n:'+roster[2].id]:{x:450,y:100,r:13}};
+      const snapshot={};for(const m of config.models){const pos=positions[m.key];if(pos)snapshot[m.key]={x:pos.x/20,y:pos.y/20,r:m.base/50.8};}
+      config.complete(snapshot,null,{frame,board,positions,models:config.models,mapped:true,walls:[]});
+      return {near:roster[0].id,mid:roster[1].id,far:roster[2].id};
+    },
+    numberedMelee:()=>{showPendingPlayerAttackWizard({playerOperativeId:'aegis'},'melee',()=>{},()=>{});},
     prepareEnd:()=>{
       const n=state.roster.find(n=>n.id===state.activeNpoId),a=state.lastActivation;
       if(!n||a.pendingAction)throw Error('Expected paused activation');
@@ -361,6 +379,35 @@ try:
             assert page.locator('#attackerWithinTwo').count()==(1 if mode in ('borderline','manual') else 0)
             assert page.locator('#darkOfTombDistance').count()==(1 if mode=='manual' else 0)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        # Simulated photo acquisition drives the actual weapon-dependent map.
+        ids=page.evaluate("__reconFixture.prepareTargetMap()")
+        map_canvas=page.locator("#reconTargetMap canvas")
+        assert map_canvas.is_visible()
+        weapon=page.locator("#playerWeaponSelect")
+        target=page.locator("#combatTarget")
+        weapon.select_option(label="Melta bomb")
+        assert "3″" in page.locator("#reconTargetHint").inner_text()
+        assert not target.locator(f'option[value="{ids["near"]}"]').is_disabled()
+        assert target.locator(f'option[value="{ids["mid"]}"]').is_disabled()
+        assert target.locator(f'option[value="{ids["far"]}"]').is_disabled()
+        def tap_model(x,y):
+            box=map_canvas.bounding_box()
+            map_canvas.click(position={"x":box["width"]*x/600,"y":box["height"]*y/440})
+        tap_model(150,100)
+        assert target.input_value()==ids["near"]
+        assert page.locator("#openCombatResolution").is_enabled()
+        tap_model(450,100)
+        assert target.input_value()=="" and page.locator("#openCombatResolution").is_disabled()
+        weapon.select_option(label="Hellstorm bolt rifle")
+        assert "No maximum range" in page.locator("#reconTargetHint").inner_text()
+        tap_model(450,100)
+        assert target.input_value()==ids["far"] and page.locator("#openCombatResolution").is_enabled()
+        weapon.select_option(label="Melta bomb")
+        assert target.input_value()=="" and page.locator("#openCombatResolution").is_disabled()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.evaluate("__reconFixture.numberedMelee()")
+        assert page.locator(".player-combat-target-number").all_text_contents()==["#1","#2","#3"]
+        assert page.locator(".player-combat-target-number").first.is_visible()
         page.evaluate("__reconFixture.prepareMovement()")
         page.evaluate("__reconFixture.clearAttackConditions()")
         page.evaluate("__reconFixture.confirmAttack('shoot')")

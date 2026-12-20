@@ -351,6 +351,18 @@ function trackingCore(){
     }
     return uncertain?null:false;
   }
+  // Range is measured from base edges. A borderline reading or a wall
+  // obstructing the centre ray requires tabletop confirmation, not a guess.
+  function targetingAssessment({board,positions,models,walls=[],mapped=false},actorKey,targetKey,range){
+    const snapshot=rangeSnapshot(board,positions,models),a=snapshot?.[actorKey],b=snapshot?.[targetKey];
+    if(!a||!b)return {status:'uncertain',distance:null,reason:'Position unconfirmed'};
+    const distance=Math.max(0,dist(a,b)-a.r-b.r);
+    if(Number.isFinite(range)&&distance>range+.10)return {status:'out',distance,reason:'Out of range'};
+    if(Number.isFinite(range)&&Math.abs(distance-range)<=.10)return {status:'uncertain',distance,reason:'Verify range on tabletop'};
+    if(mapped&&walls.some(w=>{const [p,q]=w.map(point=>physical(point,board));return segmentGap(a,b,p,q)<.12;}))
+      return {status:'uncertain',distance,reason:'Verify visibility around terrain'};
+    return {status:'eligible',distance,reason:'In range'};
+  }
   function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1}){
     const report=(code,message,actor=null)=>{diagnostics.push({code,message,actor:actor?.key||null});return null;};
     if(!board)return report('board','The playable board has not been calibrated.');
@@ -469,8 +481,14 @@ function trackingCore(){
       // An immediately attainable shot outranks longer-term positioning.
       if(shootFocus&&canFollow('shoot')){
         let best=null;
-        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p))return;const t=targets(a,'shoot',p)[0];if(!t)return;const score=t.wounds*100+d;if(!best||score<best.score)best={i,t,score};});
-        if(best)return result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot'});
+        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p))return;const t=targets(a,'shoot',p)[0];if(!t)return;const gap=Math.max(0,dist(p,t.p)-a.r-t.r);
+          const clearance=barriers.reduce((minimum,[u,v])=>Math.min(minimum,segmentGap(p,t.p,u,v)),Infinity);
+          // Prefer a robust shot and useful closing progress, rather than a
+          // tiny nudge that only just clears a wall or weapon-range boundary.
+          const desired=Number.isFinite(a.range)?Math.max(1.2,a.range-.65):Math.max(3,Math.min(8,edge(a,t)-2));
+          const score=t.wounds*100+Math.max(0,gap-desired)*3+Math.max(0,.6-clearance)*8+d*.15+(d<.65?1:0);
+          if(!best||score<best.score)best={i,t,score,gap};});
+        if(best)return result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot',shotDistance:best.gap,shotRange:Number.isFinite(a.range)?a.range:null});
       }
       // Guard the arrival pad from the floor. A Charge may still be legal.
       if(pads.length===2){
@@ -619,7 +637,7 @@ function trackingCore(){
     if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
     return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange};
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,targetingAssessment};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1486,10 +1504,12 @@ function trackingUI(){
       ctx.fillStyle='#07140f';ctx.fillRect(0,0,pixels,pixels);
       if(cw>0&&ch>0)ctx.drawImage(canvas,cx,cy,cw,ch,(cx-sx)/sw*pixels,(cy-sy)/sh*pixels,cw/sw*pixels,ch/sh*pixels);
       // Short aiming ticks on the edges leave the center of the photo clear.
-      const mid=pixels/2,tick=pixels*.075,edge=pixels*.06;
-      ctx.strokeStyle='#f2fff7';ctx.lineWidth=Math.max(1,pixels/132);ctx.beginPath();
+      const mid=pixels/2,tick=pixels*.18,edge=pixels*.045;
+      ctx.beginPath();
       ctx.moveTo(mid,edge);ctx.lineTo(mid,edge+tick);ctx.moveTo(mid,pixels-edge);ctx.lineTo(mid,pixels-edge-tick);
-      ctx.moveTo(edge,mid);ctx.lineTo(edge+tick,mid);ctx.moveTo(pixels-edge,mid);ctx.lineTo(pixels-edge-tick,mid);ctx.stroke();
+      ctx.moveTo(edge,mid);ctx.lineTo(edge+tick,mid);ctx.moveTo(pixels-edge,mid);ctx.lineTo(pixels-edge-tick,mid);
+      ctx.lineCap='round';ctx.strokeStyle='#06100c';ctx.lineWidth=pixels/22;ctx.stroke();
+      ctx.strokeStyle='#f2fff7';ctx.lineWidth=pixels/44;ctx.stroke();
       loupe.dataset.centerX=String(center.x);loupe.dataset.centerY=String(center.y);
       loupe.hidden=false;
     }
@@ -1636,6 +1656,7 @@ function trackingUI(){
           const movement=plan.teleport?'Teleport to the highlighted pad':plan.destination?`${plan.distance.toFixed(1)}″${target?` toward ${target.name}`:''}`:target?`Target: ${target.name}`:'';
           info.innerHTML='<strong>'+esc(a?.name)+' · '+esc(actionLabel(plan.id))+'</strong>'+
             (movement?'<p>'+esc(movement)+'</p>':'')+
+            (Number.isFinite(plan.shotDistance)?'<p>'+esc('Potential shot: '+plan.shotDistance.toFixed(1)+'″'+(plan.shotRange!=null?' / '+plan.shotRange+'″ range':' · no maximum range'))+'</p>':'')+
             '<p class="rt-ap-summary"><b>'+esc(a.ap+' AP · '+remaining+' after '+actionLabel(plan.id))+'</b></p>'+
             (next?'<p>'+esc('Next: '+next)+'</p>':'')+
             (plan.hatchway?'<p>Approach the hatchway; it must be opened before crossing.</p>':'')+
@@ -1807,7 +1828,8 @@ function trackingUI(){
     function completeMeasurement(){
       const snapshot=core.rangeSnapshot(board,positions,models);
       const control=config.controlCheck?core.enemyControlRange({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped,actorKey:config.controlCheck}):null;
-      config.complete(snapshot,control);
+      const targeting=config.targeting&&frame&&board?{frame,board:{...board},positions:{...positions},models:[...models],walls:[...walls],mapped}:null;
+      config.complete(snapshot,control,targeting);
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
@@ -2150,6 +2172,48 @@ function trackingUI(){
     host.dataset.rtMounted='1';const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','Approved tactical movement or attack overlay');host.append(canvas);
     const {frame,positions,models,board,walls,objectives,plan}=preview;draw(canvas,frame,positions,models,board,walls,objectives,plan,false);
   }
+  function renderTargetMap(host,scene,{actorKey,targets,range,selected,assessments,onSelect}){
+    if(!host||!scene?.frame||!scene.positions[actorKey])return;
+    let canvas=host.querySelector('canvas');
+    if(!canvas){canvas=document.createElement('canvas');canvas.setAttribute('aria-label','Battlefield target map. Tap a highlighted NPO to select it.');host.append(canvas);}
+    const {frame,board,positions,models}=scene,detail=detailFor(frame),ctx=canvas.getContext('2d');
+    canvas.width=detail.width;canvas.height=detail.height;
+    ctx.setTransform(canvas.width/frame.width,0,0,canvas.height/frame.height,0,0);
+    ctx.drawImage(detail,0,0,frame.width,frame.height);
+    const actor=positions[actorKey],actorModel=models.find(m=>m.key===actorKey);
+    if(!actorModel||!Number.isFinite(actorModel.base)||actorModel.base<=0)return;
+    const px=(board.x1-board.x0)/board.width,py=(board.y1-board.y0)/board.height;
+    const actorRadius=actorModel.base/50.8;
+    const radius=(range+actorRadius);
+    if(Number.isFinite(range)){
+      ctx.beginPath();ctx.ellipse(actor.x,actor.y,radius*px,radius*py,0,0,2*Math.PI);
+      ctx.fillStyle='#76f5a820';ctx.fill();ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.stroke();
+      ctx.strokeStyle='#76f5a8';ctx.lineWidth=2.5;ctx.stroke();
+    }
+    function mark(p,r,color,label,chosen=false){
+      ctx.beginPath();ctx.arc(p.x,p.y,r+(chosen?3:0),0,Math.PI*2);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.stroke();
+      ctx.strokeStyle=color;ctx.lineWidth=chosen?4:2.5;ctx.stroke();
+      ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+      const w=ctx.measureText(label).width+8,y=Math.max(8,p.y-r-9);
+      ctx.fillStyle='#06100c';ctx.fillRect(Math.max(0,Math.min(frame.width-w,p.x-w/2)),y-7,w,14);
+      ctx.fillStyle=color;ctx.fillText(label,Math.max(w/2,Math.min(frame.width-w/2,p.x)),y);
+    }
+    mark(actor,actorRadius*px,'#91caff','YOU');
+    for(const target of targets){
+      const p=positions[target.key];if(!p)continue;
+      const m=models.find(m=>m.key===target.key),r=(m?.base||32)/50.8*px;
+      const status=assessments[target.key]?.status;
+      mark(p,r,status==='out'?'#ff8c8c':status==='uncertain'?'#ffd077':'#76f5a8',String(target.number),selected===target.key);
+    }
+    canvas.onclick=e=>{
+      const rect=canvas.getBoundingClientRect(),p={x:(e.clientX-rect.left)*frame.width/rect.width,y:(e.clientY-rect.top)*frame.height/rect.height};
+      // Resolve close bases by nearest centre, then check that specific target.
+      // Never choose a nearby eligible model when the player tapped a grey/red one.
+      const hit=targets.filter(t=>positions[t.key]).map(t=>({t,d:core.dist(p,positions[t.key]),r:(models.find(m=>m.key===t.key)?.base||32)/50.8*px}))
+        .filter(x=>x.d<=x.r+6).sort((a,b)=>a.d-b.d)[0];
+      if(hit&&range!==null)onSelect(assessments[hit.t.key]?.status==='out'?'':hit.t.key);
+    };
+  }
   function confirmedEnemyControlRange({token,turn,activationNumber,missionNumber,models,actorKey}){
     const s=session;
     if(!s||s.token!==token||s.turn!==turn||Number(s.scanKey?.split(':')[1])!==activationNumber||!s.mapped||!s.board||!s.mapFit)return null;
@@ -2172,7 +2236,7 @@ function trackingUI(){
   }
   function clearPreview(){preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition};
+  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

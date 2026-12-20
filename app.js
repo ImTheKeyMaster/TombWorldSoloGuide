@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.37';
+  const APP_VERSION = '10.2.38';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5239,8 +5239,8 @@ document.addEventListener('touchend',function(e){
     if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='firefight'||state.nextSide!=='npo'||state.completed||state.gameEnd||state.activeNpoId||modal.open||state.pendingDice||state.fightState||state.combatState||!readyNpos().length)return;
     tryAutoRecon();
   }
-  function setReconCombatMeasurement(side,id,snapshot,actionKey=null){
-    reconCombatMeasurement=snapshot?{token:state,key:reconActivationKey(),side,id,actionKey,snapshot}:null;
+  function setReconCombatMeasurement(side,id,snapshot,actionKey=null,targeting=null){
+    reconCombatMeasurement=snapshot?{token:state,key:reconActivationKey(),side,id,actionKey,snapshot,targeting}:null;
   }
   function reconCombatRange(side,id,fromSide,fromId,toSide,toId,inches,actionKey=null){
     const m=reconCombatMeasurement;
@@ -5288,7 +5288,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control)=>measurement?measurement.complete(snapshot,control):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -8931,9 +8931,11 @@ function showPlayerActivation(){
       const selected=npo.id===selectedId;
       const current=projectedNpoWounds(npo.id,stage);
       const maximum=npo.maxWounds;
+      const name=npoName(npo), numbered=name.match(/^(.*) (\d+)$/);
       return `<button type="button" class="experimental-roster-item player-combat-target-item${selected?' selected':''}" role="radio" aria-checked="${selected}" tabindex="${selected||(!selectedId&&index===0)?'0':'-1'}" data-player-combat-target="${escapeHtml(npo.id)}" aria-label="${escapeHtml(`${npoName(npo)}, ${current} of ${maximum} wounds, save ${npo.save}+`)}">
         <span class="experimental-roster-image">${experimentalNecronPortraitMarkup(npo,`playerCombatTargetPortrait-${index}`,'experimental-roster-tinted-svg')}</span>
-        <span class="experimental-roster-name">${escapeHtml(npoName(npo))}</span>
+        <span class="experimental-roster-name" title="${escapeHtml(npoName(npo))}">${escapeHtml((numbered?numbered[1]:name).replace(/^Canoptek /,''))}</span>
+        ${numbered?`<span class="player-combat-target-number">#${escapeHtml(numbered[2])}</span>`:''}
         <span class="player-combat-target-wounds">${escapeHtml(String(current))}/${escapeHtml(String(maximum))} wounds</span>
       </button>`;
     }).join('');
@@ -8975,20 +8977,29 @@ function showPlayerActivation(){
 
     // A player may have moved since the last NPO scan. Refresh once for this
     // attack, after movement and before the target/weapon is chosen.
-    const requiresRangeScan=reconTrackingEnabled()&&state.phase==='firefight'&&attackType==='shoot'&&(targets.some(n=>n.type==='Canoptek Macrocyte Warrior'||npoDefinition(n.type)?.id==='hexmark-destroyer')||tombWorldEventActive('dark-of-the-tomb')||weapons.some((weapon,weaponIndex)=>{const profile=playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage});return weaponHasRule(profile,'blast')||weaponHasRule(profile,'torrent');}));
+    const requiresRangeScan=reconTrackingEnabled()&&state.phase==='firefight'&&attackType==='shoot';
     if(requiresRangeScan){
       const token=state,key=reconPlayerActionKey(stage,attackType),id=stage.playerOperativeId;
       if(reconPlayerScanAttempt?.token!==token||reconPlayerScanAttempt.key!==key||reconPlayerScanAttempt.id!==id){
         reconPlayerScanAttempt={token,key,id};
         const valid=()=>state===token&&reconPlayerActionKey(stage,attackType)===key;
-        const resume=snapshot=>{if(!valid())return;setReconCombatMeasurement('player',id,snapshot,key);showPendingPlayerAttackWizard(stage,attackType,onResolved,onCancel,preferredTargetId);};
-        try{if(showReconTracking(null,false,false,{id,valid,complete:resume,manual:()=>resume(null)}))return;}catch(error){recordReconLaunchError(error);}
+        const resume=(snapshot,_control,targeting)=>{if(!valid())return;setReconCombatMeasurement('player',id,snapshot,key,targeting);showPendingPlayerAttackWizard(stage,attackType,onResolved,onCancel,preferredTargetId);};
+        try{if(showReconTracking(null,false,false,{id,valid,targeting:true,complete:resume,manual:()=>resume(null),closed:()=>resume(null)}))return;}catch(error){recordReconLaunchError(error);}
       }
     }
 
+    const actorKey='p:'+stage.playerOperativeId;
+    const measurement=reconCombatMeasurement;
+    const targetScene=requiresRangeScan&&measurement?.token===state&&measurement.key===reconActivationKey()&&measurement.actionKey===reconPlayerActionKey(stage,attackType)&&measurement.id===stage.playerOperativeId?measurement.targeting:null;
+    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&window.TombWorldReconTracking?.renderTargetMap);
+    const mapTargets=useTargetMap?targets.map((n,index)=>({key:'n:'+n.id,id:n.id,name:npoName(n),number:index+1})):[];
+    let targetAssessments={},rangeCheckKey=null,selectedAssessment=null;
+    const fallbackRangeCheck=requiresRangeScan&&!useTargetMap;
+    let fallbackRange=null;
+    const mapControl=useTargetMap?`<div class="field rt-targeting-field"><label for="combatTarget">Target NPO</label><p class="rt-targeting-hint" id="reconTargetHint" aria-live="polite"></p><div class="recon-frame rt-targeting-map" id="reconTargetMap"></div><select id="combatTarget"><option value="">Tap a highlighted miniature...</option>${mapTargets.map(t=>`<option value="${escapeHtml(t.id)}"${t.id===preferredTargetId?' selected':''}>${escapeHtml(t.number+'. '+t.name)}</option>`).join('')}</select><label class="check-row compact-check" id="reconTargetVerify" hidden><input type="checkbox" id="reconTargetVerified"><span><strong id="reconTargetVerifyText">Confirm the target is in range and visible.</strong></span></label></div>`:'';
     const singleTarget=targets.length===1?targets[0]:null;
     const useExperimentalTargetRail=document.documentElement.dataset.ui==='tomb'&&!singleTarget;
-    const targetControl=useExperimentalTargetRail
+    const targetControl=useTargetMap?mapControl:useExperimentalTargetRail
       ? experimentalPlayerAttackTargetRail(targets,stage,preferredTargetId,targetSideLabel)
       : singleTarget
       ? `<div class="field"><label>Target ${targetSideLabel}</label><div class="readonly-select">${escapeHtml(npoName(singleTarget))} · Wounds ${projectedNpoWounds(singleTarget.id,stage)}/${singleTarget.maxWounds} · Save ${singleTarget.save}+</div><input type="hidden" id="combatTarget" value="${singleTarget.id}"></div>`
@@ -8997,6 +9008,7 @@ function showPlayerActivation(){
     const weaponControl=weapons.length===1
       ? `<div class="${weaponFieldClass}"><label>Weapon</label><div class="readonly-select">${escapeHtml(weapons[0].name)}</div><input type="hidden" id="playerWeaponSelect" value="0"></div>`
       : `<div class="${weaponFieldClass}"><label>Weapon</label><select id="playerWeaponSelect"><option value="">Select a weapon...</option>${weapons.map((weapon,index)=>`<option value="${index}">${escapeHtml(weapon.name)}</option>`).join('')}</select></div>`;
+    const selectionControls=useTargetMap?`${weaponControl}${targetControl}`:`${targetControl}${weaponControl}`;
     const ammunitionAvailable=attackType==='shoot'&&isDeathwatchPlayerTeam()&&!deathwatchAmmoTransaction().used;
     const ammunitionControl=ammunitionAvailable
       ? `<div class="field deathwatch-ammunition-field"><label for="deathwatchAmmo">Special Issue Ammunition (once per turning point)</label><select id="deathwatchAmmo"><option value="">No special ammunition</option>${DEATHWATCH_SPECIAL_AMMO.map(rule=>`<option value="${escapeHtml(rule)}"${stage.deathwatchAmmoRule===rule?' selected':''}>${escapeHtml(rule)}</option>`).join('')}</select><div class="readonly-select" id="deathwatchAmmoUnavailable" hidden>No special ammunition</div></div>`
@@ -9018,8 +9030,8 @@ function showPlayerActivation(){
     showModal(`Resolve ${attackLabel} Attack`,`
       ${priorElimination}
       <p ${useExperimentalTargetRail?'tabindex="-1" data-dialog-focus':''}>Select the target and attack profile before rolling.</p>
-      ${targetControl}
-      ${weaponControl}
+      ${selectionControls}
+      ${fallbackRangeCheck?'<div id="reconFallbackRange" hidden><p class="muted" id="reconFallbackRangeError" hidden>Target is outside the selected weapon’s range.</p><label class="check-row compact-check" id="reconFallbackVerify" hidden><input type="checkbox" id="reconFallbackVerified"><span><strong>Confirm the target is within weapon range.</strong></span></label></div>':''}
       ${ammunitionControl}
       ${showAmmoGuidance?'<section class="deathwatch-ammo-benefit" id="deathwatchAmmoBenefit" aria-live="polite" aria-label="Selected special issue ammunition benefit" hidden></section>':''}
       ${secondShootHint}
@@ -9032,7 +9044,7 @@ function showPlayerActivation(){
     const targetSelect=$('#combatTarget');
     const weaponSelect=$('#playerWeaponSelect');
     const renderChoices=()=>{
-      const target=activeNpos().find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
+      let target=activeNpos().find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
       const weaponIndex=selectedPlayerWeaponIndex(weaponSelect.value,weapons);
       const weapon=weaponIndex<0?null:weapons[weaponIndex];
       const weaponSummary=$('#playerWeaponSummary');
@@ -9052,6 +9064,33 @@ function showPlayerActivation(){
         }
       }
       const profile=weapon?playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage}):null;
+      if(useTargetMap){
+        const range=weapon?(weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
+        targetAssessments=Object.fromEntries(mapTargets.map(t=>[t.key,range===null?{status:'out',reason:'Choose weapon first',distance:null}:window.TombWorldReconTracking.targetingAssessment(targetScene,actorKey,t.key,range)]));
+        for(const t of mapTargets){
+          const option=[...targetSelect.options].find(o=>o.value===t.id),assessment=targetAssessments[t.key];
+          option.disabled=range===null||assessment.status==='out';
+          option.textContent=t.number+'. '+t.name+(assessment.distance!=null?' · '+assessment.distance.toFixed(1)+'″':'')+(assessment.status==='eligible'?'':' · '+assessment.reason);
+        }
+        if(target&&targetAssessments['n:'+target.id]?.status==='out'){targetSelect.value='';target=null;}
+        selectedAssessment=target?targetAssessments['n:'+target.id]:null;
+        const nextCheckKey=weaponIndex+':'+(target?.id||'');
+        if(nextCheckKey!==rangeCheckKey){$('#reconTargetVerified').checked=false;rangeCheckKey=nextCheckKey;}
+        $('#reconTargetVerify').hidden=selectedAssessment?.status!=='uncertain';
+        $('#reconTargetVerifyText').textContent=selectedAssessment?.reason==='Verify visibility around terrain'?'Confirm the target is visible on the tabletop.':'Confirm the target is in range and visible on the tabletop.';
+        $('#reconTargetHint').textContent=range===null?'Choose a weapon to display its range.':(Number.isFinite(range)?range+'″ from the edge of your operative’s base. ':'No maximum range. ')+(mapTargets.some(t=>targetAssessments[t.key].status!=='out')?'Tap a green or amber target. Red targets are unavailable.':'No targets within range.');
+        window.TombWorldReconTracking.renderTargetMap($('#reconTargetMap'),targetScene,{actorKey,targets:mapTargets,range,selected:target?'n:'+target.id:null,assessments:targetAssessments,onSelect:key=>{targetSelect.value=key?key.slice(2):'';renderChoices();}});
+      }
+      if(fallbackRangeCheck){
+        const range=weapon?(weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
+        const check=target&&Number.isFinite(range)?reconPlayerRange(stage,attackType,target.id,range):true;
+        const nextCheckKey=weaponIndex+':'+(target?.id||'');
+        if(nextCheckKey!==rangeCheckKey){$('#reconFallbackVerified').checked=false;rangeCheckKey=nextCheckKey;}
+        $('#reconFallbackRange').hidden=check===true;
+        $('#reconFallbackRangeError').hidden=check!==false;
+        $('#reconFallbackVerify').hidden=check!==null;
+        fallbackRange=check;
+      }
       $('#playerWeaponSummaryContent').innerHTML=weapon
         ? `<div class="weapon-profile-stats">${weapon.attacks} dice · ${weapon.hit}+ · ${escapeHtml(weapon.damage)}</div>${weaponRulesHtml(profile,{semanticHeading:true})}`
         : '';
@@ -9077,9 +9116,10 @@ function showPlayerActivation(){
           : '';
       }
       $('#openCombatResolution').disabled=!target||!weapon||insufficientAp;
+      if(useTargetMap&&(selectedAssessment?.status==='out'||selectedAssessment?.status==='uncertain'&&!$('#reconTargetVerified').checked)||fallbackRangeCheck&&(fallbackRange===false||fallbackRange===null&&!$('#reconFallbackVerified').checked))$('#openCombatResolution').disabled=true;
     };
     targetSelect.addEventListener('change',renderChoices);
-    if(useExperimentalTargetRail){
+    if(useExperimentalTargetRail&&!useTargetMap){
       const buttons=$$('[data-player-combat-target]',modal);
       const selectTarget=id=>{
         if(!targets.some(npo=>npo.id===id))return;
@@ -9107,6 +9147,8 @@ function showPlayerActivation(){
       });
     }
     weaponSelect.addEventListener('change',renderChoices);
+    $('#reconTargetVerified')?.addEventListener('change',renderChoices);
+    $('#reconFallbackVerified')?.addEventListener('change',renderChoices);
     $('#deathwatchAmmo')?.addEventListener('change',renderChoices);
     $('#cancelPendingAttack').onclick=()=>cancelPendingPlayerCombat(stage,attackType,onCancel);
     $('#openCombatResolution').onclick=()=>{
@@ -9125,6 +9167,15 @@ function showPlayerActivation(){
         return;
       }
       const profile=playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage});
+      if(fallbackRangeCheck){
+        const range=weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity;
+        const within=Number.isFinite(range)?reconPlayerRange(stage,attackType,target.id,range):true;
+        if(within===false||within===null&&!$('#reconFallbackVerified').checked){renderChoices();return;}
+      }
+      if(useTargetMap){
+        const assessment=window.TombWorldReconTracking.targetingAssessment(targetScene,actorKey,'n:'+target.id,weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity);
+        if(assessment.status==='out'||assessment.status==='uncertain'&&!$('#reconTargetVerified').checked){renderChoices();return;}
+      }
       const pending=activePlayerActivation()?.pendingAction;
       if(pending&&attackType==='shoot'){
         const required=1+deathwatchSecondShootExtraCost(activePlayerActivation(),weapon.name);
@@ -9168,7 +9219,7 @@ function showPlayerActivation(){
     const requiresStage3TargetCheck=attackType==='shoot'&&(npoDefinition(singleTarget?.type)?.id==='royal-warden'&&activeNpos().some(item=>npoDefinition(item.type)?.id==='lychguard'&&item.order==='Engage')||npoDefinition(singleTarget?.type)?.id==='skorpekh-destroyer'&&singleTarget.order==='Conceal');
     const requiresTabletopCheck=requiresStage3TargetCheck||singleProfile&&['seek-light','blast','torrent'].some(ruleId=>weaponHasRule(singleProfile,ruleId));
     const rulesRequireSelection=attackType==='shoot'&&tombWeaponRulesAtSelection()&&Boolean(weaponRulesHtml(singleProfile));
-    if(!isPvpMode()&&!(attackType==='shoot'&&isDeathwatchPlayerTeam())&&singleTarget&&weapons.length===1&&singleTarget.type!=='Canoptek Macrocyte Warrior'&&!darkDistance&&!requiresTabletopCheck&&!rulesRequireSelection)showPlayerCombatResolution(stage,attackType,singleTarget.id,0,onResolved,onCancel);
+    if(!useTargetMap&&!fallbackRangeCheck&&!isPvpMode()&&!(attackType==='shoot'&&isDeathwatchPlayerTeam())&&singleTarget&&weapons.length===1&&singleTarget.type!=='Canoptek Macrocyte Warrior'&&!darkDistance&&!requiresTabletopCheck&&!rulesRequireSelection)showPlayerCombatResolution(stage,attackType,singleTarget.id,0,onResolved,onCancel);
   }
 
   function showPlayerCombatResolution(stage,attackType,targetId,weaponIndex,onResolved,onCancel,{result=null,animate=true,moreThanEight=null,attackerWithinTwo:confirmedWithinTwo=null,deferRoll=false,committedAttackDice=null,committedDefenseDice=null}={}){
