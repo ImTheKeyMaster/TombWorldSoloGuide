@@ -316,7 +316,7 @@ function trackingCore(){
     const barriers=walls.map(w=>w.map(p=>physical(p,board)));
     const obj=objectives.map(p=>({...physical(p,board),label:p.label||'mission objective'}));
     const futureBarriers=(futureWalls||walls).map(w=>w.map(p=>physical(p,board)));
-    const obstacles=terrain.map(t=>({...physical(t,board),r:t.r/(board.x1-board.x0)*board.width*.65}));
+    const obstacles=terrain.map(t=>({...physical(t,board),kind:t.kind,r:t.r/(board.x1-board.x0)*board.width*.65}));
     const closedDoors=doors.filter(d=>!d.open).map(d=>({...physical(d,board),id:d.id}));
     const edge=(a,b)=>Math.max(0,dist(a.p,b.p)-a.r-b.r);
     function clear(a,b,r=0,segments=barriers){
@@ -332,6 +332,12 @@ function trackingCore(){
     // A candidate that requires a tabletop ruling must not prevent another ready NPO from acting.
     function evaluate(a){
     const skipped=[];
+    // An operative may stand on a teleport pad and move off it normally.
+    // Keep other pads out of automatic route suggestions until pad-specific
+    // movement and teleportation are supported by the tactical planner.
+    const startingPads=obstacles.filter(t=>t.kind==='teleport'&&dist(a.p,t)<=t.r/.65);
+    const blockingTerrain=obstacles.filter(t=>!startingPads.includes(t));
+    const clearOfStartingPad=p=>startingPads.every(t=>dist(p,t)>=t.r/.65+a.r+.08);
     const inControl=players.some(b=>control(a,b));
     // Borderline base-to-base estimates cannot establish control range reliably.
     if(players.some(b=>Math.abs(edge(a,b)-1)<.15&&visible(a,b)))return report('control','Control range is too close to the 1-inch boundary to estimate reliably.',a);
@@ -339,7 +345,7 @@ function trackingCore(){
     const canFollow=id=>a.ap>=2&&Array.isArray(order)&&order.some(name=>String(name).toLowerCase().split(' ')[0]===id);
     function legalSegment(from,to,chargeTarget=null,segments=barriers){
       if(to.x<a.r+.1||to.y<a.r+.1||to.x>board.width-a.r-.1||to.y>board.height-a.r-.1||!clear(from,to,a.r,segments))return false;
-      if(obstacles.some(t=>segmentDistance(t,from,to)<a.r+t.r+.08))return false;
+      if(blockingTerrain.some(t=>segmentDistance(t,from,to)<a.r+t.r+.08))return false;
       for(const b of units.filter(b=>b.key!==a.key)){
         if(segmentDistance(b.p,from,to)<a.r+b.r+.08)return false;
         if(b.side==='player'&&b.key!==chargeTarget?.key&&segmentDistance(b.p,from,to)<a.r+b.r+1.04)return false;
@@ -359,7 +365,7 @@ function trackingCore(){
           const legal=(p,q)=>legalSegment(p,q,target),grid=routeGrid(board,a.p,legal,legal,max);
           grid.nodes.forEach((p,i)=>{
             const d=grid.reach.distance[i],gap=dist(p,target.p)-a.r-target.r;
-            if(!Number.isFinite(d)||gap<.1||gap>.85||!clear(p,target.p))return;
+            if(!Number.isFinite(d)||!clearOfStartingPad(p)||gap<.1||gap>.85||!clear(p,target.p))return;
             const score=target.wounds*100+d;
             if(!best||score<best.score)best={score,move:result(grid,i,{target:target.key,intent:'Reach '+(target.name||'the enemy')+' in control range.',followUp:canFollow('fight')?'fight':null})};
           });
@@ -395,7 +401,7 @@ function trackingCore(){
       // An immediately attainable shot outranks longer-term positioning.
       if(shootFocus&&canFollow('shoot')){
         let best=null;
-        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25)return;const t=targets(a,'shoot',p)[0];if(!t)return;const score=t.wounds*100+d;if(!best||score<best.score)best={i,t,score};});
+        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p))return;const t=targets(a,'shoot',p)[0];if(!t)return;const score=t.wounds*100+d;if(!best||score<best.score)best={i,t,score};});
         if(best)return result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot'});
       }
       for(const group of groups){
@@ -404,7 +410,7 @@ function trackingCore(){
         let best=null;
         grid.nodes.forEach((p,i)=>{
           const d=grid.reach.distance[i],remaining=field.distance[i];
-          if(!Number.isFinite(d)||!Number.isFinite(remaining)||d<.25||baseline-remaining<.45)return;
+          if(!Number.isFinite(d)||!Number.isFinite(remaining)||d<.25||baseline-remaining<.45||!clearOfStartingPad(p))return;
           const score=remaining+d*.03;
           if(!best||score<best.score)best={i,score};
         });
@@ -455,7 +461,7 @@ function trackingCore(){
     // small measurement errors when a miniature is close to a wall.
     if(skipped.length&&(a.p.x<a.r-.2||a.p.y<a.r-.2||a.p.x>board.width-a.r+.2||a.p.y>board.height-a.r+.2
       ||barriers.some(([p,q])=>segmentDistance(a.p,p,q)<a.r-.2)
-      ||obstacles.some(t=>dist(a.p,t)<a.r+t.r-.2)
+      ||blockingTerrain.some(t=>dist(a.p,t)<a.r+t.r-.2)
       ||units.some(b=>b.key!==a.key&&dist(a.p,b.p)<a.r+b.r-.2))){
       return report('placement','The acting miniature overlaps the board edge, terrain or another base. Verify its position and the terrain alignment.',a);
     }
@@ -710,12 +716,12 @@ function mapCore(){
   // Digitized from Assets/Maps/mission-01..06.png, not the legacy schematic JSON.
   // Coordinates are in the map image's playable area (45,45)-(1035,885).
   const layouts={
-    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331],[380,331],[648,331],[716,130],[716,533],[380,601],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40],[578,811,40]],objectives:[[1035,465,'Escape']]},
-    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130],[850,265],[381,331],[514,331],[178,537],[578,403],[850,536],[650,601],[312,668],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40],[510,668,40]],objectives:[]},
-    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525],[267,591],[738,523],[945,455],[679,726],[945,726]],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40],[810,665,40]],objectives:[[134,525,'Search site'],[467,455,'Search site'],[807,391,'Search site']]},
-    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118],[675,185],[945,185],[470,385],[135,455],[675,455],[945,455],[202,525],[740,525],[406,727]],terrain:[[272,266,27],[401,271,40],[655,323,51],[882,289,27],[809,392,40],[406,589,27],[598,588,27]],objectives:[[655,323,'Sarcophagus']]},
-    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254],[740,148],[673,322],[812,322],[877,391],[945,458],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40],[943,532,40]],objectives:[]},
-    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264],[588,128],[648,332],[588,401],[451,533],[524,604],[657,604],[928,604],[178,804],[451,806]],terrain:[[454,131,27],[727,196,27],[510,261,40],[649,539,40],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
+    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331],[380,331],[648,331],[716,130],[716,533],[380,601],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40,'teleport'],[578,811,40,'teleport']],objectives:[[1035,465,'Escape']]},
+    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130],[850,265],[381,331],[514,331],[178,537],[578,403],[850,536],[650,601],[312,668],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40,'teleport'],[510,668,40,'teleport']],objectives:[]},
+    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525],[267,591],[738,523],[945,455],[679,726],[945,726]],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40,'teleport'],[810,665,40,'teleport']],objectives:[[134,525,'Search site'],[467,455,'Search site'],[807,391,'Search site']]},
+    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118],[675,185],[945,185],[470,385],[135,455],[675,455],[945,455],[202,525],[740,525],[406,727]],terrain:[[272,266,27],[401,271,40,'teleport'],[655,323,51],[882,289,27],[809,392,40,'teleport'],[406,589,27],[598,588,27]],objectives:[[655,323,'Sarcophagus']]},
+    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254],[740,148],[673,322],[812,322],[877,391],[945,458],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40,'teleport'],[943,532,40,'teleport']],objectives:[]},
+    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264],[588,128],[648,332],[588,401],[451,533],[524,604],[657,604],[928,604],[178,804],[451,806]],terrain:[[454,131,27],[727,196,27],[510,261,40,'teleport'],[649,539,40,'teleport'],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
   };
   // A connected room network is fixed; disconnected wall components can
   // move as a unit. Determine connections in the original mission coordinates.
@@ -763,7 +769,7 @@ function mapCore(){
       let start=0;const half=1.05*W/board.width;
       for(const t of [...gaps,len+half]){const end=Math.min(len,t-half);if(end>start)walls.push([{x:a.x+dx*start/len,y:a.y+dy*start/len},{x:a.x+dx*end/len,y:a.y+dy*end/len}]);start=Math.max(start,t+half);}
     }
-    const terrain=l.terrain.map(([x,y,r],id)=>({...point(x,y,edits.terrain?.[id]),id,r:r/990*W}));
+    const terrain=l.terrain.map(([x,y,r,kind='obstacle'],id)=>({...point(x,y,edits.terrain?.[id]),id,r:r/990*W,kind}));
     const objectives=l.objectives.map(([x,y,label])=>{
       const id=l.terrain.findIndex(([tx,ty])=>Math.hypot(x-tx,y-ty)<=3);
       return {...point(x,y,id>=0?edits.terrain?.[id]:null),label};
@@ -878,14 +884,15 @@ function mapCore(){
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   const rays=Array.from({length:32},(_,k)=>[Math.cos(k*Math.PI/16),Math.sin(k*Math.PI/16)]);
-  // Reject known fixed terrain including wall caps with circular highlights.
+  // Reject blocking terrain and wall caps, but allow photographed bases
+  // to occupy teleport pads. A fitted base still needs image evidence.
   function terrainBlocked(point,r,walls=[],terrain=[]){
     const nearWall=([a,b])=>{
       const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
       const t=den?Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/den)):0;
       return dist(point,{x:a.x+t*dx,y:a.y+t*dy})<Math.max(3,r*.6);
     };
-    return walls.some(nearWall)||terrain.some(t=>dist(point,t)<Math.max(5,t.r*.75)+r*.2);
+    return walls.some(nearWall)||terrain.some(t=>t.kind!=='teleport'&&dist(point,t)<Math.max(5,t.r*.75)+r*.2);
   }
   function snap(data,w,h,tap,r,blocked=()=>false){
     if(data.length!==w*h*4||!Number.isFinite(tap.x)||!Number.isFinite(tap.y)||!Number.isFinite(r))return null;
