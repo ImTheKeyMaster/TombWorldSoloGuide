@@ -451,3 +451,71 @@ console.log('Automatic unexpected movement, rotation, stationary identity and am
   a.equal(scan(scene(actual,true,offPlan)).a,null,'multiple new bases: correction required');
   console.log('Destination-guided and unplanned movement on textured terrain passed.');
 }
+
+// Teleport pads remain individually adjustable, but unlike other scatter
+// they are legal miniature locations in every orientation and mission.
+{
+  const board={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+  const expectedPadIds=[[5,6],[5,6],[5,6],[1,4],[5,6],[2,3]];
+  for(let mission=1;mission<=6;mission++)for(let rotation=0;rotation<4;rotation++){
+    const layout=c.maps.geometry(mission,board,rotation);
+    const pads=layout.terrain.filter(t=>t.kind==='teleport');
+    a.deepEqual(pads.map(p=>p.id),expectedPadIds[mission-1]);
+    a.equal(layout.terrain.filter(t=>t.kind==='obstacle').length,5);
+    for(const pad of pads){
+      a.equal(c.snapping.terrainBlocked(pad,12,[],layout.terrain),false);
+      const edits=c.maps.dragPiece(board,layout,{},'terrain',pad.id,8,5);
+      const moved=c.maps.geometry(mission,board,rotation,[],layout.fit,edits);
+      const after=moved.terrain[pad.id];
+      a.equal(after.kind,'teleport');
+      a.equal(c.snapping.terrainBlocked(after,12,[],[after]),false);
+    }
+    for(const obstacle of layout.terrain.filter(t=>t.kind==='obstacle')){
+      a(c.snapping.terrainBlocked(obstacle,12,[],layout.terrain));
+    }
+  }
+  // Synthetic overhead photo: the miniature's rim is distinct from the
+  // larger pad underneath. Neither manual selection nor frame tracking
+  // should reject it just because its base is on the pad.
+  const w=240,h=176,r=10,pad={x:143,y:94,r:23,kind:'teleport'},origin={x:60,y:46};
+  const bounds={x0:0,y0:0,x1:w,y1:h,width:30,height:22};
+  const obstacle={x:185,y:38,r:23,kind:'obstacle'};
+  const blocked=(p,radius=r)=>c.snapping.terrainBlocked(p,radius,[],[pad,obstacle]);
+  function scene(model){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const p={x,y},d=c.dist(p,pad),m=model?c.dist(p,model):Infinity;
+      const value=m<=r?(m>=r-2?48:120+(x+y)%40):d<=pad.r?(d>pad.r-3?56:96):165+(x+y)%9;
+      data.set([value,value,value,255],(y*w+x)*4);
+    }
+    return data;
+  }
+  const before=scene(origin),after=scene(pad);
+  const hit=c.snapping.identify(after,w,h,pad,r,blocked);
+  a(hit&&hit.reason===null&&c.dist(hit.hit,pad)<=2);
+  a.equal(c.snapping.identify(after,w,h,pad,r,p=>c.snapping.terrainBlocked(p,r,[],[{...pad,kind:'obstacle'}])).reason,'terrain');
+  const prior={...origin,r,template:c.patch(before,w,h,origin,r)};
+  const old={a:prior},roster=[{key:'a'}];
+  for(const expected of [null,pad]){
+    const tracked=c.track(old,after,w,h,bounds,roster,new Set(['a']),before,blocked,'a',expected);
+    a(tracked.a&&c.dist(tracked.a,pad)<=2,JSON.stringify(tracked));
+    const stationary=c.track(tracked,after,w,h,bounds,roster,new Set(),after,blocked);
+    a(stationary.a&&c.dist(stationary.a,pad)<=2);
+    const movedOff=c.track(tracked,before,w,h,bounds,roster,new Set(['a']),after,blocked,'a',origin);
+    a(movedOff.a&&c.dist(movedOff.a,origin)<=2);
+  }
+  a.equal(c.track(old,before,w,h,bounds,roster,new Set(['a']),before,blocked,'a',pad).a,null,'empty unchanged pad is not a move');
+  a(c.snapping.terrainBlocked(pad,r,[[{x:pad.x,y:0},{x:pad.x,y:h}]],[pad]),'a pad must not hide a wall overlap');
+
+  // A model on a pad can move away without a false placement error. Other
+  // terrain remains blocked and the destination is clear of the pad edge.
+  const actorPad={x:100,y:100,r:12,kind:'teleport'};
+  const moveArgs={...args,positions:{'n:a':actorPad,'p:b':{x:220,y:100}},models:[{...models[0],canShoot:false,focus:'fight'},models[1]],actionOrder:()=>['Reposition']};
+  const plan=c.plan({...moveArgs,terrain:[actorPad]});
+  a(plan&&plan.id==='reposition');
+  a(c.dist(plan.destination,actorPad)>=actorPad.r+models[0].base/50.8*10);
+  const diagnostics=[];
+  a.equal(c.plan({...moveArgs,terrain:[{...actorPad,kind:'obstacle'}],diagnostics}),null);
+  a.equal(diagnostics[0].code,'placement');
+  console.log('Teleport pad identification, movement tracking, all mission layouts and blocking terrain regressions passed.');
+}

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.33
+# Tomb World Battle Guide v10.2.34
+
+## v10.2.34
+
+- Battlefield Recon recognizes both teleport pads as valid miniature positions in every mission, including movement scans and subsequent NPO actions. Wall and other terrain overlap checks remain in place. No camera relay update required.
 
 ## v10.2.33
 
