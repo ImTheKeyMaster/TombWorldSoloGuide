@@ -3,6 +3,7 @@ function trackingCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
   const bounded=(v,a,b)=>Math.max(a,Math.min(b,v));
   const inside=(p,b)=>p.x>=b.x0&&p.x<=b.x1&&p.y>=b.y0&&p.y<=b.y1;
+  const trackingGrid=13,searchGrid=7;
   // Normalize modest global auto-exposure and white-balance changes before
   // comparing pixels. A local motion limit prevents a moving model being
   // hidden by the much larger area of stationary background.
@@ -54,21 +55,35 @@ function trackingCore(){
     const t=d?bounded(((p.x-a.x)*dx+(p.y-a.y)*dy)/d,0,1):0;
     return dist(p,{x:a.x+t*dx,y:a.y+t*dy});
   }
-  function patch(data,w,h,p,r,angle=0){
-    const out=[],cos=Math.cos(angle),sin=Math.sin(angle);
-    for(let y=-3;y<=3;y++)for(let x=-3;x<=3;x++){
-      const xx=Math.round(p.x+(x*cos-y*sin)*r/3),yy=Math.round(p.y+(x*sin+y*cos)*r/3);
+  function centerTemplate(out){
+    let mean=0;for(let i=0;i<out.length;i+=3)mean+=out[i];
+    mean/=out.length/3;
+    for(let i=0;i<out.length;i+=3)out[i]-=mean;
+    return out;
+  }
+  function patch(data,w,h,p,r,angle=0,grid=trackingGrid){
+    const out=[],cos=Math.cos(angle),sin=Math.sin(angle),half=(grid-1)/2,scale=r/half;
+    for(let y=-half;y<=half;y++)for(let x=-half;x<=half;x++){
+      const xx=Math.round(p.x+(x*cos-y*sin)*scale),yy=Math.round(p.y+(x*sin+y*cos)*scale);
       if(xx<0||yy<0||xx>=w||yy>=h)return null;
       const i=(yy*w+xx)*4;
       out.push((data[i]+data[i+1]+data[i+2])/3,data[i]-data[i+1],data[i+2]-data[i+1]);
     }
-    let mean=0;for(let i=0;i<out.length;i+=3)mean+=out[i]/49;
-    for(let i=0;i<out.length;i+=3)out[i]-=mean;
-    return out;
+    return centerTemplate(out);
+  }
+  function searchTemplate(template){
+    if(!template)return null;
+    // The 13×13 template contains the old 7×7 sample points exactly.
+    // Recenter the subsampled luminance for the fast first-pass search.
+    const out=[],stride=(trackingGrid-1)/(searchGrid-1);
+    for(let y=0;y<trackingGrid;y+=stride)for(let x=0;x<trackingGrid;x+=stride){
+      const i=(y*trackingGrid+x)*3;out.push(template[i],template[i+1],template[i+2]);
+    }
+    return centerTemplate(out);
   }
   function matchScore(a,b){
-    if(!a||!b)return Infinity;
-    let s=0;for(let i=0;i<a.length;i++)s+=Math.abs(a[i]-b[i])*(i%3===0?1:.45);
+    if(!a||!b||a.length!==b.length)return Infinity;
+    let s=0;for(let i=0;i<a.length;i+=3)s+=Math.abs(a[i]-b[i])+.45*(Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]));
     return s/a.length;
   }
   // Use the previous photograph, not just activation bookkeeping: a model
@@ -105,13 +120,13 @@ function trackingCore(){
     const variants=[template];
     for(let turn=1;turn<4;turn++){
       const last=variants.at(-1),rotated=[];
-      for(let y=0;y<7;y++)for(let x=0;x<7;x++){const i=((6-x)*7+y)*3;rotated.push(last[i],last[i+1],last[i+2]);}
+      for(let y=0;y<trackingGrid;y++)for(let x=0;x<trackingGrid;x++){const i=((trackingGrid-1-x)*trackingGrid+y)*3;rotated.push(last[i],last[i+1],last[i+2]);}
       variants.push(rotated);
     }
     return variants;
   }
   // With one known mover, the old appearance is not its identity. Rotation,
-  // lighting and a different printed tile change the 7×7 appearance template.
+  // lighting and a different printed tile change the appearance template.
   // Use the actual new base rim plus localized before/after evidence instead.
   function locateMovement(before,data,w,h,board,prior,claimed,blocked,expected=null){
     const r=Math.max(5,Math.round(prior.r||7)),motion=motionMap(before,data,w,h,true);
@@ -186,17 +201,19 @@ function trackingCore(){
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
+      const fastTemplates=broad?templates.map(searchTemplate):templates;
       const eligible=p=>p.x>=board.x0+radius&&p.x<=board.x1-radius&&p.y>=board.y0+radius&&p.y<=board.y1-radius&&
         !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius);
-      function score(p){
-        const sample=patch(data,w,h,p,radius);
+      function score(p,fast=false){
+        const grid=fast?searchGrid:trackingGrid,variants=fast?fastTemplates:templates;
+        const sample=patch(data,w,h,p,radius,0,grid);
         let best=Infinity;
-        for(const template of templates)best=Math.min(best,matchScore(template,sample));
+        for(const template of variants)best=Math.min(best,matchScore(template,sample));
         // Also sample diagonal orientations when the photograph indicates motion.
         // Real tabletop rotations need not be exact quarter-turns.
         if(hasMotion){
-          const diagonal=patch(data,w,h,p,radius,Math.PI/4);
-          for(const template of templates)best=Math.min(best,matchScore(template,diagonal));
+          const diagonal=patch(data,w,h,p,radius,Math.PI/4,grid);
+          for(const template of variants)best=Math.min(best,matchScore(template,diagonal));
         }
         return best+(broad?0:dist(p,prior)*.28);
       }
@@ -205,18 +222,23 @@ function trackingCore(){
       if(motion&&!hasMotion&&eligible(prior)&&matchScore(prior.template,patch(data,w,h,prior,radius))<=5){
         results[m.key]={x:prior.x,y:prior.y,r:radius,template:patch(data,w,h,prior,radius)};claimed.push(results[m.key]);continue;
       }
-      const candidates=[];
+      let candidates=[];
       for(let y=Math.max(board.y0+radius,prior.y-max);y<=Math.min(board.y1-radius,prior.y+max);y+=step)
         for(let x=Math.max(board.x0+radius,prior.x-max);x<=Math.min(board.x1-radius,prior.x+max);x+=step){
           const p={x,y};if(!eligible(p))continue;
-          const value=score(p);if(Number.isFinite(value))candidates.push({x,y,score:value});
+          const value=score(p,broad);if(Number.isFinite(value))candidates.push({x,y,score:value});
         }
       candidates.sort((a,b)=>a.score-b.score);
       if(step>1){
         const seeds=[];
         for(const c of candidates){if(seeds.every(p=>dist(p,c)>radius*.8))seeds.push(c);if(seeds.length>=12)break;}
+        // Only shortlisted locations use the denser grid. Never mix coarse
+        // and dense scores when deciding identity or rejecting lookalikes.
+        candidates=[];
+        const visited=new Set();
         for(const c of seeds)for(let dy=-step;dy<=step;dy++)for(let dx=-step;dx<=step;dx++){
           const p={x:c.x+dx,y:c.y+dy};if(!eligible(p))continue;
+          const key=p.x+','+p.y;if(visited.has(key))continue;visited.add(key);
           const value=score(p);if(Number.isFinite(value))candidates.push({...p,score:value});
         }
         candidates.sort((a,b)=>a.score-b.score);

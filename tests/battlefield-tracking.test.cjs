@@ -22,6 +22,37 @@ a.equal(c.track({'n:a':prior},new Uint8ClampedArray(w*h*4),w,h,{x0:0,y0:0,x1:99,
 a.equal(c.plan({...args,positions:{...positions,'p:b':{x:123,y:100}},actionOrder:()=>['Fight','Shoot']}),null);
 console.log('Tracking and tactical geometry checks passed.');
 
+// A denser identity template resolves detail between the old sample points,
+// including a rotated miniature with a small metallic-red weapon pattern.
+{
+  const w=150,h=120,r=12,origin={x:24,y:24},actual={x:75,y:54},decoy={x:108,y:87};
+  const previous=new Uint8ClampedArray(w*h*4).fill(40),current=previous.slice();
+  function draw(data,center,correct,turned=false){
+    for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+      const xx=turned?y:x,yy=turned?-x:y;
+      if(Math.hypot(xx,yy)>r)continue;
+      let rgb=[85+(xx+12)*4,70+(yy+12)*3,85];
+      // The two miniatures agree at every old 7×7 sample but differ at the
+      // interleaved samples that resolve the weapon's fine color detail.
+      if((xx%4!==0||yy%4!==0)&&xx>0&&yy>-7&&yy<7)rgb=correct?[220,39,58]:[55,173,150];
+      data.set([...rgb,255],((center.y+y)*w+center.x+x)*4);
+    }
+  }
+  draw(previous,origin,true);draw(current,actual,true,true);draw(current,decoy,false,true);
+  const prior={...origin,r,template:c.patch(previous,w,h,origin,r)};
+  a.equal(prior.template.length/3,169);
+  const coarse=c.patch(previous,w,h,origin,r,0,7);
+  a.equal(c.matchScore(coarse,c.patch(current,w,h,actual,r,Math.PI/2,7)),0);
+  a.equal(c.matchScore(coarse,c.patch(current,w,h,decoy,r,Math.PI/2,7)),0);
+  a.equal(c.matchScore(prior.template,coarse),Infinity,'different template sizes cannot be matched');
+  const scan=()=>c.track({a:prior},current,w,h,{x0:0,y0:0,x1:w,y1:h},[{key:'a'}],new Set(['a']),previous).a;
+  const found=scan();a(found&&c.dist(found,actual)<=1,'dense verification distinguishes the correct rotated miniature');
+  a.equal(found.template.length/3,169);
+  draw(current,decoy,true,true);
+  a.equal(scan(),null,'two truly indistinguishable models still require confirmation');
+}
+console.log('Dense 13×13 miniature identity and ambiguity regressions passed.');
+
 const cal=c.calibration,rect=cal.fit(400,600);
 a(Math.abs(rect.w/rect.h-22/30)<1e-10);
 const resized=cal.drag(rect,'se',-50,-80,400,600);
