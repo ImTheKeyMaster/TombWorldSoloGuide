@@ -300,7 +300,16 @@ function trackingCore(){
     }
     return {nodes,seeds,reach,path,field:goals=>search(goals.map(i=>[i,0]),true)};
   }
-  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false}){
+  function featureInReach(board,position,base,door){
+    if(!board||!position||!Number.isFinite(base)||base<=0)return false;
+    const p=physical(position,board),access=(door.access||[door,door]).map(q=>physical(q,board));
+    return segmentDistance(p,...access)<=base/50.8+.93;
+  }
+  function inferTerrainFeature(board,position,base,doors,kind){
+    const reachable=doors.filter(d=>(d.kind||'hatch')===kind&&(kind!=='breach'||!d.open)&&featureInReach(board,position,base,d));
+    return reachable.length===1?reachable[0]:null;
+  }
+  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1}){
     const report=(code,message,actor=null)=>{diagnostics.push({code,message,actor:actor?.key||null});return null;};
     if(!board)return report('board','The playable board has not been calibrated.');
     if(!mapped)return report('terrain','Confirm the mission layout and hatchway states.');
@@ -316,14 +325,17 @@ function trackingCore(){
     const barriers=walls.map(w=>w.map(p=>physical(p,board)));
     const obj=objectives.map(p=>({...physical(p,board),label:p.label||'mission objective'}));
     const futureBarriers=(futureWalls||walls).map(w=>w.map(p=>physical(p,board)));
-    const obstacles=terrain.map(t=>({...physical(t,board),kind:t.kind,r:t.r/(board.x1-board.x0)*board.width*.65}));
-    const closedDoors=doors.filter(d=>!d.open).map(d=>({...physical(d,board),id:d.id}));
+    const obstacles=terrain.map(t=>({...physical(t,board),kind:t.kind,r:t.r/(board.x1-board.x0)*board.width*(t.kind==='teleport'?1:.65)}));
+    const closedDoors=doors.filter(d=>!d.open&&d.kind!=='breach').map(d=>({...physical(d,board),id:d.id,raw:d}));
+    const pads=obstacles.filter(t=>t.kind==='teleport');
+    const onPad=(u,t)=>dist(u.p,t)<=t.r;
     const edge=(a,b)=>Math.max(0,dist(a.p,b.p)-a.r-b.r);
     function clear(a,b,r=0,segments=barriers){
       return !segments.some(([s,t])=>segmentGap(a,b,s,t)<r+.12);
     }
     const visible=(a,b)=>clear(a.p,b.p,0);
-    const control=(a,b)=>edge(a,b)<=.93&&visible(a,b);
+    const padContact=(a,b)=>pads.some(t=>(onPad(a,t)&&Math.abs(dist(b.p,t)-t.r-b.r)<=.18||onPad(b,t)&&Math.abs(dist(a.p,t)-t.r-a.r)<=.18));
+    const control=(a,b)=>(edge(a,b)<=.93||padContact(a,b))&&visible(a,b);
     const shooting=(a,b,from=a.p)=>a.canShoot&&(ignoreOrders||b.order==='Engage')&&clear(from,b.p,0)&&(!Number.isFinite(a.range)||Math.max(0,dist(from,b.p)-a.r-b.r)<=a.range-.12);
     function targets(a,kind,from=a.p){
       return players.filter(b=>kind==='fight'?control(a,b):shooting(a,b,from)).sort((b,c)=>b.wounds-c.wounds||dist(from,b.p)-dist(from,c.p)||Number(c.ready)-Number(b.ready));
@@ -335,17 +347,17 @@ function trackingCore(){
     // An operative may stand on a teleport pad and move off it normally.
     // Keep other pads out of automatic route suggestions until pad-specific
     // movement and teleportation are supported by the tactical planner.
-    const startingPads=obstacles.filter(t=>t.kind==='teleport'&&dist(a.p,t)<=t.r/.65);
+    const startingPads=pads.filter(t=>onPad(a,t));
     const blockingTerrain=obstacles.filter(t=>!startingPads.includes(t));
-    const clearOfStartingPad=p=>startingPads.every(t=>dist(p,t)>=t.r/.65+a.r+.08);
+    const clearOfStartingPad=p=>startingPads.every(t=>dist(p,t)>=t.r+a.r+.08);
     const inControl=players.some(b=>control(a,b));
     // Borderline base-to-base estimates cannot establish control range reliably.
     if(players.some(b=>Math.abs(edge(a,b)-1)<.15&&visible(a,b)))return report('control','Control range is too close to the 1-inch boundary to estimate reliably.',a);
     const order=actionOrder(a,inControl);
     const canFollow=id=>a.ap>=2&&Array.isArray(order)&&order.some(name=>String(name).toLowerCase().split(' ')[0]===id);
-    function legalSegment(from,to,chargeTarget=null,segments=barriers){
+    function legalSegment(from,to,chargeTarget=null,segments=barriers,allowedPad=null){
       if(to.x<a.r+.1||to.y<a.r+.1||to.x>board.width-a.r-.1||to.y>board.height-a.r-.1||!clear(from,to,a.r,segments))return false;
-      if(blockingTerrain.some(t=>segmentDistance(t,from,to)<a.r+t.r+.08))return false;
+      if(blockingTerrain.some(t=>t!==allowedPad&&segmentDistance(t,from,to)<a.r+t.r+.08&&!(t.kind==='teleport'&&dist(from,t)>=a.r+t.r-.04&&dist(to,t)>=a.r+t.r+.08&&segmentDistance(t,from,to)>=dist(from,t)-.01)))return false;
       for(const b of units.filter(b=>b.key!==a.key)){
         if(segmentDistance(b.p,from,to)<a.r+b.r+.08)return false;
         if(b.side==='player'&&b.key!==chargeTarget?.key&&segmentDistance(b.p,from,to)<a.r+b.r+1.04)return false;
@@ -355,6 +367,20 @@ function trackingCore(){
     function result(grid,i,extra){
       const path=grid.path(i),distance=path.slice(1).reduce((v,p,j)=>v+dist(path[j],p),0);
       return {destination:imagePoint(path.at(-1),board),path:path.map(p=>imagePoint(p,board)),distance,...extra};
+    }
+    const canHatch=a.operatesHatches&&a.canOperateHatch!==false&&a.ap>=1&&!inControl;
+    const hatchReach=(p,h)=>featureInReach(board,imagePoint(p,board),a.base,h.raw);
+    function hatchAction(h){return {id:'operate-hatch',action:'Operate Hatch',terrainTarget:imagePoint(h,board),doorId:h.id,intent:'Open the highlighted hatchway. Confirm when it is open.'};}
+    const holdingPad=pads.find(t=>!onPad(a,t)&&Math.abs(dist(a.p,t)-t.r-a.r)<=.18&&pads.some(other=>other!==t&&players.some(b=>onPad(b,other))));
+    function teleport(kind){
+      if(turn<2||pads.length!==2||!startingPads.length||!['reposition','charge','fall'].includes(kind))return null;
+      const dest=pads.find(t=>!startingPads.includes(t));
+      if(!dest||a.r>dest.r||units.some(b=>b.key!==a.key&&(onPad(b,dest)||dist(b.p,dest)<b.r+a.r+.08))||!clear(dest,dest,a.r))return null;
+      const arrival={...a,p:dest},enemies=players.filter(b=>control(arrival,b));
+      if(kind==='charge'?(inControl||!enemies.length):enemies.length||kind==='fall'&&!inControl||kind==='reposition'&&inControl)return null;
+      const gap=u=>Math.min(...players.map(b=>edge(u,b)));
+      if(kind==='reposition'&&!players.some(b=>shooting(a,b,dest)&&!shooting(a,b))&&gap(a)-gap(arrival)<3)return null;
+      return {destination:imagePoint(dest,board),path:[],distance:null,teleport:true,target:kind==='charge'?enemies[0].key:null,intent:'Teleport directly to the highlighted empty pad. Do not trace a walking route.'};
     }
     function movement(kind){
       if(inControl||!Number.isFinite(a.move))return null;
@@ -372,7 +398,7 @@ function trackingCore(){
         }
         return best?.move||null;
       }
-      const legal=(p,q)=>legalSegment(p,q),strategic=(p,q)=>legalSegment(p,q,null,a.operatesHatches?futureBarriers:barriers);
+      const legal=(p,q)=>legalSegment(p,q),strategic=(p,q)=>legalSegment(p,q,null,canHatch&&closedDoors.length?futureBarriers:barriers);
       const grid=routeGrid(board,a.p,legal,strategic,max);
       const focus=a.focus,shootFocus=focus==='shoot'&&a.canShoot;
       const firing=(p,b)=>clear(p,b.p)&&(!Number.isFinite(a.range)||Math.max(0,dist(p,b.p)-a.r-b.r)<=a.range-.12);
@@ -404,10 +430,77 @@ function trackingCore(){
         grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p))return;const t=targets(a,'shoot',p)[0];if(!t)return;const score=t.wounds*100+d;if(!best||score<best.score)best={i,t,score};});
         if(best)return result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot'});
       }
+      // Guard the arrival pad from the floor. A Charge may still be legal.
+      if(pads.length===2){
+        for(const pad of pads){
+          const other=pads.find(t=>t!==pad),enemy=players.find(b=>onPad(b,other));
+          if(!enemy||units.some(b=>b.key!==a.key&&(onPad(b,pad)||Math.abs(dist(b.p,pad)-pad.r-b.r)<=.18)))continue;
+          if(holdingPad===pad)return null;
+          let guard=null;
+          grid.nodes.forEach((p,i)=>{
+            const d=grid.reach.distance[i],len=dist(p,pad);
+            if(!Number.isFinite(d)||!len||len<pad.r+a.r||len>pad.r+a.r+1.2)return;
+            const radius=pad.r+a.r+.03,q={x:pad.x+(p.x-pad.x)*radius/len,y:pad.y+(p.y-pad.y)*radius/len};
+            if(d+dist(p,q)>max||!legalSegment(p,q,null,barriers,pad)||!clear(q,q,a.r))return;
+            const score=d+dist(p,q);
+            if(!guard||score<guard.score)guard={i,q,score};
+          });
+          const supported=npos.some(b=>b.key!==a.key&&dist(b.p,pad)<4);
+          if(guard&&(!enemy.ready||enemy.wounds<=a.wounds*1.5||supported||a.focus==='fight')){
+            const move=result(grid,guard.i,{guardPad:true,intent:'Guard the destination teleport pad. Place the base touching the pad edge; an enemy Charge can still be legal.'});
+            move.path.push(imagePoint(guard.q,board));move.distance+=dist(grid.nodes[guard.i],guard.q);move.destination=imagePoint(guard.q,board);
+            if(move.distance>=.25)return move;
+          }
+        }
+      }
+      if(turn>=2&&pads.length===2&&!startingPads.length&&!holdingPad){
+        let approach=null;
+        for(const pad of pads){
+          const other=pads.find(t=>t!==pad);
+          if(a.r>Math.min(pad.r,other.r)||units.some(b=>b.key!==a.key&&[pad,other].some(t=>onPad(b,t)||dist(b.p,t)<b.r+a.r+.08))||players.some(b=>control({...a,p:other},b))||!clear(other,other,a.r))continue;
+          const benefit=Math.min(...players.map(b=>edge(a,b)))-Math.min(...players.map(b=>edge({...a,p:other},b)));
+          if(benefit<4&&!players.some(b=>shooting(a,b,other)&&!shooting(a,b)))continue;
+          grid.nodes.forEach((p,i)=>{
+            const d=grid.reach.distance[i],last=dist(p,pad);
+            if(!Number.isFinite(d)||last>pad.r+a.r+1||d+last>max||!legalSegment(p,pad,null,barriers,pad))return;
+            const score=d+last;
+            if(!approach||score<approach.score)approach={i,pad,score};
+          });
+        }
+        if(approach){
+          const move=result(grid,approach.i,{approachPad:true,intent:'Move onto the highlighted teleport pad for a later teleport using an eligible action.'});
+          move.path.push(imagePoint(approach.pad,board));move.distance+=dist(grid.nodes[approach.i],approach.pad);move.destination=imagePoint(approach.pad,board);
+          return move;
+        }
+      }
       for(const group of groups){
         const field=grid.field(group.goals),baseline=Math.min(...grid.seeds.map(([i,d])=>field.distance[i]+d));
         if(!Number.isFinite(baseline)||baseline<.4)continue;
         let best=null;
+        const seed=[...grid.seeds].sort((b,c)=>(field.distance[b[0]]+b[1])-(field.distance[c[0]]+c[1]))[0];
+        let hatch=null;
+        if(seed&&canHatch){
+          let i=seed[0];
+          while(field.prev[i]>=0){
+            const j=field.prev[i],p=grid.nodes[i],q=grid.nodes[j];
+            if(!legal(p,q)){
+              hatch=closedDoors.filter(h=>segmentDistance(h,p,q)<=1.8).sort((b,c)=>segmentDistance(b,p,q)-segmentDistance(c,p,q))[0]||null;
+              if(hatch)break;
+            }
+            i=j;
+          }
+        }
+        if(hatch&&hatchReach(a.p,hatch))return hatchAction(hatch);
+        if(hatch){
+          grid.nodes.forEach((p,i)=>{
+            const d=grid.reach.distance[i];
+            if(!Number.isFinite(d)||d<.25||!hatchReach(p,hatch)||!clearOfStartingPad(p)||!Number.isFinite(field.distance[i]))return;
+            const access=(hatch.raw.access||[hatch.raw,hatch.raw]).map(q=>physical(q,board));
+            const score=field.distance[i]+segmentDistance(p,...access)+d*.05;
+            if(!best||score<best.score)best={i,score};
+          });
+          if(best)return result(grid,best.i,{hatchway:imagePoint(hatch,board),intent:'Approach the hatchway so it can be opened with 1 AP.'});
+        }
         grid.nodes.forEach((p,i)=>{
           const d=grid.reach.distance[i],remaining=field.distance[i];
           if(!Number.isFinite(d)||!Number.isFinite(remaining)||d<.25||baseline-remaining<.45||!clearOfStartingPad(p))return;
@@ -415,10 +508,10 @@ function trackingCore(){
           if(!best||score<best.score)best={i,score};
         });
         if(!best)continue;
-        let end=best.i,hatch=null,prior=end;
+        let end=best.i,prior=end;
         while(field.prev[end]>=0){
           const next=field.prev[end],p=grid.nodes[end],q=grid.nodes[next];
-          if(!legal(p,q)&&closedDoors.length&&!hatch)hatch=[...closedDoors].sort((b,c)=>segmentDistance(b,p,q)-segmentDistance(c,p,q))[0];
+          if(!legal(p,q)&&canHatch&&!hatch)hatch=closedDoors.filter(h=>segmentDistance(h,p,q)<=1.8).sort((b,c)=>segmentDistance(b,p,q)-segmentDistance(c,p,q))[0]||null;
           prior=end;end=next;
         }
         const goal=grid.nodes[end],target=group.targets?.filter(b=>group.type!=='shoot'&&group.type!=='potential'||firing(goal,b)).sort((b,c)=>dist(goal,b.p)-dist(goal,c.p))[0];
@@ -432,7 +525,7 @@ function trackingCore(){
       return null;
     }
     if(!Array.isArray(order))return report('rules','The operative’s available actions could not be evaluated.',a);
-    if(!order.length)return report('actions','No legal actions are available in the current activation.',a);
+    if(!order.length&&!canHatch)return report('actions','No legal actions are available in the current activation.',a);
     for(const name of order){
       const id=String(name).toLowerCase().split(' ')[0];
       if(id==='fight'){
@@ -447,14 +540,18 @@ function trackingCore(){
       }else if(['charge','reposition','dash'].includes(id)){
         if(inControl)continue;
         if(!Number.isFinite(a.move))return report('move-stat','Movement allowance is missing.',a);
-        const move=movement(id);
+        const move=teleport(id)||movement(id);
         if(move)return {actor:a.key,action:name,id,...move,inControl,shootable:targets(a,'shoot').length>0,fightable:false,skipped};
         // Search lower-priority movement options, but explicitly flag that curved
         // routes for the higher-priority action have not been ruled out.
         skipped.push({action:name,reason:'No supported route within the movement allowance found.'});
       }else if(id==='fall'){
-        if(inControl)return report('fall-back','Fall Back requires a tabletop route check.',a);
+        if(inControl){const move=teleport(id);if(move)return {actor:a.key,action:name,id:'fall-back',...move,inControl,shootable:false,fightable:true,skipped};return report('fall-back','Fall Back requires a tabletop route check.',a);}
       }else return report('special',name+' requires a tabletop rules check.',a);
+    }
+    if(canHatch&&!inControl&&!order.some(name=>/^(Reposition|Dash)/i.test(name))){
+      const opening=movement('reposition');
+      if(opening?.id==='operate-hatch')return {actor:a.key,...opening,inControl,shootable:targets(a,'shoot').length>0,fightable:false,skipped};
     }
     // An apparently impossible base placement is evidence of an alignment or
     // identity problem, not evidence that the operative cannot act. Allow for
@@ -480,7 +577,7 @@ function trackingCore(){
     if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
     return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment};
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -716,12 +813,12 @@ function mapCore(){
   // Digitized from Assets/Maps/mission-01..06.png, not the legacy schematic JSON.
   // Coordinates are in the map image's playable area (45,45)-(1035,885).
   const layouts={
-    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331],[380,331],[648,331],[716,130],[716,533],[380,601],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40,'teleport'],[578,811,40,'teleport']],objectives:[[1035,465,'Escape']]},
-    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130],[850,265],[381,331],[514,331],[178,537],[578,403],[850,536],[650,601],[312,668],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40,'teleport'],[510,668,40,'teleport']],objectives:[]},
-    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525],[267,591],[738,523],[945,455],[679,726],[945,726]],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40,'teleport'],[810,665,40,'teleport']],objectives:[[134,525,'Search site'],[467,455,'Search site'],[807,391,'Search site']]},
-    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118],[675,185],[945,185],[470,385],[135,455],[675,455],[945,455],[202,525],[740,525],[406,727]],terrain:[[272,266,27],[401,271,40,'teleport'],[655,323,51],[882,289,27],[809,392,40,'teleport'],[406,589,27],[598,588,27]],objectives:[[655,323,'Sarcophagus']]},
-    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254],[740,148],[673,322],[812,322],[877,391],[945,458],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40,'teleport'],[943,532,40,'teleport']],objectives:[]},
-    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264],[588,128],[648,332],[588,401],[451,533],[524,604],[657,604],[928,604],[178,804],[451,806]],terrain:[[454,131,27],[727,196,27],[510,261,40,'teleport'],[649,539,40,'teleport'],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
+    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331,'breach'],[380,331],[648,331,'breach'],[716,130],[716,533,'breach'],[380,601,'breach'],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40,'teleport'],[578,811,40,'teleport']],objectives:[[1035,465,'Escape']]},
+    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130,'breach'],[850,265],[381,331,'breach'],[514,331],[178,537],[578,403],[850,536,'breach'],[650,601],[312,668,'breach'],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40,'teleport'],[510,668,40,'teleport']],objectives:[]},
+    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525,'breach'],[267,591],[738,523,'breach'],[945,455],[679,726],[945,726,'breach']],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40,'teleport'],[810,665,40,'teleport']],objectives:[[134,525,'Search site'],[467,455,'Search site'],[807,391,'Search site']]},
+    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118,'breach'],[675,185],[945,185],[470,385],[135,455,'breach'],[675,455],[945,455],[202,525,'breach'],[740,525,'breach'],[406,727]],terrain:[[272,266,27],[401,271,40,'teleport'],[655,323,51],[882,289,27],[809,392,40,'teleport'],[406,589,27],[598,588,27]],objectives:[[655,323,'Sarcophagus']]},
+    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254,'breach'],[740,148],[673,322,'breach'],[812,322],[877,391,'breach'],[945,458,'breach'],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40,'teleport'],[943,532,40,'teleport']],objectives:[]},
+    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264,'breach'],[588,128],[648,332],[588,401],[451,533],[524,604],[657,604,'breach'],[928,604],[178,804],[451,806,'breach']],terrain:[[454,131,27],[727,196,27],[510,261,40,'teleport'],[649,539,40,'teleport'],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
   };
   // A connected room network is fixed; disconnected wall components can
   // move as a unit. Determine connections in the original mission coordinates.
@@ -756,11 +853,13 @@ function mapCore(){
     };
     const wallOffset=i=>meta[i]?.floating?edits.walls?.[meta[i].group]:null;
     const wallPieces=l.walls.map(([x,y,xx,yy],id)=>({id,...meta[id],a:point(x,y,wallOffset(id)),b:point(xx,yy,wallOffset(id))}));
-    const doors=l.doors.map(([x,y],id)=>{
+    const doors=l.doors.map(([x,y,kind='hatch'],id)=>{
       // Bind each hatchway to its original wall, so the same gap moves with
       // a floating wall and cannot migrate onto another nearby wall.
       const wallIds=l.walls.map((w,i)=>distanceToSegment(x,y,w)<=5?i:null).filter(i=>i!==null);
-      return {...point(x,y,wallOffset(wallIds[0])),id,wallIds,open:open.includes(id)};
+      const center=point(x,y,wallOffset(wallIds[0])),wall=wallPieces[wallIds[0]];
+      const access=wall?(()=>{const dx=wall.b.x-wall.a.x,dy=wall.b.y-wall.a.y,len=Math.hypot(dx,dy),half=1.05*W/board.width;return [-1,1].map(sign=>({x:center.x+dx/len*half*sign,y:center.y+dy/len*half*sign}));})():[center,center];
+      return {...center,id,kind,wallIds,access,open:open.includes(id)};
     });
     const walls=[];
     for(const {a,b,id} of wallPieces){
@@ -1078,8 +1177,9 @@ function trackingUI(){
             const route=p.path||[start,d];
             for(let i=1;i<route.length;i++)line(route[i-1],route[i],green,future,i===route.length-1);
             ring(d,green,Math.max(12,origin.r||10),true);
-            marks.push([d,(marker++)+' '+(p.id==='dash'?'DASH HERE':'MOVE HERE'),green]);
+            marks.push([d,(marker++)+' '+(p.teleport?'TELEPORT HERE':p.guardPad?'GUARD PAD':p.approachPad?'ENTER PAD':p.id==='dash'?'DASH HERE':'MOVE HERE'),green]);
           }
+          if(p.terrainTarget){ring(p.terrainTarget,green,12,true);marks.push([p.terrainTarget,(marker++)+' OPEN HATCH',green]);}
           if(t){
             // A movement's prospective target is not another AP unless the
             // second planned action is an actual attack.
@@ -1110,7 +1210,7 @@ function trackingUI(){
   function open(host,config){
     if(!host||!config||document.documentElement.dataset.experimental!=='on')return;
     if(config.models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
-    if(!session||session.token!==config.token){session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[],capture:null};}
+    if(!session||session.token!==config.token){session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[...(config.openDoors||[])],capture:null,expectedDoorChanges:[]};}
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
@@ -1227,7 +1327,7 @@ function trackingUI(){
       progress.hidden=false;
       progress.textContent=active.name+' · '+active.ap+' AP remaining'+(config.completedActions?.length?' · Completed: '+config.completedActions.join(', '):'');
     }
-    const actionLabel=id=>id==='fall-back'?'Fall Back':id[0].toUpperCase()+id.slice(1);
+    const actionLabel=id=>id==='operate-hatch'?'Operate Hatch':id==='fall-back'?'Fall Back':id[0].toUpperCase()+id.slice(1);
     const isMove=p=>['reposition','dash','charge','fall-back'].includes(p.id);
     const cost=p=>p.id==='fall-back'?2:1;
     // Never batch physical movements: every move needs its own photograph.
@@ -1245,6 +1345,14 @@ function trackingUI(){
         pendingMove=plan;nextPlan=null;
         void captureCamera();
         return;
+      }
+      if(plan.id==='operate-hatch'){
+        const door=mapLayout?.doors.find(d=>d.id===plan.doorId&&!d.open&&d.kind==='hatch');
+        if(!door){button.disabled=false;return;}
+        openDoors=[...new Set([...openDoors,door.id])];refreshMap();mapped=true;
+        s.openDoors=[...openDoors];s.walls=walls;s.mapped=true;
+        s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),door.id])];
+        config.terrainChanged?.(s.openDoors);
       }
       config.accept({...plan,movementConfirmed:false,confirmedFollowUp:null},core.rangeSnapshot(board,positions,models));
     }
@@ -1360,7 +1468,7 @@ function trackingUI(){
           c.fillStyle='#f0c66a';c.strokeStyle='#06100c';c.lineWidth=1.5;c.beginPath();c.arc(x,y,Math.max(5,frame.width/90),0,Math.PI*2);c.fill();c.stroke();
         }
         for(const p of mapLayout.terrain){c.strokeStyle='#eacb83';c.lineWidth=terrainLocked?2:1.3;c.setLineDash(terrainLocked?[]:[3,3]);c.beginPath();c.arc(p.x,p.y,Math.max(5,p.r*.65),0,Math.PI*2);c.stroke();}c.setLineDash([]);
-        for(const p of mapLayout.doors){c.fillStyle=p.open?'#76f5a8':'#f0c66a';c.fillRect(p.x-4,p.y-4,8,8);}
+        for(const p of mapLayout.doors){c.fillStyle=p.open?'#76f5a8':'#f0c66a';if(p.kind==='breach'){c.beginPath();c.arc(p.x,p.y,5,0,Math.PI*2);c.fill();}else c.fillRect(p.x-4,p.y-4,8,8);}
         canvas.dataset.terrainLocked=String(terrainLocked);
         canvas.dataset.terrainPieces=JSON.stringify({walls:mapLayout.wallPieces,terrain:mapLayout.terrain,doors:mapLayout.doors,fit:mapLayout.fit,rotation:mapLayout.rotation});
         const h=alignmentHandles();
@@ -1442,11 +1550,11 @@ function trackingUI(){
             tell('Align the connected walls using the frame or corners, then lock them.');
             controls.append(button('Lock Connected Walls',()=>{terrainLocked=true;dragging=null;update();},'primary'));
             const adjustments=document.createElement('div');adjustments.className='rt-crop-actions';
-            adjustments.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;openDoors=[];layoutEdited=true;refreshMap(true,rotation);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+            adjustments.append(button('Rotate Mission Layout 90°',()=>{rotation=(rotation+1)%4;layoutEdited=true;refreshMap(true,rotation);update();},'ghost'),button(reused?'Refresh Camera':'Recalibrate Camera',reused?()=>void captureCamera():()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
             controls.append(adjustments);
             repaint();reportResolution();return;
           }
-          tell('Connected walls locked. Drag amber wall dots or scatter circles. Tap hatchways to toggle.');
+          tell('Connected walls locked. Drag amber wall dots or scatter circles. Tap a hatchway or breach point to mark it open or closed.');
         }else{
           tell(config.setup?'No verified mission layout is available. Mark blocking terrain.':'No verified mission layout is available. Use the manual guide or mark blocking terrain.');
           const group=document.createElement('div');group.className='rt-actions';
@@ -1480,15 +1588,16 @@ function trackingUI(){
           const remaining=Math.max(0,a.ap-cost(plan)),starting=config.startingAp??a.ap;
           const apSummary=starting-a.ap>0?'AP spent: '+(starting-a.ap)+' of '+starting+' · ':'';
           const next=nextPlan?(actionLabel(nextPlan.id)+(nextPlan.distance!=null?' · '+nextPlan.distance.toFixed(1)+'″':'')+(nextPlan.target?' · '+(models.find(m=>m.key===nextPlan.target)?.name||'target'):'')):'';
-          const buttonLabel=isMove(plan)?'Move Complete':plan.id==='shoot'?'Resolve Shoot':plan.id==='fight'?'Resolve Fight':'Resolve '+actionLabel(plan.id);
+          const buttonLabel=plan.id==='operate-hatch'?'Hatch Opened':isMove(plan)?'Move Complete':plan.id==='shoot'?'Resolve Shoot':plan.id==='fight'?'Resolve Fight':'Resolve '+actionLabel(plan.id);
           const info=document.createElement('div');info.className='rt-plan';
           const intent=plan.intent||(plan.id==='shoot'?'Shoot a priority eligible enemy.':plan.id==='fight'?'Fight a priority enemy in control range.':'Improve the tactical position.');
-          const movement=plan.destination?`${plan.distance.toFixed(1)}″${target?` toward ${target.name}`:''}`:target?`Target: ${target.name}`:'';
+          const movement=plan.teleport?'Teleport to the highlighted pad':plan.destination?`${plan.distance.toFixed(1)}″${target?` toward ${target.name}`:''}`:target?`Target: ${target.name}`:'';
           info.innerHTML='<strong>'+esc(a?.name)+' · '+esc(actionLabel(plan.id))+'</strong>'+
             (movement?'<p>'+esc(movement)+'</p>':'')+
             '<p class="rt-ap-summary"><b>'+esc(a.ap+' AP · '+remaining+' after '+actionLabel(plan.id))+'</b></p>'+
             (next?'<p>'+esc('Next: '+next)+'</p>':'')+
-            (plan.hatchway?'<p>Later route requires an open hatchway. Verify and resolve opening on the tabletop before crossing.</p>':'')+
+            (plan.hatchway?'<p>Approach the hatchway; it must be opened before crossing.</p>':'')+
+            ((plan.id==='operate-hatch'||plan.guardPad||plan.teleport||plan.approachPad)?'<p>'+esc(intent)+'</p>':'')+
             (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
           recommendation.hidden=false;recommendation.append(info);
           const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
@@ -1617,7 +1726,7 @@ function trackingUI(){
         const priorLayout=config.missionNumber&&s.mapFit?maps.geometry(config.missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits):null;
         const key=movingKey();
         const single=key&&s.mapped&&s.positions[key]&&models.every(m=>s.positions[m.key])?key:null;
-        let comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[]);
+        let comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)));
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
           if(config.missionNumber){rotation=s.mapRotation;mapFit=s.mapFit;openDoors=[...s.openDoors];refreshMap();terrainLocked=Boolean(priorLayout&&mapLayout);}
@@ -1629,7 +1738,7 @@ function trackingUI(){
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
             postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};
-            if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout?.doors||[],[s.positions[single],matches[single]]);
+            if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[s.positions[single],matches[single]]);
             mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           }
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
@@ -1651,7 +1760,7 @@ function trackingUI(){
         }
       }
       if(automatic){frame=previousFrame;crop=previousCrop;board=null;capture=null;stage='crop';return false;}
-      positions={};walls=[];objectives=[];mapped=false;selected='';openDoors=[];terrainLocked=false;mapEdits={};refreshMap(true);stage=mapLayout?'terrain':'identify';update();return true;
+      positions={};walls=[];objectives=[];mapped=false;selected='';openDoors=[...s.openDoors];terrainLocked=false;mapEdits={};refreshMap(true);stage=mapLayout?'terrain':'identify';update();return true;
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;
@@ -1660,24 +1769,24 @@ function trackingUI(){
       }
       if(postMoveComparison&&!layoutEdited){
         const {before,data,priorLayout,old,key}=postMoveComparison;
-        const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,priorLayout?.doors||[],[old,positions[key]]);
+        const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[old,positions[key]]);
         postMoveComparison=null;
         if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');return;}
         mapped=Boolean(s.mapped);
       }
       if(!mapped&&(!config.measure||movingKey())){stage='terrain';update();return;}
-      if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.capture=capture;layoutEdited=false;}
+      if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
       if(config.setup||config.measure){config.complete(core.rangeSnapshot(board,positions,models));return;}
-      const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.map(d=>d.id),mapFit,mapEdits);
-      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true};
+      const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.filter(d=>d.open||d.kind==='hatch').map(d=>d.id),mapFit,mapEdits);
+      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn};
       diagnostics=[];plan=core.plan({...input,diagnostics});nextPlan=null;
       if(plan){
         const actor=models.find(m=>m.key===plan.actor),remaining=actor.ap-cost(plan);
         // Preview the second AP from the expected post-action board. After
         // combat, rebuild the plan from the actual surviving roster.
-        if(remaining>0&&!isMove(plan)){
+        if(remaining>0&&!isMove(plan)&&plan.id!=='operate-hatch'){
           const projected={...positions};
           nextPlan=core.plan({...input,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
             actionOrder:(m,inControl)=>config.actionOrder(m,inControl,[plan.id]).filter(name=>String(name).toLowerCase().split(' ')[0]!==plan.id)});
@@ -1994,9 +2103,21 @@ function trackingUI(){
     host.dataset.rtMounted='1';const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','Approved tactical movement or attack overlay');host.append(canvas);
     const {frame,positions,models,board,walls,objectives,plan}=preview;draw(canvas,frame,positions,models,board,walls,objectives,plan,false);
   }
+  function recordTerrainAction(token,missionNumber,key,base,kind){
+    const s=session;
+    if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
+    const layout=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
+    if(!layout)return null;
+    const door=core.inferTerrainFeature(s.board,s.positions[key],base,layout.doors,kind);
+    if(!door)return null;
+    s.openDoors=door.open?s.openDoors.filter(id=>id!==door.id):[...s.openDoors,door.id];
+    s.walls=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits).walls;
+    s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),door.id])];
+    return [...s.openDoors];
+  }
   function clearPreview(){preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange};
+  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

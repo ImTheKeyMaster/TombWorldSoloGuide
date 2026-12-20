@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.34';
+  const APP_VERSION = '10.2.35';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1306,6 +1306,7 @@ document.addEventListener('touchend',function(e){
       if(!validation.valid)throw new Error(`Saved NPO roster is invalid: ${validation.errors.join(' ')}`);
     }
     const base=initialState(), merged={...base,...raw};
+    merged.reconTerrain=raw.reconTerrain?.missionId===raw.missionId&&Array.isArray(raw.reconTerrain?.openDoors)?{missionId:raw.missionId,openDoors:[...new Set(raw.reconTerrain.openDoors.filter(id=>Number.isInteger(id)&&id>=0&&id<20))]}:null;
     merged.gameMode=raw.gameMode===null?null:(raw.gameMode==='pvp'?'pvp':'solo');
     merged.activationFinishedForTurningPoint={
       player:raw.activationFinishedForTurningPoint?.player===true,
@@ -3458,6 +3459,7 @@ document.addEventListener('touchend',function(e){
   function bindSetup(stepId){
     $$('.mission-choice').forEach(button=>button.onclick=()=>{
       const missionId=button.dataset.mission;
+      if(state.missionId!==missionId)state.reconTerrain=null;
       state.missionId=missionId;
       state.missionState=freshMissionState(mission());
       state.missionRuntime=null;
@@ -5268,7 +5270,7 @@ document.addEventListener('touchend',function(e){
       const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
       const portrait=experimentalNecronPortraitImage(n);
-      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
+      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),canOperateHatch:actor?.id!==n.id||!activation?.completedActionIds?.includes('operate-hatch'),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
     const team=selectedPlayerTeamName().toLowerCase();
     const playerPortrait=id=>team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
@@ -5281,7 +5283,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),changedKeys:measurement?[measurement.movingKey||'p:'+measurement.id]:[],movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:snapshot=>measurement?measurement.complete(snapshot):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -5317,6 +5319,14 @@ document.addEventListener('touchend',function(e){
     if(!reconTrackingEnabled()||!p||p.token!==state||p.npoId!==n.id)return false;
     const activation=state.lastActivation,id=npoActionId(p.action);
     const context={...activation.currentContext,inEnemyControlRange:p.inControl,hasValidShootTarget:p.shootable,hasValidFightTarget:p.fightable};
+    if(id==='operate-hatch'){
+      if(!npoBehavior(n)?.operatesHatches||context.inEnemyControlRange||activation.remainingAp<1||activation.completedActionIds.includes(id)||!Number.isInteger(p.doorId)){reconDisplayPlan=null;return false;}
+      activation.currentContext=context;
+      activation.pendingFollowUpAction=null;activation.movementIntent=null;
+      activation.pendingAction={id,name:'Operate Hatch',apCost:1,decisionPass:activation.decisionPass};
+      reconContinuation={token:state,activationId:activation.activationId,actionId:id};
+      return commitNpoAction({actionId:id,actionName:'Operate Hatch',apCost:1,result:'Hatchway opened.',changesPosition:true,transitionMode:NPO_ACTION_TRANSITIONS.AUTO_CONTINUE});
+    }
     if(!recommendedNpoActions(n,context).includes(p.action)||(activation.declinedActionIds||[]).includes(id)){reconDisplayPlan=null;reconCombatMeasurement=null;return false;}
     const target=p.target?.startsWith('p:')?p.target.slice(2):null;
     if(['shoot','fight'].includes(id)&&(!target||!eligibleNpoAttackTargets().includes(target))){reconDisplayPlan=null;reconCombatMeasurement=null;return false;}
@@ -5774,6 +5784,10 @@ document.addEventListener('touchend',function(e){
     }
     activation.completedActionIds=[...(activation.completedActionIds||[]),pending.actionId];
     activation.resolvedActions=[...(activation.resolvedActions||[]),{sequence:pending.actionSequence,id:pending.actionId,name:stage.humanActionName,summary,apCost:pending.cost,apBefore:before,apRemaining:activation.remainingAp,scoutTerrainDiscount:Boolean(stage.scoutTerrainDiscount),attackSummaries:attacks.map(item=>item.attackType==='melee'?{weaponName:item.weaponName||'',targetId:item.targetId,targetName:item.targetName,before:item.before,after:item.after,damage:item.damage,attackType:item.attackType,damageDealt:item.attackerDamageDealt,damageSuffered:item.defenderDamageDealt,attackerBefore:item.attackerBefore,attackerAfter:item.attackerAfter,defenderBefore:item.defenderBefore,defenderAfter:item.defenderAfter,attackerIncapacitated:item.attackerIncapacitated,defenderIncapacitated:item.defenderIncapacitated,fightTransactionId:item.fightTransactionId}:{weaponName:item.weaponName||'',targetId:item.targetId,targetName:item.targetName,before:item.before,after:item.after,damage:item.damage,attackType:item.attackType})}];
+    if(reconTrackingEnabled()&&['hatch','breach'].includes(pending.actionId)&&!stage.breachSarcophagus){
+      const ids=window.TombWorldReconTracking.recordTerrainAction?.(state,mission()?.number,'p:'+activation.operativeId,Number(playerDefinition(activation.operativeId)?.baseSize),pending.actionId==='hatch'?'hatch':'breach');
+      if(ids)state.reconTerrain={missionId:state.missionId,openDoors:ids};
+    }
     const promptForFirstOpen=state.missionId==='scout-sub-crypt'&&['hatch','breach'].includes(pending.actionId)&&unawakenedScoutRooms().length>0;
     activation.pendingAction=null;state.combatState=null;state.missionActionContext=null;
     log(`${playerName(activation.operativeId)} completed ${summary}. ${activation.remainingAp} AP remaining.`);
@@ -9977,7 +9991,7 @@ function showPlayerActivation(){
     if(activation.pendingAction){resolveNpoAction(n,activation.pendingAction);return;}
     if(activation.remainingAp<=0){completeNpoActivation();return;}
     const available=recommendedNpoActions(n,activation.currentContext||{}).filter(name=>!(activation.declinedActionIds||[]).includes(npoActionId(name)));
-    if(!available.length){renderNpoActivationEnd(n,'No useful actions remain.');return;}
+    if(!available.length&&!reconTrackingEnabled()){renderNpoActivationEnd(n,'No useful actions remain.');return;}
     // Reassess remaining AP from a real camera capture, never a projected second move.
     if(reconTrackingEnabled()&&reconContinuation?.token===state&&reconContinuation.activationId===activation.activationId){
       reconContinuation=null;

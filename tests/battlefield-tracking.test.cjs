@@ -519,3 +519,40 @@ console.log('Automatic unexpected movement, rotation, stationary identity and am
   a.equal(diagnostics[0].code,'placement');
   console.log('Teleport pad identification, movement tracking, all mission layouts and blocking terrain regressions passed.');
 }
+
+// Spending the final AP on the hatch is better than a tiny second move.
+{
+  const opening={...door,kind:'hatch',access:[{x:150,y:150},{x:150,y:170}]};
+  const gap=[[{x:150,y:0},{x:150,y:149.5}],[{x:150,y:170.5},{x:150,y:300}]];
+  const near={...tactical,models:[{...marksman,ap:1},enemy],positions:{'n:a':{x:163,y:160},'p:b':{x:100,y:100}},walls:solid,futureWalls:gap,doors:[opening],actionOrder:()=>['Dash']};
+  const open=c.plan(near);
+  a.equal(open?.id,'operate-hatch',JSON.stringify(open));a.equal(open.doorId,opening.id);
+  a.equal(c.plan({...near,actionOrder:()=>[]})?.id,'operate-hatch');
+  a.equal(c.plan({...near,models:[{...near.models[0],canOperateHatch:false},enemy]}),null);
+  a.equal(c.plan({...near,doors:[{...opening,kind:'breach'}]}),null,'closed breach is never assumed open');
+  const traverse=c.plan({...near,walls:gap,futureWalls:gap,doors:[{...opening,kind:'breach',open:true}],models:[marksman,enemy],actionOrder:()=>['Reposition']});
+  a(traverse?.id==='reposition',JSON.stringify(traverse));
+  a.equal(c.inferTerrainFeature(board,near.positions['n:a'],32,[opening],'hatch')?.id,1);
+  a.equal(c.inferTerrainFeature(board,near.positions['n:a'],32,[opening,{...opening,id:2}],'hatch'),null);
+  a.equal(c.inferTerrainFeature(board,near.positions['n:a'],32,[opening],'breach'),null);
+  for(let mission=1;mission<=6;mission++){
+    const layout=c.maps.geometry(mission,mb);
+    a(layout.doors.some(d=>d.kind==='hatch')&&layout.doors.some(d=>d.kind==='breach'));
+    const opened=c.maps.geometry(mission,mb,0,layout.doors.filter(d=>d.kind==='hatch').map(d=>d.id));
+    a(opened.doors.filter(d=>d.kind==='breach').every(d=>!d.open));
+  }
+  console.log('Hatch AP prioritization, closed/open breach routes and feature inference passed.');
+}
+{
+  const pads=[{x:100,y:100,r:12,kind:'teleport'},{x:230,y:100,r:12,kind:'teleport'}];
+  const guard={...args,turn:2,terrain:pads,positions:{'n:a':{x:100,y:140},'p:b':{x:230,y:100}},models:[{...models[0],canShoot:false,focus:'fight'},models[1]],actionOrder:()=>['Reposition']};
+  const protect=c.plan(guard);a(protect?.guardPad,JSON.stringify(protect));
+  a(Math.abs(c.dist(protect.destination,pads[0])-pads[0].r-models[0].base/50.8*10)<1);
+  a.equal(c.plan({...guard,positions:{...guard.positions,'n:a':protect.destination}}),null,'hold rather than dash away');
+  const jump={...guard,positions:{'n:a':pads[0],'p:b':{x:280,y:100}}};
+  a(c.plan(jump)?.teleport);
+  a(!c.plan({...jump,turn:1})?.teleport);
+  a(!c.plan({...jump,actionOrder:()=>['Dash']})?.teleport);
+  a(!c.plan({...jump,positions:{...jump.positions,'p:b':pads[1]}})?.teleport,'do not assume occupied pad swap');
+  console.log('Teleport guard, hold, empty arrival, Turning Point and Dash restrictions passed.');
+}
