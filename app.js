@@ -8991,7 +8991,7 @@ function showPlayerActivation(){
     const actorKey='p:'+stage.playerOperativeId;
     const measurement=reconCombatMeasurement;
     const targetScene=requiresRangeScan&&measurement?.token===state&&measurement.key===reconActivationKey()&&measurement.actionKey===reconPlayerActionKey(stage,attackType)&&measurement.id===stage.playerOperativeId?measurement.targeting:null;
-    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&window.TombWorldReconTracking?.renderTargetMap);
+    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&window.TombWorldReconTracking?.renderTargetMap);
     const mapTargets=useTargetMap?targets.map((n,index)=>({key:'n:'+n.id,id:n.id,name:npoName(n),number:index+1})):[];
     let targetAssessments={},rangeCheckKey=null,selectedAssessment=null;
     const fallbackRangeCheck=requiresRangeScan&&!useTargetMap;
@@ -9008,6 +9008,7 @@ function showPlayerActivation(){
     const weaponControl=weapons.length===1
       ? `<div class="${weaponFieldClass}"><label>Weapon</label><div class="readonly-select">${escapeHtml(weapons[0].name)}</div><input type="hidden" id="playerWeaponSelect" value="0"></div>`
       : `<div class="${weaponFieldClass}"><label>Weapon</label><select id="playerWeaponSelect"><option value="">Select a weapon...</option>${weapons.map((weapon,index)=>`<option value="${index}">${escapeHtml(weapon.name)}</option>`).join('')}</select></div>`;
+    const selectionControls=useTargetMap?`${weaponControl}${targetControl}`:`${targetControl}${weaponControl}`;
     const ammunitionAvailable=attackType==='shoot'&&isDeathwatchPlayerTeam()&&!deathwatchAmmoTransaction().used;
     const ammunitionControl=ammunitionAvailable
       ? `<div class="field deathwatch-ammunition-field"><label for="deathwatchAmmo">Special Issue Ammunition (once per turning point)</label><select id="deathwatchAmmo"><option value="">No special ammunition</option>${DEATHWATCH_SPECIAL_AMMO.map(rule=>`<option value="${escapeHtml(rule)}"${stage.deathwatchAmmoRule===rule?' selected':''}>${escapeHtml(rule)}</option>`).join('')}</select><div class="readonly-select" id="deathwatchAmmoUnavailable" hidden>No special ammunition</div></div>`
@@ -9029,8 +9030,7 @@ function showPlayerActivation(){
     showModal(`Resolve ${attackLabel} Attack`,`
       ${priorElimination}
       <p ${useExperimentalTargetRail?'tabindex="-1" data-dialog-focus':''}>Select the target and attack profile before rolling.</p>
-      ${useTargetMap?weaponControl:targetControl}
-      ${useTargetMap?targetControl:weaponControl}
+      ${selectionControls}
       ${fallbackRangeCheck?'<div id="reconFallbackRange" hidden><p class="muted" id="reconFallbackRangeError" hidden>Target is outside the selected weapon’s range.</p><label class="check-row compact-check" id="reconFallbackVerify" hidden><input type="checkbox" id="reconFallbackVerified"><span><strong>Confirm the target is within weapon range.</strong></span></label></div>':''}
       ${ammunitionControl}
       ${showAmmoGuidance?'<section class="deathwatch-ammo-benefit" id="deathwatchAmmoBenefit" aria-live="polite" aria-label="Selected special issue ammunition benefit" hidden></section>':''}

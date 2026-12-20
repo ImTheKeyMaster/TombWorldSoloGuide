@@ -129,6 +129,8 @@ hook=r"""
       Object.assign(state,{phase:'firefight',nextSide:'player',activeNpoId:null,lastActivation:null,weaponRuleResolution:null,combatState:null,fightState:null,pendingDice:null});
       state.activationNumber++;state.eventState.active=[];reconPlayerScanAttempt=null;reconCombatMeasurement=null;
       state.roster=[];for(let i=0;i<3;i++){const n=createNpo('Necron Warrior',undefined,{ready:true});Object.assign(n,{ready:true,deployed:true,battlefieldState:'deployed',dormant:false});state.roster.push(n);}const roster=state.roster;
+      state.playerRoster=['breacher','aegis',...state.playerRoster.filter(id=>!['breacher','aegis'].includes(id)).slice(0,3)];
+      state.playerCasualtyIds=[];state.playerOperativeStates={};state.playerCount=state.playerReady=state.playerRoster.length;initializePlayerWounds();
       const id='breacher',stage={playerOperativeId:id};
       showPendingPlayerAttackWizard(stage,'shoot',()=>{},()=>{});
       const config=window.__reconConfig,board={x0:0,y0:0,x1:600,y1:440,width:30,height:22};

@@ -2181,6 +2181,7 @@ function trackingUI(){
     ctx.setTransform(canvas.width/frame.width,0,0,canvas.height/frame.height,0,0);
     ctx.drawImage(detail,0,0,frame.width,frame.height);
     const actor=positions[actorKey],actorModel=models.find(m=>m.key===actorKey);
+    if(!actorModel||!Number.isFinite(actorModel.base)||actorModel.base<=0)return;
     const px=(board.x1-board.x0)/board.width,py=(board.y1-board.y0)/board.height;
     const actorRadius=actorModel.base/50.8;
     const radius=(range+actorRadius);
