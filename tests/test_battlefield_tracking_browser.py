@@ -872,12 +872,13 @@ with sync_playwright() as p:
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""",base64.b64encode(image()).decode())
     high.get_by_text('Confirm Board Area',exact=True).click()
-    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
-    assert high.evaluate("document.querySelector('canvas').getContext('2d').getTransform().a===2")
-    assert '1800 × 1800 px · Display: 1200 × 880 px' in high.locator('.rt-camera-resolution').text_content()
+    assert high.evaluate("document.querySelector('canvas').width===1500&&document.querySelector('canvas').height===1100")
+    assert high.evaluate("document.querySelector('canvas').getContext('2d').getTransform().a===2.5")
+    assert '1800 × 1800 px · Display: 1500 × 1100 px' in high.locator('.rt-camera-resolution').text_content()
+    assert 'Tracking detail: 1500 × 1100 px' in high.locator('.rt-camera-resolution').text_content()
     assert high.evaluate("""()=>{
         const c=document.querySelector('canvas'),ctx=c.getContext('2d');
-        const row=ctx.getImageData(915,765,55,1).data;
+        const row=ctx.getImageData(1144,956,69,1).data;
         const values=Array.from(row).filter((_,i)=>i%4===0);
         return Math.max(...values)-Math.min(...values)>100;
     }""")
@@ -898,7 +899,7 @@ with sync_playwright() as p:
     assert high.evaluate("accepted.target==='p:b'")
     high.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     high.get_by_text('Resolve Shoot',exact=True).wait_for()
-    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert high.evaluate("document.querySelector('canvas').width===1500&&document.querySelector('canvas').height===1100")
     assert high.evaluate("document.documentElement.scrollWidth<=innerWidth")
     # An actual visible body with no reliable circular rim must not leave
     # the player stuck: review the proposed centre, confirm, and auto-advance.
@@ -1067,7 +1068,7 @@ with sync_playwright() as p:
     stability.locator('.rt-capture-loading').wait_for(state='visible')
     assert stability.locator('.rt-capture-preview img').is_hidden()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)&&maxActiveFrames===1")
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===2400)&&maxActiveFrames===1")
     before=stability.evaluate('samples')
     stability.wait_for_timeout(900)
     assert stability.evaluate('samples')==before
@@ -1081,14 +1082,14 @@ with sync_playwright() as p:
     assert stability.evaluate('samples')==count
     stability.get_by_text('Capture Board',exact=True).tap()
     stability.get_by_text('Confirm Board Area',exact=True).wait_for()
-    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===1920)")
+    assert stability.evaluate("requestSizes.length===3&&requestSizes.every(n=>n===2400)")
     # A still-moving board must not be auto-confirmed when stopping preview.
     stability.evaluate("mode='moving';samples=0;requestSizes=[]")
     stability.get_by_text('Live Preview',exact=True).tap()
     stability.wait_for_function("samples>=3")
     stability.get_by_text('Capture Board',exact=True).tap()
     stability.get_by_text('Use This Photo',exact=True).wait_for(timeout=15000)
-    assert stability.evaluate("requestSizes.filter(n=>n===1920).length===12&&requestSizes.filter(n=>n===720).length>=3&&maxActiveFrames===1")
+    assert stability.evaluate("requestSizes.filter(n=>n===2400).length===12&&requestSizes.filter(n=>n===720).length>=3&&maxActiveFrames===1")
     assert 'Stability not confirmed' in stability.locator('.rt-camera-state').inner_text()
     assert stability.locator('.rt-work').is_hidden()
     assert stability.evaluate("document.querySelector('.rt-capture-preview img').naturalWidth>0")

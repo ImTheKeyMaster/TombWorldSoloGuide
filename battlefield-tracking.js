@@ -115,20 +115,32 @@ function trackingCore(){
       return (integral[y1*stride+x1]-integral[y0*stride+x1]-integral[y1*stride+x0]+integral[y0*stride+x0])/Math.max(1,(x1-x0)*(y1-y0));
     };
   }
-  function rotatedTemplates(template){
+  function rotatedTemplates(template,grid=trackingGrid){
     if(!template)return [];
     const variants=[template];
     for(let turn=1;turn<4;turn++){
       const last=variants.at(-1),rotated=[];
-      for(let y=0;y<trackingGrid;y++)for(let x=0;x<trackingGrid;x++){const i=((trackingGrid-1-x)*trackingGrid+y)*3;rotated.push(last[i],last[i+1],last[i+2]);}
+      for(let y=0;y<grid;y++)for(let x=0;x<grid;x++){const i=((grid-1-x)*grid+y)*3;rotated.push(last[i],last[i+1],last[i+2]);}
       variants.push(rotated);
     }
     return variants;
   }
+  function nativeGrid(detail,w,h){
+    // Match detail only when both calibrated photographs have genuine
+    // additional resolution. The lower-resolution capture sets the limit.
+    const images=[detail?.previous,detail?.current];
+    if(images.some(im=>!im||im.width<=w||im.height<=h||im.data?.length!==im.width*im.height*4||Math.abs(im.width/w-im.height/h)>.02))return trackingGrid;
+    const scale=Math.min(...images.flatMap(im=>[im.width/w,im.height/h]));
+    return Math.min(31,2*Math.floor(6*scale)+1);
+  }
+  function nativePatch(im,w,h,p,r,angle,grid){
+    const sx=im.width/w,sy=im.height/h;
+    return patch(im.data,im.width,im.height,{x:p.x*sx,y:p.y*sy},r*sx,angle,grid);
+  }
   // With one known mover, the old appearance is not its identity. Rotation,
   // lighting and a different printed tile change the appearance template.
   // Use the actual new base rim plus localized before/after evidence instead.
-  function locateMovement(before,data,w,h,board,prior,claimed,blocked,expected=null){
+  function locateMovement(before,data,w,h,board,prior,claimed,blocked,expected=null,detail=null){
     const r=Math.max(5,Math.round(prior.r||7)),motion=motionMap(before,data,w,h,true);
     if(!motion||motion(prior,r)<.09)return null;
     const legal=p=>p.x>=board.x0+r&&p.x<=board.x1-r&&p.y>=board.y0+r&&p.y<=board.y1-r&&
@@ -140,9 +152,13 @@ function trackingCore(){
       const near=motion(p,r),center=motion(p,r*.55),wide=motion(p,r*1.8);
       return near>=.13&&center>=.10&&near-wide>=.045?near+center*.35:0;
     }
-    const snap=snapCore().snap;
+    const snapping=snapCore();
     function fitted(seed,guided=false){
-      const hit=snap(data,w,h,seed,r);
+      const coarse=snapping.snap(data,w,h,seed,r);
+      // Refine a plausible changed base at the camera's actual resolution;
+      // if the coarse image missed its rim, try native detail near the seed.
+      const fine=(coarse&&evidence(coarse)||evidence(seed))?snapping.snapDetail(detail,w,h,coarse||seed,r):null;
+      const hit=fine&&evidence(fine)&&(!coarse||dist(fine,coarse)<=r*.7)?fine:coarse;
       // In a board-wide search the disappearance blob is not a destination.
       // Short planned moves may overlap the old base, but require the hint.
       if(!hit||!evidence(hit)||(!guided&&dist(hit,prior)<r*1.45))return null;
@@ -177,8 +193,9 @@ function trackingCore(){
     }
     return hits[0]||null;
   }
-  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null,expected=null){
+  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null,expected=null,detail=null){
     const results={},claimed=[],motion=motionMap(before,data,w,h);
+    const fineGrid=nativeGrid(detail,w,h),hasDetail=fineGrid>trackingGrid;
     const live=roster.filter(m=>old[m.key]);
     const moved=m=>Boolean(motion&&motion(old[m.key],old[m.key].r||7)>.15);
     // Lock unchanged identities before searching for a moved miniature. This
@@ -194,7 +211,7 @@ function trackingCore(){
     for(const m of ordered){
       const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
       if(onlyKey){
-        const hit=locateMovement(before,data,w,h,board,prior,claimed,blocked,expected);
+        const hit=locateMovement(before,data,w,h,board,prior,claimed,blocked,expected,detail?.current);
         if(hit){results[m.key]=hit;claimed.push(hit);continue;}
       }
       if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
@@ -202,6 +219,8 @@ function trackingCore(){
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
       const fastTemplates=broad?templates.map(searchTemplate):templates;
+      const finePrior=hasDetail?nativePatch(detail.previous,w,h,prior,radius,0,fineGrid):null;
+      const fineTemplates=finePrior?(broad?rotatedTemplates(finePrior,fineGrid):[finePrior]):[];
       const eligible=p=>p.x>=board.x0+radius&&p.x<=board.x1-radius&&p.y>=board.y0+radius&&p.y<=board.y1-radius&&
         !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius);
       function score(p,fast=false){
@@ -215,11 +234,23 @@ function trackingCore(){
           const diagonal=patch(data,w,h,p,radius,Math.PI/4,grid);
           for(const template of variants)best=Math.min(best,matchScore(template,diagonal));
         }
+        if(!fast&&fineTemplates.length){
+          const sample=nativePatch(detail.current,w,h,p,radius,0,fineGrid);
+          let fine=Infinity;
+          for(const template of fineTemplates)fine=Math.min(fine,matchScore(template,sample));
+          if(hasMotion){
+            const diagonal=nativePatch(detail.current,w,h,p,radius,Math.PI/4,fineGrid);
+            for(const template of fineTemplates)fine=Math.min(fine,matchScore(template,diagonal));
+          }
+          // High-resolution evidence dominates the final identity decision;
+          // retain a little downsampled evidence to reduce sensitivity to glare.
+          best=.2*best+.8*fine;
+        }
         return best+(broad?0:dist(p,prior)*.28);
       }
       // An unchanged base at its confirmed location is stronger evidence than
       // a search hit elsewhere, even when the roster says it might have moved.
-      if(motion&&!hasMotion&&eligible(prior)&&matchScore(prior.template,patch(data,w,h,prior,radius))<=5){
+      if(motion&&!hasMotion&&eligible(prior)&&matchScore(prior.template,patch(data,w,h,prior,radius))<=5&&(!finePrior||matchScore(finePrior,nativePatch(detail.current,w,h,prior,radius,0,fineGrid))<=9)){
         results[m.key]={x:prior.x,y:prior.y,r:radius,template:patch(data,w,h,prior,radius)};claimed.push(results[m.key]);continue;
       }
       let candidates=[];
@@ -1186,30 +1217,41 @@ function snapCore(){
   // Fit the actual image independently of the estimated mission overlay.
   // Never silently accept a mask conflict; let the player verify the fit.
   // Retry at the higher display resolution when the analysis image misses.
+  function snapDetail(detail,w,h,tap,r){
+    if(!detail||detail.width<=w||detail.height<=h)return null;
+    const sx=detail.width/w,sy=detail.height/h;
+    if(Math.abs(sx-sy)>.02)return null;
+    const full=typeof detail.data==='function'?detail.data():detail.data;
+    const fitted=snap(full,detail.width,detail.height,{x:tap.x*sx,y:tap.y*sy},r*sx);
+    return fitted?{...fitted,x:fitted.x/sx,y:fitted.y/sy,r:fitted.r/sx,detectedRadius:fitted.detectedRadius/sx,offset:fitted.offset/sx}:null;
+  }
   function identify(data,w,h,tap,r,blocked=()=>false,detail=null){
-    let hit=snap(data,w,h,tap,r),detailForeground=false;
-    if(!hit&&detail&&detail.width>w){
-      const sx=detail.width/w,sy=detail.height/h;
-      const full=typeof detail.data==='function'?detail.data():detail.data;
-      const point={x:tap.x*sx,y:tap.y*sy};
-      const fitted=snap(full,detail.width,detail.height,point,r*sx);
-      if(fitted)hit={...fitted,x:fitted.x/sx,y:fitted.y/sy,r:fitted.r/sx,detectedRadius:fitted.detectedRadius/sx,offset:fitted.offset/sx};
-      else detailForeground=visibleForeground(full,detail.width,detail.height,point,r*sx);
+    // Prefer a base fit on real camera detail rather than the downsampled board.
+    const native=detail?.width>w&&detail.height>h?{...detail,data:typeof detail.data==='function'?detail.data():detail.data}:null;
+    let hit=snapDetail(native,w,h,tap,r)||snap(data,w,h,tap,r),detailForeground=false;
+    if(!hit&&native){
+      const sx=native.width/w,sy=native.height/h;
+      detailForeground=visibleForeground(native.data,native.width,native.height,{x:tap.x*sx,y:tap.y*sy},r*sx);
     }
     if(hit)return {hit,reason:blocked({...tap,r})||blocked(hit)?'terrain':null};
     if(detailForeground||visibleForeground(data,w,h,tap,r))return {hit:{x:tap.x,y:tap.y,r},reason:'uncertain'};
     return null;
   }
-  return {snap,terrainBlocked,identify,visibleForeground};
+  return {snap,snapDetail,terrainBlocked,identify,visibleForeground};
 }
 function trackingUI(){
   const core=trackingCore(),calibration=calibrationCore(),maps=mapCore(),snapping=snapCore();
   let session=null,preview=null;
-  // Keep tracking and tactical coordinates on the established 600 × 440
-  // grid, while retaining a sharper, aligned photograph when the source allows.
+  // Keep tactical coordinates and the fast motion search on the established
+  // 600 × 440 board. Retain genuine camera pixels for precise matching.
   const detailFrames=new WeakMap();
   const detailFor=frame=>detailFrames.get(frame)||frame;
-  const detailScale=(w,h,bw,bh)=>Math.max(1,Math.min(2,Math.floor(4*Math.min(w/bw,h/bh))/4));
+  const detailScale=(w,h,bw,bh)=>Math.max(1,Math.min(3,Math.floor(4*Math.min(w/bw,h/bh))/4));
+  function trackingDetail(frame){
+    const detail=detailFor(frame);
+    if(detail===frame)return null;
+    return {width:detail.width,height:detail.height,data:detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data};
+  }
   function resized(source,w,h){
     const out=document.createElement('canvas');out.width=w;out.height=h;
     out.getContext('2d').drawImage(source,0,0,w,h);return out;
@@ -1362,7 +1404,7 @@ function trackingUI(){
     function reportResolution(){
       resolution.hidden=!sourceResolution;
       const detail=frame?detailFor(frame):null;
-      resolution.textContent='Camera source: '+sourceResolution+(detail?' · Display: '+detail.width+' × '+detail.height+' px':'');
+      resolution.textContent='Camera source: '+sourceResolution+(detail?' · Display: '+detail.width+' × '+detail.height+' px':'')+(board&&detail?' · Tracking detail: '+detail.width+' × '+detail.height+' px':'');
     }
     // Maintenance is normally unnecessary during a confirmed tactical plan.
     // Keep the same live camera controls accessible without crowding the action.
@@ -1820,7 +1862,8 @@ function trackingUI(){
           const changed=new Set(models.filter(m=>m.side==='player'&&(!s.activated.has(m.key)&&config.activated.includes(m.key)||s.turn!==config.turn)||m.side==='npo'&&(s.ready.has(m.key)&&!config.ready.includes(m.key)||m.key===config.actorKey||s.turn!==config.turn)).map(m=>m.key));
           for(const key of config.changedKeys||[])changed.add(key);
           const expected=pendingMove?.actor===single?pendingMove.destination:null;
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected);
+          const detail={previous:trackingDetail(s.frame),current:trackingDetail(out)};
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected,detail);
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
             postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};
@@ -1893,7 +1936,7 @@ function trackingUI(){
       }
       update();
     }
-    function cameraFrame(signal){return window.TombWorldCamera.frame(signal,1920);}
+    function cameraFrame(signal){return window.TombWorldCamera.frame(signal,2400);}
     function thumbnail(source){
       const small=document.createElement('canvas'),scale=Math.min(1,480/Math.max(source.width,source.height));
       small.width=Math.max(1,Math.round(source.width*scale));small.height=Math.max(1,Math.round(source.height*scale));
