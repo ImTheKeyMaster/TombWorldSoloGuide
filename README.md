@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.35
+# Tomb World Battle Guide v10.2.36
+
+## v10.2.36
+
+- Camera Connection always starts collapsed, including unconfigured, Scriptable and uncertain or failed capture states. Status feedback remains visible and settings can be opened manually.
 
 ## v10.2.35
 
