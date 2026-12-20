@@ -56,6 +56,8 @@ hook=r"""
     prepareReinforcements:()=>{
       closeModal();
       Object.assign(state,{phase:'strategy',turningPoint:2,strategyStage:'summary',strategyData:{viewStep:'review',events:[],reinforcements:[],grade:1,suggestedInitiative:'player'},strategyPipeline:{current:'complete',completed:['ready','initiative','event','reinforcement']},threat:3});
+      state.missionState=freshMissionState(mission());
+      state.missionState.auspexCalibrations[2]={instruction:'Fixture calibration complete'};
       state.roster=[];
       const existing=createNpo('Necron Warrior',undefined,{ready:true});
       state.roster.push(existing);
