@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.39
+# Tomb World Battle Guide v10.2.40
+
+## v10.2.40
+
+- Battlefield Recon now stores 13×13 miniature appearance templates (169 sample points rather than 49). A coarse 7×7 candidate search keeps board-wide matching responsive; denser verification determines the final identity and continues to reject ambiguous lookalikes.
 
 ## v10.2.39
 
