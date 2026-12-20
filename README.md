@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.41
+# Tomb World Battle Guide v10.2.42
+
+## v10.2.42
+
+- Known player and NPO moves can now be located from a unique base-sized change between calibrated photographs even when the base rim or appearance cannot be matched. The tracker checks individual color channels and, when necessary, genuine full-resolution pixels; it excludes old positions, other confirmed miniatures, blocking terrain and ambiguous change regions. The detected position still requires the existing draggable confirmation; no move is invented from a planned waypoint.
 
 ## v10.2.41
 

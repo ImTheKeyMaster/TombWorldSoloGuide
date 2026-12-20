@@ -88,7 +88,7 @@ function trackingCore(){
   }
   // Use the previous photograph, not just activation bookkeeping: a model
   // can move during a reaction or an event, and a rotated base can look different.
-  function motionMap(before,data,w,h,local=false){
+  function motionMap(before,data,w,h,local=false,chromatic=false){
     if(!before||before.length!==data.length)return null;
     const offsets=[];
     for(let c=0;c<3;c++){
@@ -100,14 +100,17 @@ function trackingCore(){
       let row=0;
       for(let x=0;x<w;x++){
         const i=(y*w+x)*4;
-        const difference=j=>(Math.abs(data[i]-before[j]-offsets[0])+Math.abs(data[i+1]-before[j+1]-offsets[1])+Math.abs(data[i+2]-before[j+2]-offsets[2]))/3;
+        const difference=j=>{
+          const a=Math.abs(data[i]-before[j]-offsets[0]),b=Math.abs(data[i+1]-before[j+1]-offsets[1]),c=Math.abs(data[i+2]-before[j+2]-offsets[2]);
+          return chromatic?Math.max(a,b,c):(a+b+c)/3;
+        };
         let delta=difference(i);
         // Ignore a one-pixel mismatch along printed tile and wall edges. A
         // moved base changes an area, not just the edge of a stationary tile.
         if(local&&delta>15){for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
           if(x+dx>=0&&x+dx<w&&y+dy>=0&&y+dy<h)delta=Math.min(delta,difference(i+(dy*w+dx)*4));
         }}
-        row+=delta>(local?15:24)?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
+        row+=delta>(chromatic?22:local?15:24)?1:0;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row;
       }
     }
     return (p,r)=>{
@@ -136,6 +139,65 @@ function trackingCore(){
   function nativePatch(im,w,h,p,r,angle,grid){
     const sx=im.width/w,sy=im.height/h;
     return patch(im.data,im.width,im.height,{x:p.x*sx,y:p.y*sy},r*sx,angle,grid);
+  }
+  // Compare actual camera pixels before downsampling. A metallic/red detail
+  // can change a channel substantially while its averaged luminance barely
+  // changes. Only use matching native rasters, never interpolated evidence.
+  function nativeMotion(detail,w,h){
+    const a=detail?.previous,b=detail?.current;
+    if(!a||!b||a.data?.length!==a.width*a.height*4||b.data?.length!==b.width*b.height*4||a.width!==b.width||a.height!==b.height||a.width<=w||a.height<=h||
+      Math.abs(a.width/w-a.height/h)>.02)return null;
+    const motion=motionMap(a.data,b.data,b.width,b.height,true,true);
+    return motion?(p,r)=>motion({x:p.x*b.width/w,y:p.y*b.height/h},r*b.width/w):null;
+  }
+  // If the base rim blends into the tabletop, use the spatial extent of the
+  // changed pixels instead. Cluster the change into separate regions and
+  // estimate the centre of a compact base-sized region, excluding the old
+  // position and stationary models. Always require review of a detected move.
+  function pixelDestination(motion,board,prior,r,claimed,blocked){
+    if(!motion||motion(prior,r)<.09)return null;
+    const step=Math.max(1,Math.round(r/6)),cols=Math.ceil((board.x1-board.x0)/step),rows=Math.ceil((board.y1-board.y0)/step);
+    const weights=new Float32Array(cols*rows),visited=new Uint8Array(cols*rows),regions=[];
+    const point=i=>({x:board.x0+(i%cols+.5)*step,y:board.y0+(Math.floor(i/cols)+.5)*step});
+    for(let i=0;i<weights.length;i++){
+      const p=point(i);
+      if(dist(p,prior)<r*1.45||claimed.some(c=>dist(p,c)<c.r*1.2))continue;
+      const change=motion(p,step*.65);
+      if(change>=.30)weights[i]=change;
+    }
+    for(let i=0;i<weights.length;i++){
+      if(!weights[i]||visited[i])continue;
+      const queue=[i];visited[i]=1;
+      let mass=0,sx=0,sy=0,minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+      for(let k=0;k<queue.length;k++){
+        const index=queue[k],p=point(index),weight=weights[index];
+        mass+=weight;sx+=p.x*weight;sy+=p.y*weight;
+        minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);
+        const x=index%cols,y=Math.floor(index/cols);
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+          const xx=x+dx,yy=y+dy,n=yy*cols+xx;
+          if(xx>=0&&xx<cols&&yy>=0&&yy<rows&&weights[n]&&!visited[n]){visited[n]=1;queue.push(n);}
+        }
+      }
+      const p={x:sx/mass,y:sy/mass},width=maxX-minX+step,height=maxY-minY+step,area=queue.length*step*step;
+      // Exclude thin wall edges, tiny reflections, diffuse hand shadows and
+      // the old model's disappearance. A distant compact change still needs
+      // evidence around its centre, not merely a predicted waypoint.
+      if(area<Math.PI*r*r*.28||area>Math.PI*r*r*2.6||Math.min(width,height)<r*.75||Math.max(width,height)>r*3.2||
+        Math.max(width,height)>Math.min(width,height)*2.3||dist(p,prior)<r*1.9||
+        p.x<board.x0+r||p.x>board.x1-r||p.y<board.y0+r||p.y>board.y1-r||
+        claimed.some(c=>dist(p,c)<(c.r+r)*.85)||blocked(p,r))continue;
+      const near=motion(p,r),center=motion(p,r*.55),wide=motion(p,r*1.8);
+      if(near>=.16&&center>=.14&&near-wide>=.045)regions.push(p);
+    }
+    // Do not turn two plausible changed regions into a confident identity.
+    return regions.length===1?{position:regions[0]}:regions.length>1?{ambiguous:true}:null;
+  }
+  function pixelMove(before,data,w,h,board,prior,r,claimed,blocked,detail){
+    // Never resolve an ambiguous coarse change simply by lowering the
+    // threshold or falling back to a different raster.
+    const coarse=pixelDestination(motionMap(before,data,w,h,true,true),board,prior,r,claimed,blocked);
+    return coarse||pixelDestination(nativeMotion(detail,w,h),board,prior,r,claimed,blocked);
   }
   // With one known mover, the old appearance is not its identity. Rotation,
   // lighting and a different printed tile change the appearance template.
@@ -213,6 +275,12 @@ function trackingCore(){
       if(onlyKey){
         const hit=locateMovement(before,data,w,h,board,prior,claimed,blocked,expected,detail?.current);
         if(hit){results[m.key]=hit;claimed.push(hit);continue;}
+        // The actor's identity is already known. If rim fitting fails, the
+        // difference between the two photographs can identify its destination.
+        const r=Math.max(5,radius),change=pixelMove(before,data,w,h,board,prior,r,claimed,blocked,detail);
+        if(change?.ambiguous){results[m.key]=null;continue;}
+        const p=change?.position;
+        if(p){results[m.key]={...p,r,template:patch(data,w,h,p,r)};claimed.push(results[m.key]);continue;}
       }
       if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
