@@ -872,12 +872,13 @@ with sync_playwright() as p:
         TombWorldReconTracking.open(document.querySelector('#host'),reconConfig);
     }""",base64.b64encode(image()).decode())
     high.get_by_text('Confirm Board Area',exact=True).click()
-    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
-    assert high.evaluate("document.querySelector('canvas').getContext('2d').getTransform().a===2")
-    assert '1800 × 1800 px · Display: 1200 × 880 px' in high.locator('.rt-camera-resolution').text_content()
+    assert high.evaluate("document.querySelector('canvas').width===1500&&document.querySelector('canvas').height===1100")
+    assert high.evaluate("document.querySelector('canvas').getContext('2d').getTransform().a===2.5")
+    assert '1800 × 1800 px · Display: 1500 × 1100 px' in high.locator('.rt-camera-resolution').text_content()
+    assert 'Tracking detail: 1500 × 1100 px' in high.locator('.rt-camera-resolution').text_content()
     assert high.evaluate("""()=>{
         const c=document.querySelector('canvas'),ctx=c.getContext('2d');
-        const row=ctx.getImageData(915,765,55,1).data;
+        const row=ctx.getImageData(1144,956,69,1).data;
         const values=Array.from(row).filter((_,i)=>i%4===0);
         return Math.max(...values)-Math.min(...values)>100;
     }""")
@@ -898,7 +899,7 @@ with sync_playwright() as p:
     assert high.evaluate("accepted.target==='p:b'")
     high.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     high.get_by_text('Resolve Shoot',exact=True).wait_for()
-    assert high.evaluate("document.querySelector('canvas').width===1200&&document.querySelector('canvas').height===880")
+    assert high.evaluate("document.querySelector('canvas').width===1500&&document.querySelector('canvas').height===1100")
     assert high.evaluate("document.documentElement.scrollWidth<=innerWidth")
     # An actual visible body with no reliable circular rim must not leave
     # the player stuck: review the proposed centre, confirm, and auto-advance.

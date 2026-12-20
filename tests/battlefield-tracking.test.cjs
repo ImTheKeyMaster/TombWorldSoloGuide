@@ -53,6 +53,35 @@ console.log('Tracking and tactical geometry checks passed.');
 }
 console.log('Dense 13×13 miniature identity and ambiguity regressions passed.');
 
+// Actual high-resolution pixels, not an interpolated or denser sample of the
+// same raster, distinguish two miniatures that look identical after downsampling.
+{
+  const w=150,h=120,r=12,hw=w*2,hh=h*2,origin={x:24,y:24},actual={x:75,y:54},decoy={x:108,y:87};
+  const prior=new Uint8ClampedArray(w*h*4).fill(40),current=prior.slice(),hiPrior=new Uint8ClampedArray(hw*hh*4).fill(40),hiCurrent=hiPrior.slice();
+  function draw(lo,hi,center,correct){
+    for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+      if(Math.hypot(x,y)>r)continue;
+      const weapon=x>0&&y>-8&&y<8,rgb=weapon?[135,100,100]:[100+(x+12)*3,85+(y+12)*3,95];
+      lo.set([...rgb,255],((center.y+y)*w+center.x+x)*4);
+      for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++){
+        // Same exact average RGB in each 2×2 pixel block, different fine detail.
+        const sub=weapon?((dx===dy)===correct?[235,30,45]:[35,170,155]):rgb;
+        hi.set([...sub,255],((2*(center.y+y)+dy)*hw+2*(center.x+x)+dx)*4);
+      }
+    }
+  }
+  draw(prior,hiPrior,origin,true);draw(current,hiCurrent,actual,true);draw(current,hiCurrent,decoy,false);
+  const old={a:{...origin,r,template:c.patch(prior,w,h,origin,r)}},board={x0:0,y0:0,x1:w,y1:h};
+  const detail={previous:{width:hw,height:hh,data:hiPrior},current:{width:hw,height:hh,data:hiCurrent}};
+  const scan=d=>c.track(old,current,w,h,board,[{key:'a'}],new Set(['a']),prior,()=>false,null,null,d).a;
+  a.equal(scan(null),null,'downsampled photograph cannot distinguish these two candidates');
+  a.equal(scan({current:detail.current}),null,'without prior native pixels retain safe low-resolution behavior');
+  const found=scan(detail);a(found&&c.dist(found,actual)<=1,'native detail identifies the correct miniature in logical coordinates');
+  draw(current,hiCurrent,decoy,true);
+  a.equal(scan(detail),null,'identical native evidence still requires player review');
+}
+console.log('Native-resolution miniature identity and safe fallback checks passed.');
+
 const cal=c.calibration,rect=cal.fit(400,600);
 a(Math.abs(rect.w/rect.h-22/30)<1e-10);
 const resized=cal.drag(rect,'se',-50,-80,400,600);
@@ -294,7 +323,7 @@ const detail={width:200,height:200,data:()=>{reads++;return full;}};
 const recovered=sn.identify(blank,100,100,{x:53,y:51},9,()=>false,detail);
 a(recovered&&recovered.reason===null&&Math.hypot(recovered.hit.x-50,recovered.hit.y-50)<=1.5&&Math.abs(recovered.hit.r-9)<=1.5);
 a.equal(reads,1);
-sn.identify(img,100,100,{x:50,y:50},9,()=>false,detail);a.equal(reads,1);
+sn.identify(img,100,100,{x:50,y:50},9,()=>false,detail);a.equal(reads,2,'prefer the native fit even when the coarse fit succeeds');
 a.equal(sn.identify(blank,100,100,{x:20,y:20},9,()=>false,detail),null);
 console.log('High-detail recovery, terrain conflict review, uncertain foreground and blank floor passed.');
 

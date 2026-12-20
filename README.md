@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.40
+# Tomb World Battle Guide v10.2.41
+
+## v10.2.41
+
+- Battlefield Recon retains up to a 2400-pixel source capture and up to 1800×1320 genuine aligned landscape-board pixels when supported by the camera. Native detail now drives final miniature identity matching (adaptive up to 31×31 samples) and precise base fitting, while the 600×440 tactical grid and fast search remain unchanged. Lower-resolution sources retain the safe existing matching path; the camera panel reports available tracking detail.
 
 ## v10.2.40
 
