@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.43
+# Tomb World Battle Guide v10.2.44
+
+## v10.2.44
+
+- Battlefield Recon reserves confirmed stationary coordinates before searching for changed miniatures, tolerating modest camera jitter, lighting changes and terrain-overlay overlap. An unknown reinforcement or previously untracked model no longer disables known-actor movement detection. Movement proposals require actual pixel-change evidence, and nearby stationary bases no longer mask extra floor. Only genuinely uncertain positions require correction; confirmed movement still uses the draggable review.
 
 ## v10.2.43
 

@@ -626,6 +626,23 @@ with sync_playwright() as p:
     review.tap()
     page.wait_for_function("window.shortPixelMove!==undefined")
     assert page.evaluate("Math.abs(shortPixelMove['p:b'].x-(224-18)/264*30)<0.4"),page.evaluate('shortPixelMove')
+    # An independently untracked model must not disable single-actor movement
+    # recovery. The known mover's appearance changes and it needs no manual
+    # identification; only the truly missing stationary identity does.
+    page.evaluate("TombWorldReconTracking.invalidatePosition(reconConfig.token,'n:a')")
+    page.evaluate("data=>{window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))}",base64.b64encode(image(125,100,190,player_turned=True)).decode())
+    page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.incompleteRosterMove=snapshot})")
+    page.locator('.rt-identify[data-model-key="n:a"]').wait_for(state="visible")
+    assert page.locator('.rt-identify-progress').inner_text()=='1/2 identified'
+    canvas=page.locator('.recon-frame canvas')
+    box=canvas.bounding_box()
+    canvas.tap(position={"x":box['width']*(125-18)/264,"y":box['height']*(100-53.2)/193.6})
+    if page.get_by_text('Confirm Miniature Position',exact=True).is_visible():
+        page.get_by_text('Confirm Miniature Position',exact=True).click()
+    review.wait_for()
+    review.tap()
+    page.wait_for_function("window.incompleteRosterMove!==undefined")
+    assert page.evaluate("Math.abs(incompleteRosterMove['p:b'].x-(190-18)/264*30)<0.4")
     # No detectable movement must ask for correction instead of inventing a new position.
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,measure:true,movingKey:'p:b',complete:snapshot=>window.unchangedMove=snapshot,manual:()=>window.skippedMove=true})")
     page.locator('.rt-identify[data-model-key="p:b"]').wait_for(state="visible")

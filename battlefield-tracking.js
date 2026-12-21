@@ -204,7 +204,7 @@ function trackingCore(){
     const point=i=>({x:board.x0+(i%cols+.5)*step,y:board.y0+(Math.floor(i/cols)+.5)*step});
     for(let i=0;i<weights.length;i++){
       const p=point(i);
-      if(dist(p,prior)<r*1.45||claimed.some(c=>dist(p,c)<c.r*1.2))continue;
+      if(dist(p,prior)<r*1.45||claimed.some(c=>dist(p,c)<c.r))continue;
       const change=motion(p,step*.65);
       if(change>=.30)weights[i]=change;
     }
@@ -257,7 +257,7 @@ function trackingCore(){
     const link=Math.max(1,Math.min(3,Math.ceil(r*.23/step)));
     for(let i=0;i<weights.length;i++){
       const p=point(i);
-      if(claimed.some(c=>dist(p,c)<c.r*1.2))continue;
+      if(claimed.some(c=>dist(p,c)<c.r))continue;
       const change=motion(p,step*.65);if(change>=.20)weights[i]=Math.min(1,change+.2);
     }
     for(let i=0;i<weights.length;i++){
@@ -375,12 +375,34 @@ function trackingCore(){
     // prevents an identical-looking model from stealing a stationary model's base.
     // A completed movement identifies exactly which operative can have moved.
     // Reserve every other confirmed location before searching the changed pixels.
-    if(onlyKey)for(const m of live){
-      if(m.key===onlyKey)continue;
-      const prior=old[m.key];
-      results[m.key]={...prior};claimed.push(results[m.key]);
+    // For ordinary aligned scans, reserve stationary bases before *any*
+    // appearance searches. A confirmed location remains valid even when
+    // the terrain mask overlaps it or a nearby model changes the outer patch.
+    const registered=onlyKey?null:motionMap(before,data,w,h,true,true,true);
+    let fineMotion;
+    function stationary(prior){
+      if(!registered)return false;
+      const r=Math.max(4,prior.r||7);
+      if(registered(prior,r*.55)>.10||registered(prior,r)>.20)return false;
+      // Changes averaged away in the tactical raster still count when real
+      // native pixels differ. Avoid constructing a native motion map unless
+      // the high-resolution appearance actually changed.
+      if(hasDetail){
+        const a=nativePatch(detail.previous,w,h,prior,r,0,fineGrid),b=nativePatch(detail.current,w,h,prior,r,0,fineGrid);
+        if(a&&b&&matchScore(a,b)>9){
+          if(fineMotion===undefined)fineMotion=nativeMotion(detail,w,h,true);
+          if(fineMotion&&(fineMotion(prior,r*.55)>.10||fineMotion(prior,r)>.20))return false;
+        }
+      }
+      return true;
     }
-    const ordered=live.filter(m=>!onlyKey||m.key===onlyKey).sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
+    for(const m of live){
+      const prior=old[m.key];
+      if(onlyKey?m.key===onlyKey:!stationary(prior))continue;
+      results[m.key]=onlyKey?{...prior}:{...prior,template:patch(data,w,h,prior,prior.r||7)||prior.template};
+      claimed.push(results[m.key]);
+    }
+    const ordered=live.filter(m=>!results[m.key]&&(!onlyKey||m.key===onlyKey)).sort((a,b)=>Number(motion?moved(a):changed.has(a.key))-Number(motion?moved(b):changed.has(b.key)));
     for(const m of ordered){
       const prior=old[m.key],radius=Math.max(4,Math.round(prior.r||7)),hasMotion=moved(m);
       if(onlyKey){
@@ -402,8 +424,10 @@ function trackingCore(){
           }
         }
         if(p){results[m.key]={x:p.x,y:p.y,r,template:patch(data,w,h,p,r)};claimed.push(results[m.key]);continue;}
+        // A known actor must have genuine departure/arrival evidence. Never
+        // substitute an appearance match on unrelated scenery or a lookalike.
+        results[m.key]=null;continue;
       }
-      if(onlyKey&&!hasMotion){results[m.key]=null;continue;}
       const broad=changed.has(m.key)||hasMotion,step=broad?3:1;
       const max=broad?(motion?Math.max(w,h):Math.max(w,h)*.42):Math.max(8,radius*1.5);
       const templates=broad?rotatedTemplates(prior.template):[prior.template];
@@ -411,8 +435,7 @@ function trackingCore(){
       const finePrior=hasDetail?nativePatch(detail.previous,w,h,prior,radius,0,fineGrid):null;
       const fineTemplates=finePrior?(broad?rotatedTemplates(finePrior,fineGrid):[finePrior]):[];
       const eligible=p=>p.x>=board.x0+radius&&p.x<=board.x1-radius&&p.y>=board.y0+radius&&p.y<=board.y1-radius&&
-        !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius)&&
-        (!onlyKey||dist(p,prior)>radius*1.3);
+        !claimed.some(c=>dist(c,p)<(c.r+radius)*.75)&&(!hasMotion||motion(p,radius)>.10)&&!blocked(p,radius);
       function score(p,fast=false){
         const grid=fast?searchGrid:trackingGrid,variants=fast?fastTemplates:templates;
         const sample=patch(data,w,h,p,radius,0,grid);
@@ -437,11 +460,6 @@ function trackingCore(){
           best=.2*best+.8*fine;
         }
         return best+(broad?0:dist(p,prior)*.28);
-      }
-      // An unchanged base at its confirmed location is stronger evidence than
-      // a search hit elsewhere, even when the roster says it might have moved.
-      if(motion&&!hasMotion&&eligible(prior)&&matchScore(prior.template,patch(data,w,h,prior,radius))<=5&&(!finePrior||matchScore(finePrior,nativePatch(detail.current,w,h,prior,radius,0,fineGrid))<=9)){
-        results[m.key]={x:prior.x,y:prior.y,r:radius,template:patch(data,w,h,prior,radius)};claimed.push(results[m.key]);continue;
       }
       let candidates=[];
       for(let y=Math.max(board.y0+radius,prior.y-max);y<=Math.min(board.y1-radius,prior.y+max);y+=step)
@@ -2045,7 +2063,9 @@ function trackingUI(){
         const key=movingKey();
         // Terrain may need a separate review after a hatch changes. That
         // does not remove an already identified moving miniature's identity.
-        const single=key&&s.positions[key]&&models.every(m=>s.positions[m.key])?key:null;
+        // Missing reinforcements or previously untracked models must not
+        // cause the other known identities to be searched again.
+        const single=key||null;
         let comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)));
         if(comparison.aligned){
           walls=s.walls.map(w=>w.map(p=>({...p})));objectives=s.objectives.map(p=>({...p}));
@@ -2059,7 +2079,7 @@ function trackingUI(){
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
             postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};
-            if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[s.positions[single],matches[single]]);
+            if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[s.positions[single],matches[single]].filter(Boolean));
             mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           }
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
@@ -2096,7 +2116,7 @@ function trackingUI(){
       }
       if(postMoveComparison&&!layoutEdited){
         const {before,data,priorLayout,old,key}=postMoveComparison;
-        const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[old,positions[key]]);
+        const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[old,positions[key]].filter(Boolean));
         postMoveComparison=null;
         if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');return;}
         mapped=Boolean(s.mapped);
