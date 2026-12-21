@@ -549,6 +549,52 @@ a.equal(c.withinRange(snapshot,'p:a','n:missing',2),null);
 }
 console.log('Automatic unexpected movement, rotation, stationary identity and ambiguity checks passed.');
 
+// Previously confirmed bases survive an ordinary refresh even when their
+// terrain overlay, neighboring model, lighting or roster has changed.
+{
+  const w=220,h=160,r=10,bounds={x0:0,y0:0,x1:w,y1:h},actor={x:52,y:66},stationary={x:105,y:90},arrival={x:127,y:90},gone={x:175,y:120};
+  function scene(centers,exposure=false){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const X=x-(exposure?1:0),Y=y-(exposure?1:0);
+      const v=65+(Math.floor(X/19)+Math.floor(Y/23))*5+(X%5+5)%5;
+      let rgb=[v+12,v,v-8];
+      for(const p of centers){
+        const dx=X-p.x,dy=Y-p.y;
+        if(dx*dx+dy*dy<=r*r)rgb=[155+dx*5,100+dy*6,160+(dx+dy)*2];
+      }
+      if(exposure)rgb=rgb.map((v,i)=>v*1.09+[7,-4,11][i]);
+      data.set([...rgb,255],(y*w+x)*4);
+    }
+    return data;
+  }
+  const previous=scene([actor,stationary,gone]),current=scene([arrival,stationary],true);
+  const old=Object.fromEntries(Object.entries({a:actor,b:stationary,gone}).map(([key,p])=>[key,{...p,r,template:c.patch(previous,w,h,p,r)}]));
+  const roster=[{key:'a'},{key:'b'},{key:'new'}];
+  const blocked=p=>c.dist(p,stationary)<r*.6;
+  const changed=new Set(roster.map(m=>m.key));
+  const refresh=c.track(old,current,w,h,bounds,roster,changed,previous,blocked);
+  a.deepEqual([refresh.b.x,refresh.b.y],[stationary.x,stationary.y],'ordinary refresh retains confirmed stationary base despite terrain overlap, exposure and nearby arrival');
+  a(!refresh.new&&!refresh.gone,'unidentified reinforcement stays unassigned; eliminated identity is not reused');
+  const next=c.track(old,current,w,h,bounds,roster,changed,previous,blocked,'a');
+  a.deepEqual(next.b,old.b,'missing reinforcement cannot unlock the stationary base');
+  // A removal and an arrival can both be changes, so the moving identity may
+  // need review; never substitute either of them for a stationary model.
+  a(!next.new&&!next.gone);
+  const isolated=scene([arrival,stationary,gone],true);
+  const moved=c.track(old,isolated,w,h,bounds,[{key:'a'},{key:'b'},{key:'gone'},{key:'new'}],changed,previous,blocked,'a');
+  a(moved.a&&c.dist(moved.a,arrival)<=3,'move alongside another base with an unknown reinforcement');
+  a.deepEqual(moved.b,old.b);
+  // A previously untracked actor is corrected independently of every other
+  // confirmed marker, even if the image contains substantial changes.
+  const unknownActor=c.track({b:old.b},current,w,h,bounds,roster,changed,previous,blocked,'a');
+  a.deepEqual(unknownActor.b,old.b);a(!unknownActor.a&&!unknownActor.new);
+  const removed=c.track({b:old.b},scene([]),w,h,bounds,[{key:'b'}],new Set(),previous,blocked);
+  a.equal(removed.b,null,'actual disappearance is not retained as stationary');
+}
+console.log('Stationary identity memory, terrain overlap, adjacent movement, roster changes and missing actor checks passed.');
+
+
 // A model entering the door's observation window must not trigger a fake hatch change.
 {
   const w=100,h=100,before=new Uint8ClampedArray(w*h*4).fill(40),after=before.slice();
