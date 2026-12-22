@@ -2221,6 +2221,13 @@ function trackingUI(){
         const contacts=core.controlContacts(scene(),movedActor.key);
         if(offerControlReview(movedActor,contacts,true))return;
       }
+      // Preserve the confirmed move's actual origin and destination for the
+      // optional local recap. Never use a proposed waypoint as a final position.
+      const recapMovingKey=movingKey();
+      if(!reused&&recapMovingKey&&positions[recapMovingKey]){
+        s.recapMove={key:recapMovingKey,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame};
+      }
+      if(!reused)s.recapModels=models.map(m=>({key:m.key,base:m.base}));
       // A completed correction is part of the original action and costs no AP.
       correctionActor=null;contactReview=null;
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
@@ -2368,6 +2375,10 @@ function trackingUI(){
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
       setPlanLayout(false);if(movingKey())get('.rt-manual').textContent='Continue Without Tracking';pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
       try{
+        // A recap may be taking the just-completed action's photograph.
+        // Do not issue a concurrent relay request or overwrite that moment.
+        await window.TombWorldRecap?.settle();
+        if(!live()||ticket!==seq||signal.aborted)return;
         if(movingKey()||(!config.setup&&s.frame&&s.capture&&!forceRecalibration)){
           // The calibrated overhead camera is stationary during play. A
           // completed move is reviewed by the player; other scans still check
@@ -2614,7 +2625,63 @@ function trackingUI(){
     if(!layout)return null;
     return core.enemyControlRange({board:s.board,positions:s.positions,models,walls:s.walls,terrain:layout.terrain,mapped:true,actorKey});
   }
-  function invalidatePosition(token,key){if(session?.token===token)delete session.positions[key];}
+  function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
+  // Return a capture closure bound to the current session at AP commit. The
+  // archive never mutates the tracking frame or its identity/terrain state.
+  function prepareRecapCapture({token,actorKey,targetKeys=[],movement=false,setup=false}){
+    const s=session?.token===token?session:null;
+    const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
+    const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
+    if(s&&s.recapMove?.key===actorKey)s.recapMove=null;
+    const models=s?.recapModels||[];
+    const point=(p,key)=>{
+      if(!p||!frame||!board)return null;
+      return {x:p.x/frame.width,y:p.y/frame.height,r:(models.find(m=>m.key===key)?.base||32)/50.8/board.width};
+    };
+    const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean)};
+    const encode=async(source,status,points)=>{
+      if(!source)return {status:'unavailable'};
+      const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
+      const scaled=ratio===1?detail:resized(detail,Math.round(detail.width*ratio),Math.round(detail.height*ratio));
+      const photo=await new Promise(resolve=>scaled.toBlob(resolve,'image/jpeg',.88));
+      return photo?{photo,status,...points}:{status:'unavailable'};
+    };
+    return async signal=>{
+      if(signal.aborted)return {status:'unavailable'};
+      if((setup||move)&&frame)return encode(frame,'confirmed',overlay);
+      const controller=new AbortController(),abort=()=>controller.abort();
+      signal.addEventListener('abort',abort,{once:true});
+      const timeout=setTimeout(abort,5000);
+      try{
+        const raw=await window.TombWorldCamera.frame(controller.signal,2400);
+        if(signal.aborted)return {status:'unavailable'};
+        if(!frame||!cal||Math.abs(raw.width/raw.height-cal.rawAspect)>.015)return encode(raw,'unaligned',{});
+        let corrected=raw;
+        if(cal.rectified){
+          const scale=Math.min(1,1200/Math.max(raw.width,raw.height));
+          const search=scale===1?raw:resized(raw,Math.round(raw.width*scale),Math.round(raw.height*scale));
+          const corners=calibration.markers(search.getContext('2d').getImageData(0,0,search.width,search.height).data,search.width,search.height);
+          if(!cal.rawQuad)return encode(raw,'unaligned',{});
+          const q=cal.rawQuad.map(p=>({x:p.x*raw.width,y:p.y*raw.height,id:p.id}));
+          // If newly visible tags disagree with the confirmed geometry, never
+          // mislabel the fresh shot using the old coordinates.
+          if(corners&&corners.some((p,i)=>p.id!==q[i].id||Math.hypot(p.x/search.width-q[i].x/raw.width,p.y/search.height-q[i].y/raw.height)>.01))return encode(raw,'unaligned',{});
+          const data=raw.getContext('2d').getImageData(0,0,raw.width,raw.height).data;
+          const factor=detailScale(raw.width,raw.height,600,440);
+          corrected=rectified(data,raw.width,raw.height,q,600*factor,440*factor,24*factor);
+        }
+        for(let i=0;i<(cal.perspective||0);i++)corrected=rotatedPhoto(corrected);
+        const r=cal.rect,out=document.createElement('canvas');
+        out.width=frame.width*2;out.height=frame.height*2;
+        out.getContext('2d').drawImage(corrected,r.x*corrected.width,r.y*corrected.height,r.w*corrected.width,r.h*corrected.height,0,0,out.width,out.height);
+        return encode(out,'captured',movement?{...overlay,origin:null}:overlay);
+      }catch(error){
+        if(signal.aborted)return {status:'unavailable'};
+        // Explicitly label a stale image rather than imply it shows the action.
+        return encode(frame,'last-known',movement?{...overlay,origin:null}:overlay);
+      }finally{clearTimeout(timeout);signal.removeEventListener('abort',abort);}
+    };
+  }
   function recordTerrainAction(token,missionNumber,key,base,kind){
     const s=session;
     if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
@@ -2629,7 +2696,7 @@ function trackingUI(){
   }
   function clearPreview(){preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap};
+  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

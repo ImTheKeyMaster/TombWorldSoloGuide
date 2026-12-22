@@ -556,6 +556,13 @@ with sync_playwright() as p:
     # The result comes from the image, not the proposed destination.
     assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-(110-18)/264*30)<0.4"), page.evaluate('acceptedSnapshot')
     assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<0.4")
+    # The recap must use the already-confirmed physical movement photograph
+    # and actual coordinates, without an additional camera refresh.
+    assert page.evaluate("""async()=>{
+      const before=captureCount;
+      const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',movement:true})(new AbortController().signal);
+      return shot.status==='confirmed'&&shot.photo.size>0&&shot.origin.x<shot.actor.x&&Math.abs(shot.actor.x-acceptedSnapshot['n:a'].x/30)<.015&&before===captureCount;
+    }""")
     count=page.evaluate("captureCount")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()

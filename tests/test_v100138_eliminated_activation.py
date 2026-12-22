@@ -64,6 +64,10 @@ function scenario({wounds=0,casualty=true,pendingAction='melee',active=true,atta
   };
   const ctx={
     state,
+    reconTrackingEnabled:()=>false,
+    isDeathwatchPlayerTeam:()=>false,
+    recordBattleRecap:()=>{},
+    waitForBattleRecap:()=>false,
     normalizeImpossiblePlayerCombat:s=>s,
     remainingPlayerOperatives:()=>wounds>0&&!casualty?[id]:[],
     playerCurrentWounds:id=>state.playerWounds[id],
@@ -161,6 +165,7 @@ assert(begin>0&&end>begin);
 const fragment=src.slice(begin,end);
 const events=[];
 const ctx={
+  waitForBattleRecap:()=>false,
   activePlayerActivation:()=>({operativeId:'confidant',remainingAp:1}),
   playerActivationOperativeEliminated:()=>true,
   completeHumanPlayerActivation:()=>{events.push('complete');return Promise.resolve();},
