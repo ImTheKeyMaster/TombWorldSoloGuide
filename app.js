@@ -5240,14 +5240,19 @@ document.addEventListener('touchend',function(e){
   let recapWait=null;
   function waitForBattleRecap(resume){
     if(state.gameEnd||!window.TombWorldRecap?.busy())return false;
-    const token=state;
-    if(recapWait?.token===token)return true;
-    const ticket={token};recapWait=ticket;
-    showModal('Battlefield Recon','<p role="status">Saving the action photograph…</p>');
+    const token=state,activation=state.lastActivation,pending=activation?.pendingAction,sequence=activation?.actionSequence;
+    if(recapWait?.token===token&&recapWait.activation===activation&&recapWait.sequence===sequence&&recapWait.status?.isConnected)return true;
+    const ticket={token,activation,sequence};recapWait=ticket;
+    showModal('Battlefield Recon','<p role="status" id="recapPhotoPending">Saving the action photograph…</p>');
+    ticket.status=$('#recapPhotoPending');
     missionDialogLocked=true;
     window.TombWorldRecap.settle().then(()=>{
-      if(recapWait!==ticket)return;recapWait=null;missionDialogLocked=false;
-      if(state!==token)return;
+      if(recapWait!==ticket)return;recapWait=null;
+      // A stale photo completion must not replace a newer action, activation,
+      // mission dialog or game. Only resume the specific blocked transition.
+      if(!ticket.status?.isConnected)return;
+      missionDialogLocked=false;
+      if(state!==token||state.lastActivation!==activation||activation?.pendingAction!==pending||activation?.actionSequence!==sequence)return;
       if(state.gameEnd){closeModal();render();return;}
       resume();
     });

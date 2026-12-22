@@ -402,6 +402,8 @@ try:
         assert not page.locator('#modal').evaluate("(el)=>el.open")
         page.evaluate("__reconFixture.setExperimental(true)")
         # Every ordinary movement opens the camera before committing its AP.
+        # The fixture starts new activations directly, bypassing the UI wait.
+        page.evaluate("TombWorldRecap.settle()")
         for kind in ('move','dash','charge'):
             before=page.evaluate("(kind)=>__reconFixture.preparePlayerMove(kind)",kind)
             page.locator('#commitHumanPlayerAction').click()
@@ -412,6 +414,8 @@ try:
             page.evaluate("()=>{const complete=window.__reconConfig.complete;complete({});complete({})}")
             page.wait_for_function("window.__reconFixture.playerMove().pending===null")
             assert page.evaluate("__reconFixture.playerMove()")=={'ap':before['ap']-1,'pending':None,'done':[kind]}
+            page.evaluate("TombWorldRecap.settle()")
+            assert page.locator('#recapPhotoPending').count()==0
         # A fresh Player scan supplies true/false distances. An exact boundary
         # or explicit manual fallback preserves the manual input.
         for mode in ('near','far','borderline','manual'):

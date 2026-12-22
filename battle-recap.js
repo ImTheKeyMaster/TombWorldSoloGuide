@@ -144,7 +144,7 @@
   }
   function recorderOptions(){
     if(typeof global.MediaRecorder!=='function')throw Error('This browser does not support video recording.');
-    const types=['video/mp4','video/mp4;codecs=avc1.420028,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+    const types=['video/mp4;codecs=avc1.420028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
     const mimeType=types.find(type=>global.MediaRecorder.isTypeSupported(type));
     if(!mimeType)throw Error('No supported video recording format is available in this browser.');
     return {mimeType,videoBitsPerSecond:2200000,audioBitsPerSecond:128000};
