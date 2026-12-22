@@ -22,6 +22,7 @@ class VersioningTests(unittest.TestCase):
             "Assets/icon-192.png",
             "app.js",
             "audio-capabilities.js",
+            "battle-recap.js",
             "battlefield-recon.css",
             "battlefield-recon.js",
             "battlefield-tracking.css",

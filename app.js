@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.2.45';
+  const APP_VERSION = '10.3.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1154,7 +1154,7 @@ document.addEventListener('touchend',function(e){
 
   const initialState = () => ({
     version:APP_VERSION, saveVersion:currentSaveVersion(), gameMode:null, screen:'home', tab:'play', setupStep:0, missionId:null,
-    backgroundSelection:null,
+    backgroundSelection:null, recapId:null,
     setupChecks:{}, restlessTombEnabled:false, deadlyEncountersEnabled:false, deadlyEncountersState:DeadlyEncounters.emptyState(), tombWorldVariant:'standard', roster:[], playerTeamId:'', playerTeamFile:'', playerRoster:[], playerDisplayNumbers:{}, playerRosterInitializedForTeamId:'', playerCount:0, playerReady:0, playerDeployed:false, turningPoint:0,
     threat:0, initiative:'player', phase:'setup', nextSide:'player', tracker:0, activationFinishedForTurningPoint:{player:false,npo:false},
     activeNpoId:null, journal:[], lastActivation:null, newIds:[], completed:false,
@@ -1306,6 +1306,7 @@ document.addEventListener('touchend',function(e){
       if(!validation.valid)throw new Error(`Saved NPO roster is invalid: ${validation.errors.join(' ')}`);
     }
     const base=initialState(), merged={...base,...raw};
+    merged.recapId=typeof raw.recapId==='string'&&/^[a-zA-Z0-9-]{1,100}$/.test(raw.recapId)?raw.recapId:null;
     merged.reconTerrain=raw.reconTerrain?.missionId===raw.missionId&&Array.isArray(raw.reconTerrain?.openDoors)?{missionId:raw.missionId,openDoors:[...new Set(raw.reconTerrain.openDoors.filter(id=>Number.isInteger(id)&&id>=0&&id<20))]}:null;
     merged.gameMode=raw.gameMode===null?null:(raw.gameMode==='pvp'?'pvp':'solo');
     merged.activationFinishedForTurningPoint={
@@ -3569,8 +3570,9 @@ document.addEventListener('touchend',function(e){
       const victory=state.gameEnd==='victory';
       const resultLabel=victory?'Victory':'Defeat';
       const resultClass=victory?'victory':'defeat';
-      app.innerHTML=`<section class="hero-card mission-outcome"><p class="eyebrow">BATTLE COMPLETE</p><img class="game-end-image" src="Assets/Images/${resultClass}.png" alt=""><h2>Battle Complete</h2><h3 class="battle-result battle-result--${resultClass}">MISSION ${resultLabel.toUpperCase()}</h3><p>${escapeHtml(missionOutcomeExplanation(state.gameEnd))}</p>${missionProgressHtml(true)}<div class="button-row"><button class="btn secondary" id="reviewCompletedMission">Review Mission</button><button class="btn primary" id="gameEndNewGame">Start New Game</button></div></section>`;
+      app.innerHTML=`<section class="hero-card mission-outcome"><p class="eyebrow">BATTLE COMPLETE</p><img class="game-end-image" src="Assets/Images/${resultClass}.png" alt=""><h2>Battle Complete</h2><h3 class="battle-result battle-result--${resultClass}">MISSION ${resultLabel.toUpperCase()}</h3><p>${escapeHtml(missionOutcomeExplanation(state.gameEnd))}</p>${missionProgressHtml(true)}<div class="button-row"><button class="btn secondary" id="reviewCompletedMission">Review Mission</button>${state.recapId?'<button class="btn secondary" id="battleRecap">Battle Recap</button>':''}<button class="btn primary" id="gameEndNewGame">Start New Game</button></div></section>`;
       $('#reviewCompletedMission').onclick=()=>showModal(`${mission().number} · ${mission().name}`,`<p><strong>Objective:</strong> ${escapeHtml(mission().objective)}</p><p><strong>Outcome:</strong> ${escapeHtml(missionOutcomeExplanation(state.gameEnd))}</p><div class="wizard-actions"><button class="btn primary" data-close>Done</button></div>`);
+      $('#battleRecap')?.addEventListener('click',showBattleRecap);
       $('#gameEndNewGame').onclick=confirmNewGame;
       requestAnimationFrame(()=>{resetOutcomeScroll();$('#reviewCompletedMission')?.focus({preventScroll:true});});
       return;
@@ -5217,6 +5219,85 @@ document.addEventListener('touchend',function(e){
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
   function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
+  // Keep the archive independent of game rules, saves and the alignment session.
+  // Only actually committed AP costs are recorded, never proposed actions.
+  function recordBattleRecap(side,activation,record,actorId,actorName,movement=false){
+    if(!reconTrackingEnabled()||!window.TombWorldRecap||!(record.apCost>0))return;
+    try{
+      const targetPrefix=side==='player'?'n:':'p:';
+      const summaries=record.attackSummaries||[];
+      const targetKeys=[...new Set(summaries.map(a=>a.targetId).filter(Boolean).map(id=>targetPrefix+id))];
+      if(side==='npo'&&!targetKeys.length&&['shoot','fight'].includes(record.id)&&state.npoAttackTargetId)targetKeys.push(targetPrefix+state.npoAttackTargetId);
+      const combatSummary=summaries.map(a=>[a.targetName,Number.isFinite(a.damageDealt)?'Dealt '+a.damageDealt+' · Suffered '+(a.damageSuffered||0):Number.isFinite(a.damage)?a.damage+' damage':''].filter(Boolean).join(' · ')).join(' / ');
+      state.recapId||=window.TombWorldRecap.newId();
+      window.TombWorldRecap.record(state.recapId,{
+        id:[state.turningPoint,state.activationNumber,side,activation.activationId,record.sequence].join(':'),turn:state.turningPoint,side,actorName,
+        actionId:record.id,actionName:record.name,apBefore:record.apBefore,apRemaining:record.apRemaining,
+        summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||''
+      },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement}));
+    }catch(error){console.warn('[Battle recap] Could not queue action:',error);}
+  }
+  let recapWait=null;
+  function waitForBattleRecap(resume){
+    if(state.gameEnd||!window.TombWorldRecap?.busy())return false;
+    const token=state;
+    if(recapWait?.token===token)return true;
+    const ticket={token};recapWait=ticket;
+    showModal('Battlefield Recon','<p role="status">Saving the action photograph…</p>');
+    missionDialogLocked=true;
+    window.TombWorldRecap.settle().then(()=>{
+      if(recapWait!==ticket)return;recapWait=null;missionDialogLocked=false;
+      if(state!==token)return;
+      if(state.gameEnd){closeModal();render();return;}
+      resume();
+    });
+    return true;
+  }
+  function recordRecapSetup(){
+    if(!reconTrackingEnabled()||!window.TombWorldRecap||state.recapId)return;
+    try{
+      state.recapId=window.TombWorldRecap.newId();
+      window.TombWorldRecap.record(state.recapId,{id:'setup',actionId:'setup',actionName:'Deployment',turn:0},
+        window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:null,setup:true}));
+      save();
+    }catch(error){console.warn('[Battle recap] Could not queue deployment:',error);}
+  }
+  function showBattleRecap(){
+    const id=state.recapId,recap=window.TombWorldRecap;
+    if(!id||!recap)return;
+    const selected=mission(),options={missionId:selected.id,missionNumber:selected.number,missionName:selected.name,outcome:state.gameEnd};
+    let controller=null,result=null,closed=false;
+    const cleanup=()=>{closed=true;controller?.abort();if(result)recap.release(result.url);};
+    showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><div class="wizard-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
+    const status=$('#recapStatus'),details=$('#recapDetails'),progress=$('#recapProgress'),create=$('#createRecapVideo'),download=$('#downloadRecapVideo'),close=$('#closeRecapVideo');
+    // Explicit hidden handling for the existing button styling.
+    download.style.display='none';
+    recap.load(id).then(frames=>{
+      if(closed)return;
+      const actions=frames.filter(f=>f.actionId!=='setup'),photos=frames.filter(f=>f.photo).length;
+      status.textContent=actions.length+' recorded action'+(actions.length===1?'':'s')+' · '+photos+' photograph'+(photos===1?'':'s');
+      details.textContent=frames.length?'Each action is shown for about 2 seconds, with full mission narration and background audio. Keep this screen open while the video is created.'+(recap.storageLimited()?' Some photos may only be available until this page is closed.':''):'No recap frames are available on this device.';
+      create.disabled=!frames.length;
+    }).catch(error=>{if(!closed)status.textContent=error.message;});
+    create.onclick=async()=>{
+      if(closed||controller)return;
+      controller=new AbortController();create.disabled=true;progress.hidden=false;progress.value=0;close.textContent='Cancel';
+      if(result){recap.release(result.url);result=null;}download.style.display='none';download.hidden=true;
+      try{
+        result=await recap.createVideo(id,options,{signal:controller.signal,onProgress:info=>{
+          if(closed)return;progress.value=info.fraction;
+          status.textContent=info.total?`${info.phase} · ${Math.floor(info.elapsed)} / ${Math.ceil(info.total)} sec`:info.phase+'…';
+        }});
+        if(closed){recap.release(result.url);return;}
+        progress.value=1;status.textContent='Video ready to download';
+        details.textContent=`${Math.round(result.duration)} seconds · ${(result.blob.size/1048576).toFixed(1)} MB · ${result.extension.toUpperCase()}`+(result.missing?` · ${result.missing} unavailable photograph(s)`:'');
+        download.href=result.url;download.download='tomb-world-battle-recap.'+result.extension;download.hidden=false;download.style.display='';create.hidden=true;
+      }catch(error){
+        if(!closed){status.textContent=error.name==='AbortError'?'Video creation cancelled.':error.message;progress.hidden=true;create.disabled=false;}
+      }finally{controller=null;close.textContent='Done';}
+    };
+  }
+
   let reconAutoAttempt=null,reconManualActivation=null,reconCombatMeasurement=null,reconPlayerScanAttempt=null,reconReinforcementReview=null;
   const reconBreachChecks=new WeakMap();
   function reconActivationKey(){return state.turningPoint+':'+state.activationNumber;}
@@ -5314,7 +5395,7 @@ document.addEventListener('touchend',function(e){
     const models=[...np,...pp];
     if(models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
     const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&state.activationNumber===activationNumber&&modal.open&&(measurement?measurement.valid():setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
-    const finishSetup=(captured=false)=>{if(!valid())return;reconSetupFinishedFor=state;if(captured){reconCaptureCompletedFor=state;reconLaunchError='';}closeModal();if(phase==='between')void startTurningPoint({skipRecon:true});else render();};
+    const finishSetup=(captured=false)=>{if(!valid())return;reconSetupFinishedFor=state;if(captured){reconCaptureCompletedFor=state;reconLaunchError='';recordRecapSetup();}closeModal();if(phase==='between')void startTurningPoint({skipRecon:true});else render();};
     let accepted=false;
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
@@ -5604,6 +5685,7 @@ document.addEventListener('touchend',function(e){
   }
 
   function renderHumanPlayerActionPicker(){
+    if(waitForBattleRecap(renderHumanPlayerActionPicker))return;
     const activation=activePlayerActivation();
     if(!activation)return showPlayerActivation();
     if(playerActivationOperativeEliminated(activation.operativeId)){void completeHumanPlayerActivation();return;}
@@ -5824,6 +5906,7 @@ document.addEventListener('touchend',function(e){
       const ids=window.TombWorldReconTracking.recordTerrainAction?.(state,mission()?.number,'p:'+activation.operativeId,Number(playerDefinition(activation.operativeId)?.baseSize),pending.actionId==='hatch'?'hatch':'breach');
       if(ids)state.reconTerrain={missionId:state.missionId,openDoors:ids};
     }
+    recordBattleRecap('player',activation,activation.resolvedActions.at(-1),activation.operativeId,playerName(activation.operativeId),['move','dash','charge','fallBack'].includes(pending.actionId));
     const promptForFirstOpen=state.missionId==='scout-sub-crypt'&&['hatch','breach'].includes(pending.actionId)&&unawakenedScoutRooms().length>0;
     activation.pendingAction=null;state.combatState=null;state.missionActionContext=null;
     log(`${playerName(activation.operativeId)} completed ${summary}. ${activation.remainingAp} AP remaining.`);
@@ -5910,6 +5993,7 @@ document.addEventListener('touchend',function(e){
   }
 
   async function completeHumanPlayerActivation(){
+    if(waitForBattleRecap(()=>void completeHumanPlayerActivation()))return true;
     const activation=state.lastActivation?.side==='player'?state.lastActivation:null;
     if(!activation)return;
     if(activation.committed){
@@ -9963,6 +10047,7 @@ function showPlayerActivation(){
   }
 
   function continueNpoActivation(){
+    if(waitForBattleRecap(continueNpoActivation))return;
     if(isPvpMode()){
       continueHumanNecronActivation();
       return;
@@ -10152,6 +10237,7 @@ function showPlayerActivation(){
     const record={sequence:activation.actionSequence,id:actionId,name:actionName,apCost,apBefore:before,apRemaining:activation.remainingAp,result,
       ...(allAttackSummaries.length?{attackSummary:attackSummary||allAttackSummaries.at(-1),attackSummaries:allAttackSummaries}:{})};
     activation.resolvedActions=[...(activation.resolvedActions||[]),record];
+    recordBattleRecap('npo',activation,record,n.id,npoName(n),['reposition','dash','charge','fall-back','fallBack'].includes(actionId));
     activation.attackPerformed=activation.attackPerformed||actionId==='shoot'||actionId==='fight';
     activation.fightPerformed=activation.fightPerformed||actionId==='fight';
     activation.pendingAction=null;activation.combatDraft=null;activation.attackResolved=false;activation.attackRequired=false;
@@ -10695,6 +10781,7 @@ function showPlayerActivation(){
   }
 
   async function completeNpoActivation(){
+    if(waitForBattleRecap(()=>void completeNpoActivation()))return;
     const activation=state.lastActivation;
     if(activation?.committed){
       if(!activation.completionHookPending)return;
@@ -12114,6 +12201,7 @@ function showPlayerActivation(){
   }
 
   function startNewGameSetup(){
+    window.TombWorldRecap?.reset();
     discardActiveManualDiceRequest();
     TombWorldNarration.stop();
     TombWorldAmbient.reset();
@@ -12138,7 +12226,7 @@ function showPlayerActivation(){
     updateGameBackground();
     render();
   }
-  function confirmNewGame(){showModal('Start New Game?',`<p>This will replace the current mission, roster, Threat, Turning Point, and Journal.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`);$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();};}
+  function confirmNewGame(){showModal('Start New Game?',`<p>This will replace the current mission, roster, Threat, Turning Point, and Journal.${state.recapId?' Any locally recorded battle recap photos will also be deleted. Download the video first if you want to keep it.':''}</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`);$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();};}
   function exportSave(){
     if(objectiveEngine){
       const pendingDiceResults=state.missionRuntime?.pendingDiceResults;

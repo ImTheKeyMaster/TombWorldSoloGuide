@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const {timeline,sortFrames,ACTION_SECONDS}=require('../battle-recap');
+const setup={actionId:'setup',key:'initial',order:0};
+const actions=Array.from({length:180},(_,i)=>({actionId:i%2?'shoot':'move',key:'action-'+i,order:i+1}));
+const long=timeline([setup,...actions],24,19);
+assert.equal(long.slides.length,181);
+assert.ok(long.slides.slice(1).every(s=>s.duration===ACTION_SECONDS),'every AP action gets two seconds');
+assert.equal(long.endStart,362);
+assert.equal(long.total,381.5);
+assert.equal(long.slides[0].frame,setup);
+assert.equal(long.slides[180].frame,actions[179]);
+const short=timeline([setup,actions[0]],24,19);
+assert.equal(short.endStart,24,'never truncate intro narration');
+assert.equal(short.slides[1].duration,2);
+assert.equal(short.total,43.5);
+assert.deepEqual(sortFrames([actions[1],setup,actions[0]]),[setup,actions[0],actions[1]]);
+console.log('Battle recap timeline tests passed');

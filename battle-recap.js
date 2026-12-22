@@ -1,0 +1,253 @@
+/* Local-only, per-battle photographic action archive and video export. */
+(function(global){
+  'use strict';
+  const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
+  const ACTION_SECONDS=2;
+  function timeline(frames,introSeconds,endSeconds){
+    const setup=frames.find(f=>f.actionId==='setup'),actions=frames.filter(f=>f.actionId!=='setup');
+    const slides=[{frame:setup||actions[0]||null,duration:2,title:true},...actions.map(frame=>({frame,duration:ACTION_SECONDS}))];
+    // Narration starts with the opening shot and can continue over the actions.
+    // For unusually short battles hold the opening until both sequences can fit.
+    const actionDuration=slides.reduce((sum,s)=>sum+s.duration,0);
+    slides[0].duration+=Math.max(0,introSeconds-actionDuration);
+    let time=0;
+    for(const slide of slides){slide.start=time;time+=slide.duration;slide.end=time;}
+    return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
+  }
+  const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS};
+  if(!global.document)return;
+  let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
+  const memory=new Map(),urls=new Set();
+  function database(){
+    if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
+      let request;
+      try{request=global.indexedDB.open(DB,1);}catch(e){reject(e);return;}
+      request.onupgradeneeded=()=>request.result.createObjectStore(STORE,{keyPath:'key'});
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+      request.onblocked=()=>reject(Error('Recap storage is blocked.'));
+    }).catch(error=>{dbError=true;throw error;});
+    return dbPromise;
+  }
+  async function transaction(mode,operation){
+    const db=await database();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction(STORE,mode),request=operation(tx.objectStore(STORE));
+      tx.oncomplete=()=>resolve(request?.result);
+      tx.onerror=()=>reject(tx.error||Error('Recap storage failed.'));
+      tx.onabort=()=>reject(tx.error||Error('Recap storage interrupted.'));
+    });
+  }
+  const newId=()=>global.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+  function record(battleId,event,capture){
+    if(!battleId||!event?.id)return;
+    const epoch=generation,signal=abortCapture.signal,key=battleId+':'+event.id;
+    const entry={...event,key,battleId,order:Date.now()*1000+(serial++%1000)};
+    // Capture is started at the commit, not when the recap is played back.
+    // Previous requests are serialized to prevent competing camera reads.
+    pending++;
+    queue=queue.then(async()=>{
+      if(epoch!==generation)return;
+      let scene;
+      try{scene=await capture(signal);}catch(error){scene={status:'unavailable'};console.warn('[Battle recap] Camera capture failed:',error);}
+      if(epoch!==generation)return;
+      const row={...entry,...scene};
+      try{await transaction('readwrite',store=>store.put(row));}
+      catch(error){dbError=true;memory.set(key,row);console.warn('[Battle recap] Temporary memory storage:',error);}
+    }).catch(error=>console.warn('[Battle recap] Record skipped:',error)).finally(()=>{if(epoch===generation)pending--;});
+  }
+  const settle=()=>queue;
+  async function load(id){
+    await settle();
+    let rows=[];
+    try{rows=await transaction('readonly',store=>store.getAll());}catch{dbError=true;}
+    const combined=new Map(rows.filter(row=>row.battleId===id).map(row=>[row.key,row]));
+    for(const [key,row] of memory)if(row.battleId===id)combined.set(key,row);
+    return sortFrames([...combined.values()]);
+  }
+  function release(url){if(urls.delete(url))URL.revokeObjectURL(url);}
+  function reset(){
+    generation++;pending=0;abortCapture.abort();abortCapture=new AbortController();memory.clear();
+    for(const url of urls)release(url);
+    queue=queue.then(()=>transaction('readwrite',store=>store.clear())).catch(error=>{dbError=true;console.warn('[Battle recap] Could not clear local archive:',error);});
+    return queue;
+  }
+  function image(blobOrUrl){
+    return new Promise((resolve,reject)=>{
+      const local=typeof blobOrUrl!=='string',url=local?URL.createObjectURL(blobOrUrl):blobOrUrl,im=new Image();
+      im.onload=()=>{if(local)URL.revokeObjectURL(url);resolve(im);};
+      im.onerror=()=>{if(local)URL.revokeObjectURL(url);reject(Error('A recap image could not be decoded.'));};
+      im.src=url;
+    });
+  }
+  function abortError(){return new DOMException('Video creation cancelled.','AbortError');}
+  function check(signal){if(signal?.aborted)throw abortError();}
+  async function get(url,signal,type='json'){
+    const response=await fetch(url,{signal});
+    if(!response.ok)throw Error('Could not load '+url.split('/').pop()+'.');
+    return type==='json'?response.json():response.arrayBuffer();
+  }
+  async function decode(ctx,path,signal){
+    return ctx.decodeAudioData(await get(AUDIO+path,signal,'audio'));
+  }
+  function fit(im,x,y,w,h,cover=false){
+    const ratio=cover?Math.max(w/im.width,h/im.height):Math.min(w/im.width,h/im.height);
+    const width=im.width*ratio,height=im.height*ratio;
+    return {x:x+(w-width)/2,y:y+(h-height)/2,w:width,h:height};
+  }
+  function label(ctx,text,x,y,w,size,color='#e8f7ef',bold=false){
+    ctx.font=(bold?'700 ':'500 ')+size+'px system-ui,sans-serif';
+    ctx.fillStyle=color;ctx.textAlign='left';ctx.textBaseline='top';
+    let s=String(text||'');while(s.length>1&&ctx.measureText(s).width>w)s=s.slice(0,-2)+'…';
+    ctx.fillText(s,x,y);
+  }
+  function paint(ctx,slide,im,options){
+    const W=ctx.canvas.width,H=ctx.canvas.height;
+    ctx.fillStyle='#07130e';ctx.fillRect(0,0,W,H);
+    const f=slide.frame;
+    if(im){
+      const area=fit(im,20,70,W-40,H-170);
+      ctx.drawImage(im,area.x,area.y,area.w,area.h);
+      const point=p=>({x:area.x+p.x*area.w,y:area.y+p.y*area.h,r:Math.max(10,(p.r||.024)*area.w)});
+      const ring=(p,color)=>{
+        if(!p)return;
+        const q=point(p);ctx.lineWidth=7;ctx.strokeStyle='#101512';ctx.beginPath();ctx.arc(q.x,q.y,q.r,0,Math.PI*2);ctx.stroke();
+        ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.stroke();
+      };
+      const line=(a,b,color,dashed=false)=>{
+        if(!a||!b)return;
+        const p=point(a),q=point(b),angle=Math.atan2(q.y-p.y,q.x-p.x);
+        if(Math.hypot(q.x-p.x,q.y-p.y)<2)return;
+        ctx.save();ctx.lineCap='round';
+        if(dashed)ctx.setLineDash([12,7]);
+        for(const [width,stroke] of [[8,'#0a0f0c'],[4,color]]){
+          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+        }
+        ctx.setLineDash([]);ctx.fillStyle=color;ctx.strokeStyle='#0a0f0c';ctx.lineWidth=2;
+        ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-19*Math.cos(angle-.55),q.y-19*Math.sin(angle-.55));ctx.lineTo(q.x-19*Math.cos(angle+.55),q.y-19*Math.sin(angle+.55));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+      };
+      if(!slide.title&&f){
+        const actorColor=f.side==='npo'?'#77f4aa':'#86ceff';
+        if(f.origin&&f.actor){line(f.origin,f.actor,actorColor);ring(f.origin,'#e8d989');}
+        for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
+        ring(f.actor,actorColor);
+      }
+    }else{
+      label(ctx,'Photograph unavailable',50,Math.round(H/2),W-100,30,'#a8bcb0',true);
+    }
+    label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
+    label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
+    const detail=slide.title?'Mission deployment':(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
+    label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
+    if(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable')label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
+  }
+  function recorderOptions(){
+    if(typeof global.MediaRecorder!=='function')throw Error('This browser does not support video recording.');
+    const types=['video/mp4;codecs=avc1.42001f,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+    const mimeType=types.find(type=>global.MediaRecorder.isTypeSupported(type));
+    if(!mimeType)throw Error('No supported video recording format is available in this browser.');
+    return {mimeType,videoBitsPerSecond:2200000,audioBitsPerSecond:128000};
+  }
+  // Must be invoked directly from the Create Video button for iOS audio permission.
+  async function createVideo(id,options,{signal,onProgress=()=>{}}={}){
+    const AudioContext=global.AudioContext||global.webkitAudioContext;
+    if(!AudioContext)throw Error('Audio mixing is not supported by this browser.');
+    const format=recorderOptions(),canvas=document.createElement('canvas');
+    canvas.width=1200;canvas.height=800;
+    if(!canvas.captureStream)throw Error('Canvas video capture is not supported by this browser.');
+    const audio=new AudioContext();
+    let stream,recorder,sources=[],cancelListener,visibilityListener,timer,recorderError;
+    try{
+      await audio.resume();check(signal);
+      onProgress({phase:'Preparing photographs and narration',fraction:0});
+      const [frames,manifest,ambient,endImage]=await Promise.all([
+        load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),image('Assets/Images/'+options.outcome+'.png')
+      ]);
+      if(!frames.length)throw Error('No recorded battle actions are available.');
+      const entries=Object.values(manifest.entries||{});
+      const intro=entries.find(e=>e.category==='mission-intro'&&e.missionId===options.missionId&&e.available);
+      const ending=entries.find(e=>e.category==='outcome'&&e.missionId===options.missionId&&e.outcome===options.outcome&&e.available);
+      if(!intro?.file||!ending?.available||!ending.file)throw Error('The mission intro or endgame narration is unavailable.');
+      const [introBuffer,endBuffer,background]=await Promise.all([decode(audio,intro.file,signal),decode(audio,ending.file,signal),decode(audio,ambient.file,signal)]);
+      check(signal);
+      const plan=timeline(frames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
+      // Decode one slide ahead, not every full-resolution photo at once.
+      const getImage=slide=>slide?.frame?.photo?image(slide.frame.photo).catch(()=>null):Promise.resolve(null);
+      let currentImage=await getImage(plan.slides[0]),nextImage=getImage(plan.slides[1]);
+      paint(context,plan.slides[0],currentImage,options);
+      const dest=audio.createMediaStreamDestination();
+      const voice=audio.createGain();voice.gain.value=1;voice.connect(dest);
+      const bed=audio.createGain();bed.connect(dest);
+      const introSource=audio.createBufferSource(),endSource=audio.createBufferSource(),ambientSource=audio.createBufferSource();
+      sources=[introSource,endSource,ambientSource];
+      introSource.buffer=introBuffer;endSource.buffer=endBuffer;ambientSource.buffer=background;ambientSource.loop=true;
+      ambientSource.loopStart=Number(ambient.loopStartSeconds)||0;
+      if(ambient.loopEndSeconds>ambientSource.loopStart)ambientSource.loopEnd=ambient.loopEndSeconds;
+      introSource.connect(voice);endSource.connect(voice);ambientSource.connect(bed);
+      stream=canvas.captureStream(24);
+      for(const track of dest.stream.getAudioTracks())stream.addTrack(track);
+      recorder=new MediaRecorder(stream,format);
+      const chunks=[];
+      const stopped=new Promise((resolve,reject)=>{
+        recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+        recorder.onstop=()=>resolve();
+        recorder.onerror=e=>{recorderError=e.error||Error('Video encoder failed.');reject(recorderError);};
+      });
+      // Do not leave a rejected encoder promise unhandled while awaiting a frame.
+      stopped.catch(()=>{});
+      cancelListener=()=>{if(recorder.state!=='inactive')recorder.stop();};
+      signal?.addEventListener('abort',cancelListener,{once:true});
+      visibilityListener=()=>{if(document.hidden){recorderError=Error('Keep this page open and visible while creating the video. Please retry.');cancelListener();}};
+      document.addEventListener('visibilitychange',visibilityListener);
+      check(signal);if(document.hidden)throw Error('Keep this page visible while creating the video.');
+      recorder.start(1000);
+      const start=audio.currentTime+.05,normal=Number(ambient.normalGain)||.22,duck=Number(ambient.duckGain)||.055;
+      bed.gain.setValueAtTime(duck,start);
+      if(introBuffer.duration<plan.endStart-.4){
+        bed.gain.setValueAtTime(duck,start+introBuffer.duration);
+        bed.gain.linearRampToValueAtTime(normal,start+introBuffer.duration+.3);
+        bed.gain.setValueAtTime(normal,Math.max(start+introBuffer.duration+.3,start+plan.endStart-.25));
+        bed.gain.linearRampToValueAtTime(duck,start+plan.endStart);
+      }
+      bed.gain.setValueAtTime(duck,start+plan.total-.3);
+      bed.gain.linearRampToValueAtTime(0,start+plan.total);
+      ambientSource.start(start);introSource.start(start);endSource.start(start+plan.endStart);
+      let index=0;
+      // Redraw at a steady rate so static photographs and the outcome graphic
+      // remain visible for their entire duration in the encoded video.
+      while(true){
+        check(signal);if(recorderError)throw recorderError;
+        const t=Math.max(0,audio.currentTime-start);
+        if(t>=plan.total)break;
+        if(t>=plan.endStart){
+          // Match the native 3:2 outcome art, full screen with no crop.
+          context.fillStyle='#000';context.fillRect(0,0,canvas.width,canvas.height);
+          const area=fit(endImage,0,0,canvas.width,canvas.height);context.drawImage(endImage,area.x,area.y,area.w,area.h);
+        }else{
+          while(index<plan.slides.length-1&&t>=plan.slides[index].end){
+            index++;currentImage=await nextImage;
+            nextImage=getImage(plan.slides[index+1]);
+          }
+          paint(context,plan.slides[index],currentImage,options);
+        }
+        onProgress({phase:'Creating battle recap video',fraction:Math.min(1,t/plan.total),elapsed:t,total:plan.total});
+        await new Promise(resolve=>{timer=setTimeout(resolve,80);});
+      }
+      recorder.stop();await stopped;check(signal);
+      const type=recorder.mimeType||format.mimeType,blob=new Blob(chunks,{type});
+      if(!blob.size)throw Error('The encoder produced an empty video.');
+      const ext=type.includes('mp4')?'mp4':'webm',url=URL.createObjectURL(blob);urls.add(url);
+      return {url,blob,extension:ext,duration:plan.total,frames:frames.length,missing:frames.filter(f=>!f.photo).length};
+    }finally{
+      clearTimeout(timer);
+      if(cancelListener)signal?.removeEventListener('abort',cancelListener);
+      if(visibilityListener)document.removeEventListener('visibilitychange',visibilityListener);
+      if(recorder&&recorder.state!=='inactive')recorder.stop();
+      for(const s of sources){try{s.stop();}catch{}}
+      stream?.getTracks().forEach(track=>track.stop());
+      await audio.close().catch(()=>{});
+    }
+  }
+  global.TombWorldRecap={record,load,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
+})(typeof window==='undefined'?globalThis:window);

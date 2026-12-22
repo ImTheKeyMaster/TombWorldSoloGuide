@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.45
+# Tomb World Battle Guide v10.3.0
+
+## v10.3.0
+
+- Experimental camera mode records confirmed AP-spending actions to a device-local photographic archive, with movement and combat overlays. At Battle Complete, create and download a narrated video recap with two seconds per action, ambient audio and the full-screen outcome art. The archive survives same-device reloads and is deleted when a new game starts. Keep the app visible during on-device video encoding; format depends on browser support.
 
 ## v10.2.45
 
