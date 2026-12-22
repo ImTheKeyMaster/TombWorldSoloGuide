@@ -798,3 +798,30 @@ console.log('Stationary identity memory, terrain overlap, adjacent movement, ros
   a.equal(c.targetingAssessment({...scene,positions:{...positions,'n:a':{x:135,y:100}}},'p:b','n:a',6).status,'eligible');
 }
 console.log('Profile-aware robust NPO firing positions and player targeting measurements passed.');
+
+// A short nudge around an estimated wall edge is not sufficient evidence
+// that the current shot is impossible. Preserve a legal direct shot and
+// request a tabletop check before spending the movement AP.
+{
+  const board={x0:0,y0:0,x1:300,y1:220,width:30,height:22};
+  const actor={key:'n:a',side:'npo',ready:true,base:28,move:5,ap:2,canShoot:true,range:8,focus:'shoot',wounds:21};
+  const enemy={key:'p:b',side:'player',ready:true,base:32,order:'Engage',wounds:10};
+  const scene={board,models:[actor,enemy],positions:{'n:a':{x:100,y:100},'p:b':{x:150,y:100}},mapped:true,actionOrder:()=>['Shoot','Reposition','Fight']};
+  a.equal(c.plan(scene).id,'shoot','do not spend AP moving when a shot is valid');
+  const p=c.plan({...scene,walls:[[{x:110,y:0},{x:110,y:100}]]});
+  a.equal(p.id,'reposition');a(p.distance<=1);a.equal(p.checkCurrentShot,true);
+  // A movement with a shot follow-up must leave a practical margin above
+  // the 1-inch control range; no tiny near-enemy placement recommendation.
+  a(p.shotDistance>=1.30);
+  const borderline={...scene,models:[{...actor,ap:1},enemy],positions:{...scene.positions,'p:b':{x:122,y:100}},diagnostics:[]};
+  a.equal(c.controlContacts(borderline,'n:a')[0].status,null);
+  a.equal(c.plan(borderline),null);a.equal(borderline.diagnostics[0].code,'control');
+  a.deepEqual(borderline.diagnostics[0].targets,['p:b']);
+  const fight=c.plan({...borderline,controlRuling:{actor:'n:a',target:'p:b',outside:false}});
+  a.equal(fight.id,'fight');a.equal(fight.target,'p:b');a.equal(fight.inControl,true);a.equal(fight.shootable,false);
+  const shoot=c.plan({...borderline,controlRuling:{actor:'n:a',outside:true}});
+  a.equal(shoot.id,'shoot');a.equal(shoot.inControl,false);
+  a.equal(c.controlContacts({...borderline,positions:{...scene.positions,'p:b':{x:118,y:100}}},'n:a')[0].status,true);
+  a.equal(c.controlContacts({...borderline,walls:[[{x:111,y:0},{x:111,y:220}]]},'n:a').length,0,'a wall separating both bases is not control range');
+}
+console.log('Direct shooting, short firing-position check, control-range rulings and safe placement passed.');
