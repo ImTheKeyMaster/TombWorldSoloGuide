@@ -612,6 +612,16 @@ function trackingCore(){
     }
     return uncertain?null:false;
   }
+  function controlContacts(scene,actorKey){
+    const actor=scene.models.find(m=>m.key===actorKey);
+    if(!actor)return [];
+    const snapshot=rangeSnapshot(scene.board,scene.positions,scene.models),a=snapshot?.[actorKey];
+    if(!a)return [];
+    return scene.models.filter(m=>m.side!==actor.side&&snapshot[m.key]).map(m=>{
+      const b=snapshot[m.key],status=enemyControlRange({...scene,models:[actor,m],actorKey});
+      return {key:m.key,status,distance:Math.max(0,dist(a,b)-a.r-b.r)};
+    }).filter(m=>m.status!==false).sort((b,c)=>Number(c.status===true)-Number(b.status===true)||b.distance-c.distance);
+  }
   // Range is measured from base edges. A borderline reading or a wall
   // obstructing the centre ray requires tabletop confirmation, not a guess.
   function targetingAssessment({board,positions,models,walls=[],mapped=false},actorKey,targetKey,range){
@@ -624,8 +634,8 @@ function trackingCore(){
       return {status:'uncertain',distance,reason:'Verify visibility around terrain'};
     return {status:'eligible',distance,reason:'In range'};
   }
-  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1}){
-    const report=(code,message,actor=null)=>{diagnostics.push({code,message,actor:actor?.key||null});return null;};
+  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1,controlRuling=null}){
+    const report=(code,message,actor=null,extra={})=>{diagnostics.push({code,message,actor:actor?.key||null,...extra});return null;};
     if(!board)return report('board','The playable board has not been calibrated.');
     if(!mapped)return report('terrain','Confirm the mission layout and hatchway states.');
     if(!models.length)return report('roster','No deployed operatives were supplied.');
@@ -665,10 +675,16 @@ function trackingCore(){
     const startingPads=pads.filter(t=>onPad(a,t));
     const blockingTerrain=obstacles.filter(t=>!startingPads.includes(t));
     const clearOfStartingPad=p=>startingPads.every(t=>dist(p,t)>=t.r+a.r+.08);
-    const inControl=players.some(b=>control(a,b));
-    // Borderline base-to-base estimates cannot establish control range reliably.
-    if(players.some(b=>Math.abs(edge(a,b)-1)<.15&&visible(a,b)))return report('control','Control range is too close to the 1-inch boundary to estimate reliably.',a);
+    const ruling=controlRuling?.actor===a.key?controlRuling:null;
+    const confirmedTarget=ruling?.target&&players.find(b=>b.key===ruling.target);
+    const fightTargets=ruling?.outside?[]:confirmedTarget?[confirmedTarget]:targets(a,'fight');
+    const inControl=Boolean(fightTargets.length);
+    // Ask for an actual tabletop ruling instead of blocking the activation.
+    const borderline=players.filter(b=>Math.abs(edge(a,b)-1)<.15&&visible(a,b));
+    if(!ruling&&borderline.length&&!players.some(b=>control(a,b)&&!borderline.includes(b)))return report('control','Verify which enemy is within control range.',a,{targets:borderline.map(b=>b.key)});
     const order=actionOrder(a,inControl);
+    const fightName=Array.isArray(order)&&order.find(name=>String(name).toLowerCase().split(' ')[0]==='fight');
+    if(confirmedTarget&&fightName)return {actor:a.key,action:fightName,id:'fight',target:confirmedTarget.key,inControl:true,shootable:false,fightable:true,skipped};
     const canFollow=id=>a.ap>=2&&Array.isArray(order)&&order.some(name=>String(name).toLowerCase().split(' ')[0]===id);
     function legalSegment(from,to,chargeTarget=null,segments=barriers,allowedPad=null){
       if(to.x<a.r+.1||to.y<a.r+.1||to.x>board.width-a.r-.1||to.y>board.height-a.r-.1||!clear(from,to,a.r,segments))return false;
@@ -742,14 +758,20 @@ function trackingCore(){
       // An immediately attainable shot outranks longer-term positioning.
       if(shootFocus&&canFollow('shoot')){
         let best=null;
-        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p))return;const t=targets(a,'shoot',p)[0];if(!t)return;const gap=Math.max(0,dist(p,t.p)-a.r-t.r);
+        grid.nodes.forEach((p,i)=>{const d=grid.reach.distance[i];if(!Number.isFinite(d)||d<.25||!clearOfStartingPad(p)||players.some(b=>dist(p,b.p)-a.r-b.r<1.30&&clear(p,b.p)))return;const t=targets(a,'shoot',p)[0];if(!t)return;const gap=Math.max(0,dist(p,t.p)-a.r-t.r);
           const clearance=barriers.reduce((minimum,[u,v])=>Math.min(minimum,segmentGap(p,t.p,u,v)),Infinity);
           // Prefer a robust shot and useful closing progress, rather than a
           // tiny nudge that only just clears a wall or weapon-range boundary.
           const desired=Number.isFinite(a.range)?Math.max(1.2,a.range-.65):Math.max(3,Math.min(8,edge(a,t)-2));
           const score=t.wounds*100+Math.max(0,gap-desired)*3+Math.max(0,.6-clearance)*8+d*.15+(d<.65?1:0);
           if(!best||score<best.score)best={i,t,score,gap};});
-        if(best)return result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot',shotDistance:best.gap,shotRange:Number.isFinite(a.range)?a.range:null});
+        if(best){
+          const move=result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot',shotDistance:best.gap,shotRange:Number.isFinite(a.range)?a.range:null});
+          // A tiny nudge might merely clear a conservative centre-ray sight
+          // test. Let the player verify the current shot before spending 1 AP.
+          if(move.distance<=1&&(!Number.isFinite(a.range)||edge(a,best.t)<=a.range+.15))move.checkCurrentShot=true;
+          return move;
+        }
       }
       // Guard the arrival pad from the floor. A Charge may still be legal.
       if(pads.length===2){
@@ -850,7 +872,7 @@ function trackingCore(){
     for(const name of order){
       const id=String(name).toLowerCase().split(' ')[0];
       if(id==='fight'){
-        const target=targets(a,'fight')[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:targets(a,'shoot').length>0,fightable:true,skipped};
+        const target=fightTargets[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:targets(a,'shoot').length>0,fightable:true,skipped};
       }else if(id==='shoot'){
         if(inControl)continue;
         const target=targets(a,'shoot')[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped};
@@ -898,7 +920,7 @@ function trackingCore(){
     if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
     return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,targetingAssessment};
+  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,controlContacts,targetingAssessment};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1546,8 +1568,30 @@ function trackingUI(){
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,nextPlan=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
-    let pendingMove=null,postMoveComparison=null,moveReviewed=false;
-    const movingKey=()=>pendingMove?.actor||config.movingKey||null;
+    let pendingMove=null,postMoveComparison=null,moveReviewed=false,contactReview=null,correctionActor=null;
+    const movingKey=()=>pendingMove?.actor||config.movingKey||correctionActor||null;
+    const activationScope=()=>config.turn+':'+String(config.scanKey||'').split(':')[1];
+    const scene=()=>({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped});
+    const actionsFor=(actor,inside,planned=[])=>config.actionOrder(actor,inside,planned)||[];
+    const hasAction=(actor,id,inside,planned=[])=>actionsFor(actor,inside,planned).some(x=>String(x).toLowerCase().split(' ')[0]===id);
+    function validRuling(){
+      const decision=s.controlRuling;
+      if(!decision||decision.scope!==activationScope()||decision.walls!==JSON.stringify(walls))return null;
+      // The ruling belongs to the measured board positions, not a future
+      // move, a changed opponent or a different activation.
+      const keys=models.filter(m=>m.key===decision.actor||m.side==='player').map(m=>m.key);
+      if(keys.some(key=>!positions[key]||!decision.positions[key]||core.dist(positions[key],decision.positions[key])>Math.max(1,(board.x1-board.x0)/board.width*.10)))return null;
+      if(decision.target&&!models.some(m=>m.key===decision.target))return null;
+      return decision;
+    }
+    function recordControlRuling(actor,outside,target=null){
+      s.controlRuling={actor,outside,target,scope:activationScope(),walls:JSON.stringify(walls),positions:Object.fromEntries(Object.entries(positions).map(([key,p])=>[key,{x:p.x,y:p.y}]))};
+    }
+    function offerControlReview(actor,contacts,canCorrect=false){
+      if(!contacts.length)return false;
+      contactReview={actor,contacts,canCorrect};
+      plan=null;nextPlan=null;stage='control-review';update();return true;
+    }
     const fullIdentification=Boolean(config.identifyAll||config.targeting);
     const perspectiveKey='tombWorldSolo.reconPerspective.v1';
     const validRotation=value=>Number.isInteger(value)&&value>=0&&value<4;
@@ -1675,7 +1719,7 @@ function trackingUI(){
       button.disabled=true;
       preview={frame,positions,models,board,walls,objectives,plan};
       if(isMove(plan)){
-        pendingMove=plan;nextPlan=null;
+        s.controlRuling=null;pendingMove=plan;nextPlan=null;
         void captureCamera();
         return;
       }
@@ -1792,6 +1836,14 @@ function trackingUI(){
       canvas.classList.toggle('rt-identify-mode',stage==='identify'||stage==='move-review');
       if(!frame)return;
       draw(canvas,frame,positions,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,['identify','move-review'].includes(stage)?selected:null);
+      if(['control-review','correct-shot'].includes(stage)&&contactReview){
+        const ctx=canvas.getContext('2d');
+        for(const key of [contactReview.actor.key,...contactReview.contacts.map(c=>c.key)]){
+          const p=positions[key];if(!p)continue;
+          ctx.save();ctx.lineWidth=6;ctx.strokeStyle='#06100c';ctx.beginPath();ctx.arc(p.x,p.y,(p.r||10)+5,0,Math.PI*2);ctx.stroke();
+          ctx.lineWidth=3;ctx.strokeStyle='#ffd077';ctx.stroke();ctx.restore();
+        }
+      }
       if(stage==='identify'&&pendingPlacement){
         const ctx=canvas.getContext('2d'),p=pendingPlacement.hit;
         ctx.save();ctx.setLineDash([4,3]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,p.r+1,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#f0c66a';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
@@ -1837,7 +1889,7 @@ function trackingUI(){
     function update(){
       hideLoupe();
       setRefreshAction(canPosition()?'Live Preview':'Refresh Camera');
-      const layoutChanged=setPlanLayout(stage==='move-review'||stage==='plan'&&Boolean(plan));
+      const layoutChanged=setPlanLayout(['move-review','control-review','correct-shot'].includes(stage)||stage==='plan'&&Boolean(plan));
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='recovery'){
@@ -1864,6 +1916,33 @@ function trackingUI(){
           moveReviewed=true;confirm.disabled=true;assess();
         },'primary');
         controls.append(confirm);
+      }else if(stage==='control-review'){
+        const {actor,contacts,canCorrect}=contactReview,planned=pendingMove?[pendingMove.id]:[];
+        const info=document.createElement('div');info.className='rt-plan';
+        info.innerHTML='<strong>'+esc(actor.name)+' · Control Range</strong><p>'+esc(contacts.map(c=>models.find(m=>m.key===c.key)?.name+' · '+c.distance.toFixed(1)+'″').join(' / '))+'</p>'+
+          '<p>Measure from base edge to base edge and check visibility. '+(canCorrect?'A Reposition or Dash must end outside enemy control range. Correcting the placement does not spend another AP.':'Confirm the actual tabletop control range.')+'</p>';
+        recommendation.hidden=false;recommendation.append(info);
+        tell('Check the highlighted miniatures.');
+        if(contacts.every(c=>c.status===null))controls.append(button('Outside Control Range',()=>{if(!live())return;recordControlRuling(actor.key,true);contactReview=null;assess();},'primary'));
+        if(canCorrect)controls.append(button('Correct Placement & Shoot',()=>{
+          if(!live())return;stage='correct-shot';update();
+        },contacts.every(c=>c.status===null)?'secondary':'primary'));
+        const canFight=hasAction({...actor,ap:actor.ap-(pendingMove?cost(pendingMove):0)},'fight',true,planned);
+        for(const c of canCorrect&&!canFight?[]:contacts){
+          const name=models.find(m=>m.key===c.key)?.name;
+          const label=canFight?(contacts.length===1?'Fight From Here':'Fight '+name):(contacts.length===1?'Confirm Within Control Range':'Confirm Control Range: '+name);
+          controls.append(button(label,()=>{if(!live())return;recordControlRuling(actor.key,false,c.key);contactReview=null;assess();},'secondary'));
+        }
+        if(canCorrect&&canFight){const note=document.createElement('p');note.className='rt-metadata';note.textContent='Fight From Here confirms actual control range and accepts the placement as a tabletop exception.';controls.append(note);}
+        controls.append(button('Review Operative Positions',()=>{contactReview=null;selected=actor.key;stage='identify';update();},'ghost'));
+      }else if(stage==='correct-shot'){
+        const {actor}=contactReview;
+        const info=document.createElement('div');info.className='rt-plan';
+        info.innerHTML='<strong>'+esc(actor.name)+' · Correct Placement</strong><p>Adjust the miniature outside 1″ of every enemy operative, keeping within its original movement allowance and retaining a legal shot. No additional AP is spent.</p>';
+        recommendation.hidden=false;recommendation.append(info);
+        tell('Correct the miniature on the tabletop, then capture its new position.');
+        controls.append(button('Placement Corrected',()=>{if(live()){correctionActor=actor.key;s.controlRuling=null;void captureCamera();}},'primary'),
+          button('Back',()=>{stage='control-review';update();},'ghost'));
       }else if(stage==='identify'){
         const missing=models.filter(m=>!positions[m.key]);
         if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
@@ -1936,7 +2015,19 @@ function trackingUI(){
             ((plan.id==='operate-hatch'||plan.guardPad||plan.teleport||plan.approachPad)?'<p>'+esc(intent)+'</p>':'')+
             (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
           recommendation.hidden=false;recommendation.append(info);
-          const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
+          if(plan.checkCurrentShot){
+            const check=document.createElement('p');check.textContent='The proposed move is 1″ or less. Can '+a.name+' legally Shoot '+target?.name+' from its current position?';info.append(check);
+            const shootHere=button('Shoot From Current Position',()=>{
+              if(!live())return;
+              const action=actionsFor(a,false).find(x=>String(x).toLowerCase().split(' ')[0]==='shoot');
+              if(!action)return;
+              plan={actor:a.key,action,id:'shoot',target:target.key,inControl:false,shootable:true,fightable:false,skipped:[]};nextPlan=null;
+              confirmPlan(shootHere);
+            },'primary');
+            controls.append(shootHere,button('Move to Firing Position',()=>{plan.checkCurrentShot=false;update();}));
+          }else{
+            const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
+          }
           if(!reused){
             const adjustments=document.createElement('div');adjustments.className='rt-actions rt-plan-actions';
             adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'));
@@ -2122,20 +2213,44 @@ function trackingUI(){
         mapped=Boolean(s.mapped);
       }
       if(!mapped&&(!config.measure||movingKey()||fullIdentification)){stage='terrain';update();return;}
+      const movedActor=models.find(m=>m.key===(pendingMove?.actor||correctionActor));
+      const planned=pendingMove?[pendingMove.id]:[];
+      if(movedActor&&(!pendingMove||['reposition','dash'].includes(pendingMove.id))&&
+        movedActor.ap-(pendingMove?cost(pendingMove):0)>=1&&hasAction({...movedActor,ap:movedActor.ap-(pendingMove?cost(pendingMove):0)},'shoot',false,planned)&&
+        validRuling()?.actor!==movedActor.key){
+        const contacts=core.controlContacts(scene(),movedActor.key);
+        if(offerControlReview(movedActor,contacts,true))return;
+      }
+      // A completed correction is part of the original action and costs no AP.
+      correctionActor=null;contactReview=null;
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
       if(config.setup||config.measure){completeMeasurement();return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.filter(d=>d.open||d.kind==='hatch').map(d=>d.id),mapFit,mapEdits);
-      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn};
+      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn,controlRuling:validRuling()};
+      const last=config.completedActionIds?.at(-1),activeActor=models.find(m=>m.key===config.actorKey);
+      if(activeActor&&['reposition','dash'].includes(last)&&hasAction(activeActor,'shoot',false)&&input.controlRuling?.actor!==activeActor.key){
+        if(offerControlReview(activeActor,core.controlContacts(scene(),activeActor.key),true))return;
+      }
       diagnostics=[];plan=core.plan({...input,diagnostics});nextPlan=null;
+      if(!plan){
+        const reason=diagnostics.find(d=>d.code==='control'&&(!config.actorKey||d.actor===config.actorKey));
+        const actor=models.find(m=>m.key===reason?.actor);
+        if(actor){
+          const contacts=core.controlContacts(scene(),actor.key).filter(c=>reason.targets.includes(c.key));
+          const last=config.completedActionIds?.at(-1);
+          const canCorrect=Boolean(config.actorKey===actor.key&&['reposition','dash'].includes(last)&&hasAction(actor,'shoot',false));
+          if(offerControlReview(actor,contacts,canCorrect))return;
+        }
+      }
       if(plan){
         const actor=models.find(m=>m.key===plan.actor),remaining=actor.ap-cost(plan);
         // Preview the second AP from the expected post-action board. After
         // combat, rebuild the plan from the actual surviving roster.
         if(remaining>0&&!isMove(plan)&&plan.id!=='operate-hatch'){
           const projected={...positions};
-          nextPlan=core.plan({...input,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
+          nextPlan=core.plan({...input,controlRuling:null,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
             actionOrder:(m,inControl)=>config.actionOrder(m,inControl,[plan.id]).filter(name=>String(name).toLowerCase().split(' ')[0]!==plan.id)});
         }
       }
@@ -2316,7 +2431,7 @@ function trackingUI(){
     if(!config.setup)get('.rt-manual').onclick=()=>{
       cancelCapture();
       if(pendingMove){finishMove(null);return;}
-      if(config.movingKey)delete s.positions[config.movingKey];
+      const key=movingKey();if(key)delete s.positions[key];
       config.manual();
     };
     function canvasPoint(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*frame.width/r.width,y:(e.clientY-r.top)*frame.height/r.height};}

@@ -725,6 +725,62 @@ with sync_playwright() as p:
     assert page.evaluate("Math.abs(acceptedSnapshot['p:b'].x-15)<.4")
     assert page.evaluate("window.accepted.confirmedFollowUp")==None
     assert page.get_by_text("Current tabletop order",exact=True).count()==0
+    # Reposition to Shoot: if the physical placement lands in control range,
+    # the player may correct it without paying another AP, or accept a manual
+    # tabletop Fight ruling. Both retain camera tracking and the original move.
+    page.evaluate("window.controlBase=reconConfig")
+    for choose_fight in (False,True):
+        set_photo(100)
+        page.evaluate("reconConfig={...controlBase,token:{},actorKey:null,turn:1,scanKey:'1:1::0',completedActionIds:[],completedActions:[],actionOrder:(m,c,done=[])=>['Fight','Shoot','Reposition'].filter(x=>!done.includes(x.toLowerCase()))};window.accepted=null;TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+        page.get_by_text('Confirm Board Area',exact=True).click()
+        tap(93,73);tap(150,73)
+        page.get_by_text('Confirm Operative Positions',exact=True).click()
+        page.locator('.rt-check input').check()
+        page.get_by_text('Assess Battlefield',exact=True).click()
+        page.get_by_text('Move Complete',exact=True).wait_for()
+        # At x132 the two 32mm bases are genuinely within 1 inch.
+        set_photo(132,100,turned=True)
+        page.get_by_text('Move Complete',exact=True).click()
+        review.wait_for();review.tap()
+        page.get_by_text('Correct Placement & Shoot',exact=True).wait_for()
+        assert page.get_by_text('Fight From Here',exact=True).is_visible()
+        assert page.evaluate('window.accepted===null'), 'do not commit AP before the placement decision'
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if choose_fight:
+            page.get_by_text('Fight From Here',exact=True).click()
+        else:
+            page.get_by_text('Correct Placement & Shoot',exact=True).click()
+            page.get_by_text('Placement Corrected',exact=True).wait_for()
+            assert page.evaluate('window.accepted===null')
+            set_photo(124,100,turned=True)
+            page.get_by_text('Placement Corrected',exact=True).click()
+            review.wait_for();review.tap()
+        page.wait_for_function("window.accepted?.id==='reposition' && accepted.movementConfirmed")
+        assert page.evaluate("Math.abs(acceptedSnapshot['n:a'].x-("+str(132 if choose_fight else 124)+"-18)/264*30)<0.4")
+        # The following decision is still the same activation with 1 AP.
+        page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',scanKey:'1:1:a:2',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Fight','Shoot']};window.accepted=null;TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+        page.get_by_text('Resolve Fight' if choose_fight else 'Resolve Shoot',exact=True).wait_for()
+        assert ('1 AP · 0 after Fight' if choose_fight else '1 AP · 0 after Shoot') in page.locator('.rt-recommendation').inner_text()
+        page.get_by_text('Resolve Fight' if choose_fight else 'Resolve Shoot',exact=True).click()
+        page.wait_for_function("window.accepted?.id==='"+('fight' if choose_fight else 'shoot')+"'")
+    # Recover the reported case when Reposition was already committed and
+    # the user returns to Recon with one AP. Correcting the base is not a
+    # second movement action; the only accepted action is Shoot.
+    set_photo(132)
+    page.evaluate("reconConfig={...controlBase,token:{},actorKey:'n:a',scanKey:'1:2:a:2',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:controlBase.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Fight','Shoot']};window.accepted=null;TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
+    page.get_by_text('Confirm Board Area',exact=True).click()
+    tap(130,73);tap(150,73)
+    page.get_by_text('Confirm Operative Positions',exact=True).click()
+    page.locator('.rt-check input').check()
+    page.get_by_text('Assess Battlefield',exact=True).click()
+    page.get_by_text('Correct Placement & Shoot',exact=True).click()
+    set_photo(124,100,turned=True)
+    page.get_by_text('Placement Corrected',exact=True).click()
+    review.wait_for();review.tap()
+    assert page.evaluate('window.accepted===null')
+    page.get_by_text('Resolve Shoot',exact=True).click()
+    page.wait_for_function("window.accepted?.id==='shoot'")
+    page.evaluate("reconConfig=controlBase")
     page.evaluate("document.querySelector('#modal').close();document.body.append(document.querySelector('#host'));document.querySelector('#modal').remove()")
     # Initial tagged capture explicitly confirms perspective; repeated scans reuse it.
     # An intentional tag swap after setup must instead require a new review.

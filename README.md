@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.2.44
+# Tomb World Battle Guide v10.2.45
+
+## v10.2.45
+
+- Experimental Battlefield Recon prioritizes a legal current shot and asks for tabletop verification before a proposed firing-position move of 1 inch or less. Suggested firing positions leave a control-range safety margin. If a confirmed Reposition or Dash leaves a shooter inside or near enemy control range with AP remaining, highlight the relevant models and offer placement correction (no additional AP), a confirmed outside-control-range ruling, or Fight from the current position as an explicit tabletop exception when legal. Retain the ruling only for the current activation and matching positions. Borderline control-range estimates no longer require abandoning camera tracking.
 
 ## v10.2.44
 
