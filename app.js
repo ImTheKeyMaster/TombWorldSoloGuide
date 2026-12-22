@@ -5291,7 +5291,7 @@ document.addEventListener('touchend',function(e){
         if(closed){recap.release(result.url);return;}
         progress.value=1;status.textContent='Video ready to download';
         details.textContent=`${Math.round(result.duration)} seconds · ${(result.blob.size/1048576).toFixed(1)} MB · ${result.extension.toUpperCase()}`+(result.missing?` · ${result.missing} unavailable photograph(s)`:'');
-        download.href=result.url;download.download='tomb-world-battle-recap.'+result.extension;download.hidden=false;download.style.display='';create.hidden=true;
+        download.href=result.url;download.download='tomb-world-battle-recap.'+result.extension;download.hidden=false;download.style.display='';create.hidden=true;create.style.display='none';
       }catch(error){
         if(!closed){status.textContent=error.name==='AbortError'?'Video creation cancelled.':error.message;progress.hidden=true;create.disabled=false;}
       }finally{controller=null;close.textContent='Done';}

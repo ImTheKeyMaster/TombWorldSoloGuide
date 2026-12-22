@@ -138,13 +138,13 @@
     }
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
-    const detail=slide.title?'Mission deployment':(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
+    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
     if(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable')label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
   function recorderOptions(){
     if(typeof global.MediaRecorder!=='function')throw Error('This browser does not support video recording.');
-    const types=['video/mp4;codecs=avc1.42001f,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+    const types=['video/mp4','video/mp4;codecs=avc1.420028,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
     const mimeType=types.find(type=>global.MediaRecorder.isTypeSupported(type));
     if(!mimeType)throw Error('No supported video recording format is available in this browser.');
     return {mimeType,videoBitsPerSecond:2200000,audioBitsPerSecond:128000};
@@ -157,9 +157,11 @@
     canvas.width=1200;canvas.height=800;
     if(!canvas.captureStream)throw Error('Canvas video capture is not supported by this browser.');
     const audio=new AudioContext();
-    let stream,recorder,sources=[],cancelListener,visibilityListener,timer,recorderError;
+    let stream,recorder,sources=[],cancelListener,visibilityListener,timer,recorderError,wakeLock;
     try{
       await audio.resume();check(signal);
+      try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}
+      check(signal);
       onProgress({phase:'Preparing photographs and narration',fraction:0});
       const [frames,manifest,ambient,endImage]=await Promise.all([
         load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),image('Assets/Images/'+options.outcome+'.png')
@@ -246,6 +248,7 @@
       if(recorder&&recorder.state!=='inactive')recorder.stop();
       for(const s of sources){try{s.stop();}catch{}}
       stream?.getTracks().forEach(track=>track.stop());
+      await wakeLock?.release().catch(()=>{});
       await audio.close().catch(()=>{});
     }
   }

@@ -7,6 +7,10 @@ import json
 import math
 import struct
 import wave
+import base64
+import subprocess
+import shutil
+import tempfile
 from playwright.sync_api import sync_playwright
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -66,7 +70,7 @@ try:
           try{const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'});
           const v=document.createElement('video');v.src=result.url;v.muted=true;document.body.append(v);
           await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=()=>reject(new Error('Could not play output'))});
-          window.exportResult={size:result.blob.size,type:result.blob.type,duration:result.duration,width:v.videoWidth,height:v.videoHeight};
+          window.exportBlob=result.blob;window.exportResult={size:result.blob.size,type:result.blob.type,duration:result.duration,width:v.videoWidth,height:v.videoHeight};
           }catch(e){window.exportError=e.message;}
         }}""")
         page.locator('#start').click()
@@ -74,6 +78,14 @@ try:
         result=page.evaluate('window.exportResult||window.exportError')
         assert isinstance(result,dict),result
         assert result['size']>10000 and result['duration']==9 and result['width']==1200 and result['height']==800,result
+        # Inspect the encoded container when ffprobe is available (CI). This
+        # catches accidental silent exports even if the video itself plays.
+        if shutil.which('ffprobe'):
+            encoded=page.evaluate("""()=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(window.exportBlob);})""")
+            with tempfile.NamedTemporaryFile(suffix='.mp4' if 'mp4' in result['type'] else '.webm') as video:
+                video.write(base64.b64decode(encoded));video.flush()
+                probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',video.name]))
+                assert {s['codec_type'] for s in probe['streams']} >= {'audio','video'},probe
         # A new game must delete even an in-flight capture and persisted images.
         assert page.evaluate("""async()=>{
           TombWorldRecap.record('battle',{id:'pending',actionId:'dash'},async signal=>{await new Promise(r=>setTimeout(r,100));return {status:'unavailable'}});

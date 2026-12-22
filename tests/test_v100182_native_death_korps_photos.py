@@ -32,6 +32,7 @@ const ctx={
  deathwatchPortraitSvg:()=>'<svg data-team="deathwatch"></svg>',
  deathwatchPortraitImage:()=> '',
  document:{documentElement:{dataset:{ui:'tomb',experimental:'off'}}},
+ waitForBattleRecap:()=>false, // no active camera archive in this portrait fixture
  activePlayerActivation:()=>({operativeId:'trooper-3',remainingAp:1,baseApl:2,effectiveApl:2,startingAp:2,resolvedActions:[]}),
  playerDefinition:id=>({id,wounds:7,weapons:[{name:'Lasgun'},{name:'Bayonet'}]}),
  playerActivationOperativeEliminated:()=>false,
