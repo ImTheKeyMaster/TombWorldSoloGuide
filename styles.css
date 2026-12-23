@@ -4194,3 +4194,10 @@ html[data-ui="tomb"] .experimental-fight-choice-screen.is-duel-layout .experimen
 .recap-preview{width:100%;max-height:50vh;background:#000;border-radius:8px}
 .recap-video-actions{flex-wrap:wrap}
 .recap-video-actions .btn{flex:1 1 130px;min-width:0;text-align:center}
+
+
+.recap-video-actions .btn[aria-disabled="true"]{opacity:.4;cursor:not-allowed}
+.toast:not([hidden]){display:flex;align-items:flex-start;gap:8px}
+#toastMessage{flex:1;min-width:0;overflow-wrap:anywhere;align-self:center}
+.toast-close{flex:0 0 44px;width:44px;height:44px;margin:-6px -6px -6px 0;display:grid;place-items:center;background:transparent;color:inherit;border:0;border-radius:8px;font-family:inherit;font-size:28px;font-weight:700;line-height:1;cursor:pointer}
+.toast-close:focus-visible{outline:2px solid currentColor;outline-offset:1px}

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.2
+# Tomb World Battle Guide v11.0.3
+
+## v11.0.3
+
+- Require the user to initiate a recap download before enabling Upload to YouTube. Confirm the file is saved and explain file selection and Private visibility before opening the uploader. Add an accessible dismiss button to yellow toast messages while retaining their automatic timeout.
 
 ## v11.0.2
 

@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.2';
+  const APP_VERSION = '11.0.3';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -263,6 +263,8 @@ document.addEventListener('touchend',function(e){
   const diceEntryUndo = $('#diceEntryUndo');
   const diceEntryCommit = $('#diceEntryCommit');
   const toast = $('#toast');
+  const toastHome = toast.parentElement, toastMessage = $('#toastMessage');
+  $('#dismissToast').addEventListener('click',hideToast);
   const importInput = $('#importInput');
   const updateNotice = $('#updateNotice');
   const updateAppBtn = $('#updateAppBtn');
@@ -5360,14 +5362,31 @@ document.addEventListener('touchend',function(e){
       preview.pause();preview.removeAttribute('src');preview.load();
       if(result)recap.release(result.url);
     };
-    showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><video id="recapPreview" class="recap-preview" controls playsinline preload="metadata" aria-label="Battle recap video preview" hidden></video><p id="recapYouTubeHelp" class="muted" hidden>Review your video above. To upload, download the video first, then open YouTube and select the downloaded file. Choose its visibility in YouTube.</p><div class="wizard-actions recap-video-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><a class="btn secondary" id="uploadRecapYouTube" href="https://www.youtube.com/upload" target="_blank" rel="noopener noreferrer" aria-describedby="recapYouTubeHelp" hidden>Upload to YouTube</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
+    showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><video id="recapPreview" class="recap-preview" controls playsinline preload="metadata" aria-label="Battle recap video preview" hidden></video><p id="recapYouTubeHelp" class="muted" hidden>Review your video above. Download the video first to enable Upload to YouTube.</p><div class="wizard-actions recap-video-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><a class="btn secondary" id="uploadRecapYouTube" role="link" aria-disabled="true" tabindex="-1" target="_blank" rel="noopener noreferrer" aria-describedby="recapYouTubeHelp" hidden>Upload to YouTube</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
     const status=$('#recapStatus'),details=$('#recapDetails'),progress=$('#recapProgress'),create=$('#createRecapVideo'),download=$('#downloadRecapVideo'),upload=$('#uploadRecapYouTube'),preview=$('#recapPreview'),help=$('#recapYouTubeHelp'),close=$('#closeRecapVideo');
     const setVideoReady=ready=>{
       for(const element of [preview,help,download,upload]){
         element.hidden=!ready;element.style.display=ready?'':'none';
       }
     };
-    setVideoReady(false);
+    const setUploadReady=ready=>{
+      upload.setAttribute('aria-disabled',String(!ready));
+      upload.tabIndex=ready?0:-1;
+      if(ready)upload.href='https://www.youtube.com/upload';
+      else upload.removeAttribute('href');
+      help.textContent=ready?'Finish saving the downloaded file, then tap Upload to YouTube.':'Review your video above. Download the video first to enable Upload to YouTube.';
+    };
+    setVideoReady(false);setUploadReady(false);
+    download.addEventListener('click',()=>{
+      if(result&&!closed)setUploadReady(true);
+    });
+    upload.addEventListener('click',event=>{
+      if(!result||closed||upload.getAttribute('aria-disabled')==='true'){event.preventDefault();return;}
+      // A browser can initiate a download but cannot check whether the user saved it.
+      const confirmed=window.confirm('Upload to YouTube\n\n1. Make sure you saved '+download.download+' to Files (for example, Downloads).\n2. In YouTube, choose Browse or Files and select the saved video. If you saved it to Google Drive, select it there instead.\n3. At the Visibility step, select Private, then Save.\n\nTap OK only when the file has been saved. Tap Cancel to return to the recap.');
+      if(!confirmed)event.preventDefault();
+      else preview.pause();
+    });
     preview.addEventListener('error',()=>{
       if(!closed&&result)status.textContent='This browser could not preview the video. You can still download it and review it before uploading.';
     });
@@ -5381,7 +5400,7 @@ document.addEventListener('touchend',function(e){
     create.onclick=async()=>{
       if(closed||controller)return;
       controller=new AbortController();create.disabled=true;progress.hidden=false;progress.value=0;close.textContent='Cancel';
-      if(result){preview.pause();preview.removeAttribute('src');preview.load();recap.release(result.url);result=null;}setVideoReady(false);
+      if(result){preview.pause();preview.removeAttribute('src');preview.load();recap.release(result.url);result=null;}setVideoReady(false);setUploadReady(false);
       try{
         result=await recap.createVideo(id,options,{signal:controller.signal,onProgress:info=>{
           if(closed)return;progress.value=info.fraction;
@@ -12056,6 +12075,7 @@ function showPlayerActivation(){
     modal.setAttribute('aria-labelledby','modalTitle');
     modal.setAttribute('tabindex','-1');
     if(!modal.open)modal.showModal();
+    if(!toast.hidden&&toast.parentElement!==modal)modal.append(toast);
     // Trim transparent portrait margins in shared Aggressive Defence and Hot result cards.
     window.TombWorldFightPortraitScale?.mountSpecialResult(modalBody);
     modal._focusKey=nextFocusKey;
@@ -12075,6 +12095,7 @@ function showPlayerActivation(){
     const focusGeneration=++modalFocusGeneration;
     missionDialogLocked=false;
     if(modal.open)modal.close();
+    if(toast.parentElement===modal)toastHome.append(toast);
     const cb=modal._onClose;
     const returnFocus=modal._returnFocus;
     const returnFocusId=returnFocus?.id;
@@ -12099,7 +12120,13 @@ function showPlayerActivation(){
     else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
   });
 
-  function showToast(text){toast.textContent=text;toast.hidden=false;clearTimeout(showToast.t);showToast.t=setTimeout(()=>toast.hidden=true,6500);}
+  function hideToast(){clearTimeout(showToast.t);toast.hidden=true;}
+  function showToast(text){
+    const container=modal.open?modal:toastHome;
+    if(toast.parentElement!==container)container.append(toast);
+    toastMessage.textContent=text;toast.hidden=false;
+    clearTimeout(showToast.t);showToast.t=setTimeout(hideToast,6500);
+  }
   function deadlyFeatureNames(ids){return (ids||[]).map(id=>DeadlyEncounters.features.find(feature=>feature.id===id)?.name).filter(Boolean);}
   function deadlyStableId(prefix){return `${prefix}-${globalThis.crypto?.randomUUID?.()||`${Date.now().toString(36)}-${state.deadlyEncountersState.resolutionHistory.length.toString(36)}`}`;}
   function deadlyEntityList(records,emptyText){

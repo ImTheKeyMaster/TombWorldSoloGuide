@@ -35,6 +35,7 @@ hook=r"""
     launch:()=>showReconTracking(null,true),
     setExperimental:setExperimentalFeatures,
     setCamera:setCameraEnabled,
+    toast:showToast,
     newGame:startNewGameSetup,
     options:(mode='solo')=>{closeModal();state.gameMode=mode;state.screen='setup';state.setupStep=activeSetupSteps().indexOf('options');render();},
     cameraEnabled:()=>reconTrackingEnabled(),
@@ -529,8 +530,8 @@ try:
         page.locator('#openRecoveredRecap').click()
         page.wait_for_function("!document.querySelector('#createRecapVideo').disabled")
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
-        # Recap playback is local and uses the exact generated file. The upload
-        # control only appears after successful generation and never uploads it.
+        # Recap playback stays local. Upload is disabled until a download is
+        # initiated, and the handoff requires explicit confirmation.
         for selector in ('#recapPreview','#downloadRecapVideo','#uploadRecapYouTube','#recapYouTubeHelp'):
             assert not page.locator(selector).is_visible()
         page.evaluate("""()=>{
@@ -570,10 +571,23 @@ try:
         assert download.is_visible() and upload.is_visible()
         assert download.get_attribute('href')==url
         assert download.get_attribute('download')=='tomb-world-battle-recap.webm'
-        assert upload.get_attribute('href')=='https://www.youtube.com/upload'
+        assert upload.is_disabled() and upload.get_attribute('href') is None
         assert upload.get_attribute('target')=='_blank'
         assert 'noopener' in upload.get_attribute('rel')
-        assert 'download the video first' in page.locator('#recapYouTubeHelp').inner_text()
+        assert 'download the video first' in page.locator('#recapYouTubeHelp').inner_text().lower()
+        # Even a programmatic click cannot open YouTube before downloading.
+        upload.evaluate("(el)=>el.click()")
+        assert len(page.context.pages)==1
+        # Toast dismissal works while a native game dialog is open as well.
+        page.evaluate("__reconFixture.toast('Recap test message')")
+        toast=page.locator('#toast')
+        dismiss=page.locator('#dismissToast')
+        assert toast.is_visible() and dismiss.is_visible()
+        assert toast.locator('#toastMessage').inner_text()=='Recap test message'
+        assert toast.evaluate("(el)=>el.parentElement.id==='modal'")
+        assert dismiss.bounding_box()['width']>=44
+        dismiss.click()
+        assert not toast.is_visible() and preview.is_visible()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert page.locator('#modal').evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
         for control in (preview,download,upload,page.locator('#closeRecapVideo')):
@@ -585,6 +599,22 @@ try:
         page.wait_for_function("document.querySelector('#recapPreview').currentTime>0")
         preview.evaluate("(v)=>v.pause()")
         page.context.route("https://www.youtube.com/upload",lambda route:route.fulfill(status=200,content_type="text/html",body="<title>Uploader</title>"))
+        with page.expect_download() as download_info:
+            download.click()
+        assert download_info.value.suggested_filename=='tomb-world-battle-recap.webm'
+        assert download_info.value.failure() is None
+        assert upload.is_enabled()
+        assert upload.get_attribute('href')=='https://www.youtube.com/upload'
+        messages=[]
+        def cancel_upload(dialog):
+            messages.append(dialog.message)
+            dialog.dismiss()
+        page.once('dialog',cancel_upload)
+        upload.click()
+        assert len(messages)==1 and 'Private' in messages[0] and 'Browse or Files' in messages[0]
+        assert 'tomb-world-battle-recap.webm' in messages[0] and 'file has been saved' in messages[0]
+        assert len(page.context.pages)==1 and preview.is_visible()
+        page.once('dialog',lambda dialog:dialog.accept())
         with page.expect_popup() as popup_info:
             upload.click()
         popup=popup_info.value
@@ -594,6 +624,14 @@ try:
         page.locator('#closeRecapVideo').click()
         assert page.evaluate("window.__releasedRecap")==[url]
         assert preview.get_attribute('src') is None
+        page.evaluate("__reconFixture.toast('Dismiss this message')")
+        assert toast.is_visible() and dismiss.is_visible()
+        assert toast.evaluate("(el)=>el.parentElement===document.body")
+        dismiss.click()
+        assert not toast.is_visible()
+        page.evaluate("__reconFixture.toast('Automatically dismissed')")
+        assert toast.is_visible() and dismiss.is_visible()
+        toast.wait_for(state='hidden',timeout=8500)
         page.locator('#newGameBtn').click()
         page.locator('#confirmNewGame').wait_for(state='visible')
         assert 'recap photos will also be deleted' in page.locator('#modal').inner_text()
