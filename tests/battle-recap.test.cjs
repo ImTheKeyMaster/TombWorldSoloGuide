@@ -68,6 +68,19 @@ assert.equal(arrival.segments.length,0);
 assert.equal(trace({...stages[1],frame:{...moved,side:'npo'}}).rings[0][3],'#77f4aa');
 assert.equal(trace({...stages[2],frame:{...moved,side:'npo'}}).rings[0][3],'#77f4aa');
 assert.ok(route.segments.some(s=>s.at(-1)==='#86ceff'&&s[2]<arrival.rings[0][0]-arrival.rings[0][2]),'arrow ends outside empty destination ring');
+// The death marker scales at small base sizes and is drawn as a skull
+// with two eye sockets and paired knuckles, independent of emoji fonts.
+const skullCalls=[];
+const skullCtx=new Proxy({canvas:{width:1200,height:800},measureText(t){return {width:t.length*10};}},{
+  get(obj,k){return k in obj?obj[k]:(...args)=>skullCalls.push([k,...args]);}
+});
+const skullSlide=timeline([prior,casualty],.5,.5).slides.find(s=>s.phase==='incapacitated');
+paint(skullCtx,skullSlide,{width:600,height:440},{missionName:'Test'},.45);
+assert.equal(skullCalls.filter(c=>c[0]==='arc'&&c[3]===2.6).length,8,'two rounded knuckles per bone end');
+assert.deepEqual(skullCalls.filter(c=>c[0]==='ellipse').map(c=>c.slice(1,5)),[[-5.6,-7.5,4.2,3.6],[5.6,-7.5,4.2,3.6]],'two symmetrical eye sockets');
+assert.ok(skullCalls.some(c=>c[0]==='scale'&&c[1]>=1&&c[1]===c[2]),'minimum icon size and uniform scaling');
+assert.ok(skullCalls.some(c=>c[0]==='arc'&&c[3]===24),'dark backdrop surrounds the skull');
+assert.equal(skullCalls.filter(c=>c[0]==='fillRect'&&c[3]===1.4).length,3,'distinct teeth');
 console.log('Movement overlay, legacy archive and casualty regressions passed');
 
 

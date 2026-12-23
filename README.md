@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.8
+# Tomb World Battle Guide v10.3.9
+
+## v10.3.9
+
+- Refine the recap elimination marker with a distinct skull silhouette, jaw, eye sockets and two knuckled crossbones, sized for readability on phones.
 
 ## v10.3.8
 

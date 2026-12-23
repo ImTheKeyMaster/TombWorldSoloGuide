@@ -498,20 +498,36 @@
         if(destroyed)floatingLabel({x:q.x,y:q.y+30,r:q.r},'DESTROYED','#ffdf72',18,amount);
       };
       const skull=p=>{
-        const q=point(p),r=Math.max(q.r,17);
-        // Draw a skull and crossbones directly for consistent canvas/video
-        // rendering, including browsers without a color emoji font.
-        ctx.save();ctx.translate(q.x,q.y);ctx.scale(r/20,r/20);
-        ctx.fillStyle='#101512';ctx.beginPath();ctx.arc(0,0,20,0,Math.PI*2);ctx.fill();
-        for(const [x,y] of [[1,1],[-1,1]]){
-          ctx.strokeStyle='#f5f7ef';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();
-          ctx.moveTo(-12*x,-9*y);ctx.lineTo(12*x,14*y);ctx.stroke();
-          ctx.fillStyle='#f5f7ef';for(const [a,b] of [[-12*x,-9*y],[12*x,14*y]]){ctx.beginPath();ctx.arc(a,b,3.5,0,Math.PI*2);ctx.fill();}
+        const q=point(p),r=Math.max(q.r,24),ink='#101512',bone='#f5f7ef';
+        // A compact, high-contrast death marker. Draw the classic skull
+        // silhouette and two separate knuckled bones, not a platform emoji.
+        ctx.save();ctx.translate(q.x,q.y);ctx.scale(r/24,r/24);
+        ctx.fillStyle=ink;ctx.beginPath();ctx.arc(0,0,24,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle=bone;ctx.strokeStyle=bone;ctx.lineWidth=3.8;ctx.lineCap='round';
+        for(const side of [-1,1]){
+          const ax=-13*side,ay=5,bx=13*side,by=16;
+          ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
+          // Two rounded knuckles on each bone end, perpendicular to its shaft.
+          const length=Math.hypot(bx-ax,by-ay),nx=-(by-ay)/length*1.8,ny=(bx-ax)/length*1.8;
+          for(const [x,y] of [[ax,ay],[bx,by]])for(const sign of [-1,1]){
+            ctx.beginPath();ctx.arc(x+nx*sign,y+ny*sign,2.6,0,Math.PI*2);ctx.fill();
+          }
         }
-        ctx.fillStyle='#f5f7ef';ctx.beginPath();ctx.arc(0,-5,12,0,Math.PI*2);ctx.fill();ctx.fillRect(-7,1,14,10);
-        ctx.fillStyle='#101512';for(const x of [-5,5]){ctx.beginPath();ctx.arc(x,-5,3.4,0,Math.PI*2);ctx.fill();}
-        ctx.beginPath();ctx.moveTo(0,-1);ctx.lineTo(-2,3);ctx.lineTo(2,3);ctx.fill();
-        for(const x of [-3,3])ctx.fillRect(x,7,1.5,4);
+        // Rounded cranium, tapered cheeks, distinct squared jaw and teeth.
+        ctx.beginPath();ctx.moveTo(0,-19);
+        ctx.bezierCurveTo(-8.8,-19,-14,-13.6,-14,-6.5);
+        ctx.bezierCurveTo(-14,-1.6,-11,1.2,-8,2.5);
+        ctx.lineTo(-8,6);ctx.quadraticCurveTo(-8,8,-6,8);
+        ctx.lineTo(6,8);ctx.quadraticCurveTo(8,8,8,6);ctx.lineTo(8,2.5);
+        ctx.bezierCurveTo(11,1.2,14,-1.6,14,-6.5);
+        ctx.bezierCurveTo(14,-13.6,8.8,-19,0,-19);ctx.closePath();
+        ctx.strokeStyle=ink;ctx.lineWidth=2.3;ctx.lineJoin='round';ctx.stroke();ctx.fill();
+        ctx.fillStyle=ink;
+        for(const side of [-1,1]){
+          ctx.beginPath();ctx.ellipse(side*5.6,-7.5,4.2,3.6,side*.18,0,Math.PI*2);ctx.fill();
+        }
+        ctx.beginPath();ctx.moveTo(0,-2);ctx.lineTo(-2.3,2.2);ctx.lineTo(2.3,2.2);ctx.closePath();ctx.fill();
+        for(const x of [-4,0,4])ctx.fillRect(x-.7,4,1.4,4.2);
         ctx.restore();
       };
       if(!slide.title&&f){
