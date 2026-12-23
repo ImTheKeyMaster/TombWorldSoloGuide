@@ -1547,7 +1547,7 @@ function trackingUI(){
   let session=null,preview=null;
   // Keep tactical coordinates and the fast motion search on the established
   // 600 × 440 board. Retain genuine camera pixels for precise matching.
-  const detailFrames=new WeakMap();
+  const detailFrames=new WeakMap(),recapSources=new WeakMap();
   const detailFor=frame=>detailFrames.get(frame)||frame;
   const detailScale=(w,h,bw,bh)=>Math.max(1,Math.min(3,Math.floor(4*Math.min(w/bw,h/bh))/4));
   function trackingDetail(frame){
@@ -1567,6 +1567,26 @@ function trackingUI(){
   function rotatedPhoto(source){
     const out=document.createElement('canvas');out.width=source.height;out.height=source.width;
     const ctx=out.getContext('2d');ctx.translate(out.width,0);ctx.rotate(Math.PI/2);ctx.drawImage(source,0,0);return out;
+  }
+  // Record the calibrated board using the source pixels, independently of
+  // the logical analysis grid and its capped tracking-detail resolution.
+  function registeredRecapPhoto(source,cal,frame){
+    let corrected=source;
+    if(cal.rectified){
+      const q=cal.rawQuad.map(p=>({x:p.x*source.width,y:p.y*source.height,id:p.id}));
+      const edge=(a,b)=>Math.hypot(q[a].x-q[b].x,q[a].y-q[b].y);
+      const scale=Math.min((edge(0,1)+edge(2,3))/1200,(edge(1,2)+edge(3,0))/880);
+      const w=Math.max(1,Math.round(600*scale)),h=Math.max(1,Math.round(440*scale)),pad=Math.max(1,Math.round(24*scale));
+      const data=source.getContext('2d').getImageData(0,0,source.width,source.height).data;
+      corrected=rectified(data,source.width,source.height,q,w,h,pad);
+    }
+    for(let i=0;i<(cal.perspective||0);i++)corrected=rotatedPhoto(corrected);
+    const r=cal.rect,sw=r.w*corrected.width,sh=r.h*corrected.height;
+    const scale=Math.min(sw/frame.width,sh/frame.height),out=document.createElement('canvas');
+    out.width=Math.max(1,Math.round(frame.width*scale));out.height=Math.max(1,Math.round(frame.height*scale));
+    const ctx=out.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+    ctx.drawImage(corrected,r.x*corrected.width,r.y*corrected.height,sw,sh,0,0,out.width,out.height);
+    return out;
   }
   const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function draw(canvas,frame,positions,models,board,walls,objectives,plan,showLabels,nextPlan=null,projected=false,selectedKey=null){
@@ -2222,6 +2242,8 @@ function trackingUI(){
         detail.getContext('2d').drawImage(source,crop.x*sx,crop.y*sy,crop.w*sx,crop.h*sy,0,0,detail.width,detail.height);
         detailFrames.set(out,detail);
       }
+      // Keep the original accepted camera frame for the photographic archive.
+      recapSources.set(out,{source:detailFor(raw),cal:capture});
       frame=out;crop=null;board={x0:0,y0:0,x1:out.width,y1:out.height,width:landscape?30:22,height:landscape?22:30};
       if(!forceRecalibration&&s.frame&&s.board&&(s.capture?.markerOrder||null)===markerOrder&&(s.capture?.perspective||0)===photoRotation&&s.frame.width===out.width&&s.frame.height===out.height){
         const data=out.getContext('2d').getImageData(0,0,out.width,out.height).data,before=s.frame.getContext('2d').getImageData(0,0,out.width,out.height).data;
@@ -2732,9 +2754,9 @@ function trackingUI(){
       ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(typeof eliminated==='boolean'?{eliminated}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
-      const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
-      const scaled=ratio===1?detail:resized(detail,Math.round(detail.width*ratio),Math.round(detail.height*ratio));
-      const photo=await new Promise(resolve=>scaled.toBlob(resolve,'image/jpeg',.88));
+      const registered=recapSources.get(source);
+      const detail=registered?registeredRecapPhoto(registered.source,registered.cal,source):detailFor(source);
+      const photo=await new Promise(resolve=>detail.toBlob(resolve,'image/jpeg',.98));
       return photo?{photo,status,...points}:{status:'unavailable'};
     };
     return async signal=>{
@@ -2758,7 +2780,6 @@ function trackingUI(){
         const raw=await window.TombWorldCamera.frame(controller.signal,2400);
         if(signal.aborted)return {status:'unavailable'};
         if(!frame||!cal||Math.abs(raw.width/raw.height-cal.rawAspect)>.015)return encode(raw,'unaligned',withBefore({}));
-        let corrected=raw;
         if(cal.rectified){
           const scale=Math.min(1,1200/Math.max(raw.width,raw.height));
           const search=scale===1?raw:resized(raw,Math.round(raw.width*scale),Math.round(raw.height*scale));
@@ -2768,14 +2789,8 @@ function trackingUI(){
           // If newly visible tags disagree with the confirmed geometry, never
           // mislabel the fresh shot using the old coordinates.
           if(corners&&corners.some((p,i)=>p.id!==q[i].id||Math.hypot(p.x/search.width-q[i].x/raw.width,p.y/search.height-q[i].y/raw.height)>.01))return encode(raw,'unaligned',withBefore({}));
-          const data=raw.getContext('2d').getImageData(0,0,raw.width,raw.height).data;
-          const factor=detailScale(raw.width,raw.height,600,440);
-          corrected=rectified(data,raw.width,raw.height,q,600*factor,440*factor,24*factor);
         }
-        for(let i=0;i<(cal.perspective||0);i++)corrected=rotatedPhoto(corrected);
-        const r=cal.rect,out=document.createElement('canvas');
-        out.width=frame.width*2;out.height=frame.height*2;
-        out.getContext('2d').drawImage(corrected,r.x*corrected.width,r.y*corrected.height,r.w*corrected.width,r.h*corrected.height,0,0,out.width,out.height);
+        const out=registeredRecapPhoto(raw,cal,frame);
         return encode(out,'captured',withBefore(movement?{...overlay,origin:null}:overlay));
       }catch(error){
         if(signal.aborted)return {status:'unavailable'};

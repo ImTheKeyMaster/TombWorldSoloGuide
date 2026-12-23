@@ -58,6 +58,18 @@ function trace(slide){
   return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons,labelColors};
 }
 const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
+// The HD renderer draws the original logical layout at a 1.6x transform,
+// so the photo, destination rings and captions preserve relative positions.
+const hdCalls=[];
+const hdCtx=new Proxy({canvas:{width:1920,height:1280},measureText(t){return {width:t.length*10};}},{
+  get(obj,k){return k in obj?obj[k]:(...args)=>hdCalls.push([k,...args]);}
+});
+paint(hdCtx,stages[1],{width:1600,height:1173},{missionName:'Test'},.45);
+assert.deepEqual(hdCalls.find(c=>c[0]==='scale'),['scale',1.6,1.6]);
+assert.deepEqual(hdCalls.find(c=>c[0]==='fillRect'),['fillRect',0,0,1200,800]);
+assert.ok(hdCalls.some(c=>c[0]==='drawImage'&&c[1].width===1600),'draw directly from native-detail photographs');
+assert.equal(hdCalls.at(-1)[0],'restore');
+
 const origin=trace(stages[0]),route=trace(stages[1]),arrival=trace(stages[2]);
 assert.deepEqual(origin.rings.map(r=>r[3]),['#86ceff']);
 assert.deepEqual(route.rings.map(r=>r[3]),['#86ceff','#ffdf72']);

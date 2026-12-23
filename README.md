@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.9
+# Tomb World Battle Guide v10.3.10
+
+## v10.3.10
+
+- Export recap video at 1920 × 1280, 24 fps, with an 8 Mbps video bitrate request. Keep the original overlay proportions and audio. Save newly recorded photographs at the calibrated camera-source resolution (within the existing 2400-pixel camera acquisition limit) and 98% JPEG quality, without the previous recap-specific downsampling. Existing archives remain compatible, although their original photo detail cannot be recovered.
 
 ## v10.3.9
 

@@ -89,7 +89,11 @@ try:
         assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===7&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&!r[3].shots&&!r[3].casualties&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
         assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===6&&a[0].photos===7}")
-        page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
+        page.evaluate("""()=>{
+          window.MediaRecorder=class extends MediaRecorder{
+            constructor(stream,options){super(stream,options);window.recapBitrate=options.videoBitsPerSecond;}
+          };
+          document.querySelector('#start').onclick=async()=>{
           try{
           window.slideStarts={};let delayed=false;
           const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'},{onProgress:info=>{
@@ -106,10 +110,11 @@ try:
           }catch(e){window.exportError=e.message;}
         }}""")
         page.locator('#start').click()
-        page.wait_for_function('window.exportResult||window.exportError',timeout=45000)
+        page.wait_for_function('window.exportResult||window.exportError',timeout=90000)
         result=page.evaluate('window.exportResult||window.exportError')
         assert isinstance(result,dict),result
-        assert result['size']>10000 and result['duration']>=22 and result['width']==1200 and result['height']==800,result
+        assert result['size']>10000 and result['duration']>=22 and result['width']==1920 and result['height']==1280,result
+        assert page.evaluate('window.recapBitrate')==8_000_000
         starts=page.evaluate('window.slideStarts')
         assert len(starts)==26,starts
         assert starts['1']>=3.0,starts
@@ -123,14 +128,19 @@ try:
                 video.write(base64.b64decode(encoded));video.flush()
                 probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',video.name]))
                 assert {s['codec_type'] for s in probe['streams']} >= {'audio','video'},probe
+                assert any(s.get('width')==1920 and s.get('height')==1280 for s in probe['streams']),probe
                 if shutil.which('ffmpeg'):
                     # Verify the encoded photographs and overlay colours, not
                     # merely the timeline. Sample inside each 750 ms stage.
                     def pixels_at(seconds):
                         return subprocess.check_output(['ffmpeg','-v','error','-i',video.name,'-ss',str(seconds),'-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-threads','1','-'])
                     def patch_has(pixels,x,y,predicate,radius=5):
-                        return any(predicate(*pixels[(yy*1200+xx)*3:(yy*1200+xx)*3+3])
-                                   for yy in range(y-radius,y+radius+1) for xx in range(x-radius,x+radius+1))
+                        # Keep the logical coordinates of the original 1200x800
+                        # layout while sampling the actual 1920x1280 encoded pixels.
+                        scale=result['width']/1200
+                        return any(predicate(*pixels[(yy*result['width']+xx)*3:(yy*result['width']+xx)*3+3])
+                                   for yy in range(round((y-radius)*scale),round((y+radius)*scale)+1)
+                                   for xx in range(round((x-radius)*scale),round((x+radius)*scale)+1))
                     red=lambda r,g,b:r>155 and g<95 and b<95
                     blue=lambda r,g,b:b>170 and g>135 and b>r+45
                     yellow=lambda r,g,b:r>180 and g>145 and b<160 and r>b+55

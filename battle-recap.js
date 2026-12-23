@@ -3,6 +3,7 @@
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
   const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75, LOCK_SECONDS=.5;
+  const LAYOUT_WIDTH=1200,LAYOUT_HEIGHT=800,VIDEO_WIDTH=1920,VIDEO_HEIGHT=1280,VIDEO_BITRATE=8000000;
   const aligned=f=>Boolean(f?.photo&&(!f.status||['confirmed','captured'].includes(f.status)));
   const movement=f=>Boolean(f?.origin&&f.actor)||['move','reposition','dash','charge','fall-back','fallBack'].includes(f?.actionId);
   // Last-known photos are registered, but a stale movement photo cannot establish
@@ -332,7 +333,11 @@
     ctx.fillText(s,x,y);
   }
   function paint(ctx,slide,im,options,progress=0){
-    const W=ctx.canvas.width,H=ctx.canvas.height;
+    const W=LAYOUT_WIDTH,H=LAYOUT_HEIGHT;
+    // Draw at the original logical coordinates directly into the HD canvas.
+    // Overlay positions, radii, labels and line widths retain their proportions.
+    ctx.save();ctx.scale(ctx.canvas.width/W,ctx.canvas.height/H);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
     ctx.fillStyle='#07130e';ctx.fillRect(0,0,W,H);
     const f=slide.frame;
     if(im){
@@ -563,20 +568,21 @@
     const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
     if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
+    ctx.restore();
   }
   function recorderOptions(){
     if(typeof global.MediaRecorder!=='function')throw Error('This browser does not support video recording.');
-    const types=['video/mp4;codecs=avc1.420028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+    const types=['video/mp4;codecs=avc1.420032,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
     const mimeType=types.find(type=>global.MediaRecorder.isTypeSupported(type));
     if(!mimeType)throw Error('No supported video recording format is available in this browser.');
-    return {mimeType,videoBitsPerSecond:2200000,audioBitsPerSecond:128000};
+    return {mimeType,videoBitsPerSecond:VIDEO_BITRATE,audioBitsPerSecond:128000};
   }
   // Must be invoked directly from the Create Video button for iOS audio permission.
   async function createVideo(id,options,{signal,onProgress=()=>{}}={}){
     const AudioContext=global.AudioContext||global.webkitAudioContext;
     if(!AudioContext)throw Error('Audio mixing is not supported by this browser.');
     const format=recorderOptions(),canvas=document.createElement('canvas');
-    canvas.width=1200;canvas.height=800;
+    canvas.width=VIDEO_WIDTH;canvas.height=VIDEO_HEIGHT;
     if(!canvas.captureStream)throw Error('Canvas video capture is not supported by this browser.');
     const audio=new AudioContext();
     let stream,recorder,sources=[],cancelListener,visibilityListener,timer,recorderError,wakeLock;
@@ -702,6 +708,7 @@
       verify();
       const drawOutcome=()=>{
         // Match the native 3:2 outcome art, full screen with no crop.
+        context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';
         context.fillStyle='#000';context.fillRect(0,0,canvas.width,canvas.height);
         const area=fit(endImage,0,0,canvas.width,canvas.height);context.drawImage(endImage,area.x,area.y,area.w,area.h);
       };
