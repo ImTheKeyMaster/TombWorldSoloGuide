@@ -529,7 +529,71 @@ try:
         page.locator('#openRecoveredRecap').click()
         page.wait_for_function("!document.querySelector('#createRecapVideo').disabled")
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
+        # Recap playback is local and uses the exact generated file. The upload
+        # control only appears after successful generation and never uploads it.
+        for selector in ('#recapPreview','#downloadRecapVideo','#uploadRecapYouTube','#recapYouTubeHelp'):
+            assert not page.locator(selector).is_visible()
+        page.evaluate("""()=>{
+          const originalRelease=TombWorldRecap.release;
+          window.__releasedRecap=[];
+          TombWorldRecap.release=url=>{window.__releasedRecap.push(url);originalRelease(url);URL.revokeObjectURL(url);};
+          let fail=true;
+          TombWorldRecap.createVideo=async()=>{
+            if(fail){fail=false;throw Error('Test video creation error');}
+            const canvas=document.createElement('canvas');canvas.width=96;canvas.height=64;
+            const ctx=canvas.getContext('2d');ctx.fillStyle='#77f4aa';ctx.fillRect(0,0,96,64);
+            const stream=canvas.captureStream(24),chunks=[];
+            const recorder=new MediaRecorder(stream,{mimeType:'video/webm'});
+            recorder.ondataavailable=e=>chunks.push(e.data);
+            const stopped=new Promise(r=>recorder.onstop=r);
+            recorder.start();
+            await new Promise(r=>setTimeout(()=>{ctx.fillStyle='#173a28';ctx.fillRect(0,0,96,64);r();},250));
+            await new Promise(r=>setTimeout(r,250));
+            recorder.stop();await stopped;stream.getTracks().forEach(t=>t.stop());
+            const blob=new Blob(chunks,{type:'video/webm'});
+            return {url:URL.createObjectURL(blob),blob,extension:'webm',duration:0.5,missing:0};
+          };
+        }""")
+        page.locator('#createRecapVideo').click()
+        page.wait_for_function("document.querySelector('#recapStatus').textContent==='Test video creation error'")
+        assert not page.locator('#uploadRecapYouTube').is_visible()
+        assert not page.locator('#recapPreview').is_visible()
+        page.locator('#createRecapVideo').click()
+        preview=page.locator('#recapPreview')
+        preview.wait_for(state='visible')
+        page.wait_for_function("document.querySelector('#recapPreview').readyState>=1")
+        assert preview.evaluate("(v)=>v.controls&&v.playsInline&&v.paused&&!v.autoplay")
+        url=preview.get_attribute('src')
+        assert url.startswith('blob:')
+        download=page.locator('#downloadRecapVideo')
+        upload=page.locator('#uploadRecapYouTube')
+        assert download.is_visible() and upload.is_visible()
+        assert download.get_attribute('href')==url
+        assert download.get_attribute('download')=='tomb-world-battle-recap.webm'
+        assert upload.get_attribute('href')=='https://www.youtube.com/upload'
+        assert upload.get_attribute('target')=='_blank'
+        assert 'noopener' in upload.get_attribute('rel')
+        assert 'download the video first' in page.locator('#recapYouTubeHelp').inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert page.locator('#modal').evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
+        for control in (preview,download,upload,page.locator('#closeRecapVideo')):
+            control.scroll_into_view_if_needed()
+            box=control.bounding_box()
+            assert box['x']>=0 and box['x']+box['width']<=391,box
+        # Exercise playback and the external handoff without contacting YouTube.
+        preview.evaluate("(v)=>v.play()")
+        page.wait_for_function("document.querySelector('#recapPreview').currentTime>0")
+        preview.evaluate("(v)=>v.pause()")
+        page.context.route("https://www.youtube.com/upload",lambda route:route.fulfill(status=200,content_type="text/html",body="<title>Uploader</title>"))
+        with page.expect_popup() as popup_info:
+            upload.click()
+        popup=popup_info.value
+        popup.wait_for_url("https://www.youtube.com/upload")
+        popup.close()
+        assert preview.is_visible() and download.get_attribute('href')==url
         page.locator('#closeRecapVideo').click()
+        assert page.evaluate("window.__releasedRecap")==[url]
+        assert preview.get_attribute('src') is None
         page.locator('#newGameBtn').click()
         page.locator('#confirmNewGame').wait_for(state='visible')
         assert 'recap photos will also be deleted' in page.locator('#modal').inner_text()

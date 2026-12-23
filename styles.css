@@ -4188,3 +4188,9 @@ html[data-ui="tomb"] .experimental-fight-choice-screen.is-duel-layout .experimen
 /* Camera is an independent, device-level solo-game option. */
 .camera-option{margin-top:16px}
 .camera-option small{display:block;color:var(--muted);margin-top:4px}
+
+
+/* Native, local battle recap playback and responsive export links. */
+.recap-preview{width:100%;max-height:50vh;background:#000;border-radius:8px}
+.recap-video-actions{flex-wrap:wrap}
+.recap-video-actions .btn{flex:1 1 130px;min-width:0;text-align:center}
