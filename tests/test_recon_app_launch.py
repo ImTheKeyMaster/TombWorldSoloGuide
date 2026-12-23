@@ -27,7 +27,6 @@ hook=r"""
       state.roster.push(createNpo('Canoptek Macrocyte Warrior',undefined,{ready:false}));
       state.roster.push(createNpo('Canoptek Scarab Swarm',undefined,{ready:false}));
       state.roster.push(createNpo('Geomancer',undefined,{ready:false}));
-      setExperimentalFeatures(true);
       render();
     },
     // Strategy fixture avoids dice and narration, exercising retry without advancing game state.
@@ -35,6 +34,9 @@ hook=r"""
     state:()=>({phase:state.phase,turn:state.turningPoint,players:state.playerRoster.length,npos:state.roster.length}),
     launch:()=>showReconTracking(null,true),
     setExperimental:setExperimentalFeatures,
+    setCamera:setCameraEnabled,
+    newGame:startNewGameSetup,
+    options:(mode='solo')=>{closeModal();state.gameMode=mode;state.screen='setup';state.setupStep=activeSetupSteps().indexOf('options');render();},
     cameraEnabled:()=>reconTrackingEnabled(),
     prepareMovement:(auto=false)=>{
       closeModal();
@@ -201,18 +203,41 @@ try:
         for type,size in [('Geomancer',50),('Canoptek Macrocyte Accelerator',28),('Canoptek Macrocyte Reanimator',28)]:
             for old in (None,0):
                 assert page.evaluate('([type,base])=>__reconFixture.recoverBase(type,base)',[type,old])==size
-        # Camera is default-on, only visible in Experimental, and persists per device.
+        # Camera is independently opt-in, even when Experimental is enabled.
         page.evaluate("__reconFixture.setExperimental(false)")
-        page.locator("#gameMenuBtn").click()
-        assert page.locator("#cameraEnabledToggle").count()==0
-        page.keyboard.press("Escape")
-        page.evaluate("__reconFixture.setExperimental(true)")
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
         page.locator("#gameMenuBtn").click()
         toggle=page.locator("#cameraEnabledToggle")
+        assert toggle.get_attribute("aria-checked")=="false"
+        page.keyboard.press("Escape")
+        page.evaluate("__reconFixture.setExperimental(true)")
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.options()")
+        checkbox=page.locator("#setupCameraEnabled")
+        assert not checkbox.is_checked()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        checkbox.check()
+        assert page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.setExperimental(false)")
+        assert page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.options('pvp')")
+        assert checkbox.count()==0
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.options()")
+        assert checkbox.is_checked()
+        # New games must not reset the independent camera preference.
+        page.evaluate("__reconFixture.newGame()")
+        page.evaluate("__reconFixture.prepare()")
+        page.evaluate("__reconFixture.options()")
+        assert checkbox.is_checked()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("window.__reconFixture?.ready()")
+        page.evaluate("__reconFixture.prepare()")
+        assert page.evaluate("__reconFixture.cameraEnabled()")
+        page.locator("#gameMenuBtn").click()
         assert toggle.get_attribute("aria-checked")=="true"
         toggle.click()
         assert toggle.get_attribute("aria-checked")=="false"
-        assert not page.evaluate("__reconFixture.cameraEnabled()")
         page.keyboard.press("Escape")
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("window.__reconFixture?.ready()")
@@ -396,11 +421,11 @@ try:
         page.wait_for_function("(key)=>window.__reconConfig.scanKey!==key&&window.__reconConfig.actorKey===null",arg=initial_scan)
         assert page.evaluate("(id)=>window.__reconConfig.models.some(m=>m.id===id&&m.ready)",next_actor)
         page.get_by_text('Use Manual Guide',exact=True).click()
-        page.evaluate("__reconFixture.setExperimental(false)")
+        page.evaluate("__reconFixture.setCamera(false)")
         page.evaluate("__reconFixture.prepareMovement(true)")
         page.wait_for_timeout(250)
         assert not page.locator('#modal').evaluate("(el)=>el.open")
-        page.evaluate("__reconFixture.setExperimental(true)")
+        page.evaluate("__reconFixture.setCamera(true)")
         # Every ordinary movement opens the camera before committing its AP.
         # The fixture starts new activations directly, bypassing the UI wait.
         page.evaluate("TombWorldRecap.settle()")

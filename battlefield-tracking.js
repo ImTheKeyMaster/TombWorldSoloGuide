@@ -1655,7 +1655,7 @@ function trackingUI(){
     }
   }
   function open(host,config){
-    if(!host||!config||document.documentElement.dataset.experimental!=='on')return;
+    if(!host||!config||document.documentElement.dataset.camera!=='on')return;
     if(config.models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
     if(!session||session.token!==config.token){session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[...(config.openDoors||[])],capture:null,expectedDoorChanges:[]};}
     preview=null;
@@ -1827,7 +1827,7 @@ function trackingUI(){
       config.accept({...plan,movementConfirmed:false,confirmedFollowUp:null},core.rangeSnapshot(board,positions,models));
     }
     const button=(label,fn,kind='secondary')=>{const b=document.createElement('button');b.type='button';b.className='btn '+kind;b.textContent=label;b.onclick=fn;return b;};
-    const live=()=>host.isConnected&&document.documentElement.dataset.experimental==='on'&&config.valid();
+    const live=()=>session===s&&host.isConnected&&document.documentElement.dataset.camera==='on'&&config.valid();
     // Clamp handles to the visible photo so even a misaligned overlay can
     // be grabbed and brought back into view.
     function alignmentHandles(){
@@ -2823,8 +2823,9 @@ function trackingUI(){
     return maps.recapSarcophagus(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,actor);
   }
   function clearPreview(){preview=null;}
-  new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  function resetSession(){session=null;preview=null;}
+  new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
+  return {open,clearPreview,resetSession,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

@@ -73,7 +73,7 @@ function reconCore(){
 }
 function reconUI(){
   const core=reconCore();
-  const enabled=()=>document.documentElement.dataset.experimental==='on';
+  const enabled=()=>document.documentElement.dataset.camera==='on';
   const mount=(host)=>{
     if(!enabled()||host.dataset.reconMounted)return;
     host.dataset.reconMounted='yes';
@@ -81,7 +81,7 @@ function reconUI(){
     const second=kind==='move'?'destination':'target';
     const details=document.createElement('details');
     details.className='recon-panel';
-    details.innerHTML='<summary><span class="recon-emblem" aria-hidden="true">◎</span><span>Battlefield Recon<small>Optional camera assist · Experimental</small></span></summary><div class="recon-body"><p class="recon-context"></p><div class="recon-upload"><button type="button" class="btn secondary" data-recon="camera">Refresh Camera</button></div><p class="recon-status" role="status" aria-live="polite">Open to capture the overhead camera.</p><div class="recon-workspace" hidden><div class="recon-frame"><canvas aria-label="Battlefield photograph with optional model candidates and marked action"></canvas></div><div class="recon-tools"><button type="button" class="btn secondary" data-recon="scan">Find possible bases</button><button type="button" class="btn ghost" data-recon="reset">Clear marks</button></div><p class="recon-legend"><span>● Acting NPO</span><span class="recon-other"></span></p><p class="recon-note">Camera assist only. Verify movement, visibility, cover and target eligibility on the table. No game state is changed.</p></div></div>';
+    details.innerHTML='<summary><span class="recon-emblem" aria-hidden="true">◎</span><span>Battlefield Recon<small>Optional camera assist</small></span></summary><div class="recon-body"><p class="recon-context"></p><div class="recon-upload"><button type="button" class="btn secondary" data-recon="camera">Refresh Camera</button></div><p class="recon-status" role="status" aria-live="polite">Open to capture the overhead camera.</p><div class="recon-workspace" hidden><div class="recon-frame"><canvas aria-label="Battlefield photograph with optional model candidates and marked action"></canvas></div><div class="recon-tools"><button type="button" class="btn secondary" data-recon="scan">Find possible bases</button><button type="button" class="btn ghost" data-recon="reset">Clear marks</button></div><p class="recon-legend"><span>● Acting NPO</span><span class="recon-other"></span></p><p class="recon-note">Camera assist only. Verify movement, visibility, cover and target eligibility on the table. No game state is changed.</p></div></div>';
     host.append(details);
     const get=s=>details.querySelector(s),canvas=get('canvas'),ctx=canvas.getContext('2d'),status=get('.recon-status'),workspace=get('.recon-workspace'),scan=get('[data-recon="scan"]'),refresh=get('[data-recon="camera"]');
     get('.recon-context').textContent=host.dataset.reconActor+' · '+host.dataset.reconAction;
@@ -162,7 +162,7 @@ function reconUI(){
     document.querySelectorAll('[data-recon-kind]').forEach(mount);
   }
   const observer=new MutationObserver(refresh);
-  observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-experimental']});
+  observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-camera']});
   refresh();
 }
 if(typeof document!=='undefined')reconUI();

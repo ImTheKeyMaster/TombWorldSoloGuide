@@ -5,9 +5,10 @@
   const RECAP_METADATA_KEY = 'tombWorldBattleRecapMetadata.v1';
   const EXPERIMENTAL_FEATURES_KEY = 'tombWorldSolo.experimentalFeatures.v1';
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
-  let cameraEnabled=true;
-  try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.3.10';
+  let cameraEnabled=false;
+  try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
+  document.documentElement.dataset.camera=cameraEnabled?'on':'off';
+  const APP_VERSION = '11.0.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1659,7 +1660,7 @@ document.addEventListener('touchend',function(e){
   }
   function npoDefinition(type){return npoDefinitions[type]||tombsBeyondCountingNpoDefinitions[type]||null;}
   function experimentalNpoMiniatureReuseEnabled(){
-    return !isPvpMode()&&document.documentElement.dataset.ui==='tomb'&&experimentalFeaturesEnabled();
+    return !isPvpMode()&&document.documentElement.dataset.ui==='tomb';
   }
   function uniqueNpoInstances(roster=state.roster){
     const seen=new Set();
@@ -3421,9 +3422,10 @@ document.addEventListener('touchend',function(e){
       const variantOptions=Object.values(TOMB_WORLD_VARIANTS).filter(variant=>variant.available).map(variant=>`<label class="variant-card"><input type="radio" name="tombWorldVariant" value="${escapeHtml(variant.id)}" aria-describedby="variant-${escapeHtml(variant.id)}-description" ${state.tombWorldVariant===variant.id?'checked':''}><span><strong>${escapeHtml(variant.name)}</strong>${variant.id==='standard'?'':`<span class="rule-classification official">Official Expansion - White Dwarf 517</span>`}<small id="variant-${escapeHtml(variant.id)}-description">${escapeHtml(variant.summary)}</small></span></label>`).join('');
       const deadlyOption=isPvpMode()?''
         : `<label class="check-row deadly-encounters-option"><input id="deadlyEncountersEnabled" type="checkbox" aria-label="Enable Deadly Encounters: Tomb Worlds official expansion" ${state.deadlyEncountersEnabled?'checked':''}><span><strong>Deadly Encounters: Tomb Worlds</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Official expansion. Reveal persistent Room and Objective Features using the official D33 tables when Player operatives explore the tomb. PvE Player actions reveal features; NPOs never reveal them, but revealed features can affect NPOs. This independent expansion increases battlefield complexity and danger.</small></span></label>`;
+      const cameraOption=isPvpMode()?'':`<label class="check-row camera-option"><input id="setupCameraEnabled" type="checkbox" ${cameraEnabled?'checked':''}><span><strong>Use Battlefield Camera</strong><small>Overhead camera tracking and automatic battle recap recording. Your preference is saved on this device.</small></span></label>`;
       const optionalRuleCount=Number(state.restlessTombEnabled)+Number(!isPvpMode()&&state.deadlyEncountersEnabled);
       const selectedCount=optionalRuleCount?`<span class="optional-rules-count">${optionalRuleCount} selected</span>`:'';
-      return `<h3>Choose optional game content</h3><p>Choose one variant for this battle. The starting Necron roster is generated after this step.</p><fieldset class="variant-selector"><legend>Tomb World Variant</legend><div class="variant-card-grid">${variantOptions}</div></fieldset><details class="other-optional-rules" ${optionalRulesExpanded?'open':''}><summary><span>Other Optional Rules${selectedCount}</span><span class="optional-rules-chevron" aria-hidden="true"></span></summary><div class="checklist optional-rules"><label class="check-row restless-tomb-option"><input id="restlessTombEnabled" type="checkbox" aria-label="Enable Restless Tomb official expansion" ${state.restlessTombEnabled?'checked':''}><span><strong>Restless Tomb</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Beginning with Turning Point 2, resolve at least one Tomb World event during each Strategy Phase, regardless of Threat Grade. Turning Point 1 is unaffected, and standard event rules may require additional events at higher Threat. This optional official expansion increases activity and difficulty.</small></span></label>${deadlyOption}</div></details><div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Continue</button></div>`;
+      return `<h3>Choose optional game content</h3><p>Choose one variant for this battle. The starting Necron roster is generated after this step.</p><fieldset class="variant-selector"><legend>Tomb World Variant</legend><div class="variant-card-grid">${variantOptions}</div></fieldset><details class="other-optional-rules" ${optionalRulesExpanded?'open':''}><summary><span>Other Optional Rules${selectedCount}</span><span class="optional-rules-chevron" aria-hidden="true"></span></summary><div class="checklist optional-rules"><label class="check-row restless-tomb-option"><input id="restlessTombEnabled" type="checkbox" aria-label="Enable Restless Tomb official expansion" ${state.restlessTombEnabled?'checked':''}><span><strong>Restless Tomb</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Beginning with Turning Point 2, resolve at least one Tomb World event during each Strategy Phase, regardless of Threat Grade. Turning Point 1 is unaffected, and standard event rules may require additional events at higher Threat. This optional official expansion increases activity and difficulty.</small></span></label>${deadlyOption}</div></details>${cameraOption}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Continue</button></div>`;
     }
     if(stepId==='deploy'){
       const generation=state.startingNpoGeneration;
@@ -3544,6 +3546,7 @@ document.addEventListener('touchend',function(e){
       save();render();
     }));
     $('#playerDeployed')?.addEventListener('change',e=>{state.playerDeployed=e.target.checked;save();render();});
+    $('#setupCameraEnabled')?.addEventListener('change',e=>setCameraEnabled(e.target.checked));
     $('.other-optional-rules')?.addEventListener('toggle',e=>{optionalRulesExpanded=e.target.open;});
     $('#restlessTombEnabled')?.addEventListener('change',e=>{state.restlessTombEnabled=e.target.checked;save();render();});
     $('#deadlyEncountersEnabled')?.addEventListener('change',e=>{if(isPvpMode())return;state.deadlyEncountersEnabled=e.target.checked;save();render();});
@@ -5234,7 +5237,18 @@ document.addEventListener('touchend',function(e){
   }
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
-  function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
+  function reconTrackingEnabled(){return !isPvpMode()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
+  function setCameraEnabled(enabled){
+    cameraEnabled=Boolean(enabled);
+    document.documentElement.dataset.camera=cameraEnabled?'on':'off';
+    try{localStorage.setItem(CAMERA_PREFERENCE_KEY,String(cameraEnabled));}catch{/* Keep the current session preference. */}
+    if(!cameraEnabled){
+      reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;
+      reconCombatMeasurement=null;reconAutoAttempt=null;reconManualActivation=null;reconPlayerScanAttempt=null;reconReinforcementReview=null;
+      reconSetupFinishedFor=null;reconCaptureCompletedFor=null;
+      window.TombWorldReconTracking?.resetSession?.();
+    }
+  }
   // Keep the archive independent of game rules, saves and the alignment session.
   // Only actually committed AP costs are recorded, never proposed actions.
   function recordBattleRecap(side,activation,record,actorId,actorName,movement=false,breachDetails=null){
@@ -5259,7 +5273,7 @@ document.addEventListener('touchend',function(e){
   }
   let recapWait=null;
   function waitForBattleRecap(resume){
-    if(state.gameEnd||!window.TombWorldRecap?.busy())return false;
+    if(!reconTrackingEnabled()||state.gameEnd||!window.TombWorldRecap?.busy())return false;
     const token=state,activation=state.lastActivation,pending=activation?.pendingAction,sequence=activation?.actionSequence;
     if(recapWait?.token===token&&recapWait.activation===activation&&recapWait.sequence===sequence&&recapWait.status?.isConnected)return true;
     const ticket={token,activation,sequence};recapWait=ticket;
@@ -9193,7 +9207,7 @@ function showPlayerActivation(){
     const ammunitionControl=ammunitionAvailable
       ? `<div class="field deathwatch-ammunition-field"><label for="deathwatchAmmo">Special Issue Ammunition (once per turning point)</label><select id="deathwatchAmmo"><option value="">No special ammunition</option>${DEATHWATCH_SPECIAL_AMMO.map(rule=>`<option value="${escapeHtml(rule)}"${stage.deathwatchAmmoRule===rule?' selected':''}>${escapeHtml(rule)}</option>`).join('')}</select><div class="readonly-select" id="deathwatchAmmoUnavailable" hidden>No special ammunition</div></div>`
       : '';
-    const showAmmoGuidance=ammunitionAvailable&&document.documentElement.dataset.ui==='tomb'&&(!isPvpMode()||experimentalFeaturesEnabled());
+    const showAmmoGuidance=ammunitionAvailable&&document.documentElement.dataset.ui==='tomb';
     const secondShoot=attackType==='shoot'&&isDeathwatchPlayerTeam()&&playerActionUses(activePlayerActivation(),'shoot')>0;
     const secondShootHint=secondShoot?'<p class="muted">Veteran Astartes: a second Shoot may cost an additional AP depending on both selected weapons.</p>':'';
     const meleeWeaponSummarySizers=attackType==='melee'
@@ -12154,7 +12168,7 @@ function showPlayerActivation(){
             <span class="ambient-toggle-state">${TombWorldDiceSfx.isPreferenceEnabled()?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
           </button>
         </div>
-        ${experimentalFeaturesEnabled()?`<div class="ambient-toggle-row">
+        ${!isPvpMode()?`<div class="ambient-toggle-row">
           <span id="cameraEnabledLabel">Battlefield Camera</span>
           <button class="ambient-toggle" id="cameraEnabledToggle" type="button" role="switch" aria-labelledby="cameraEnabledLabel" aria-checked="${cameraEnabled}">
             <span class="ambient-toggle-state">${cameraEnabled?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
@@ -12209,15 +12223,9 @@ function showPlayerActivation(){
     };
     const cameraToggle=$('#cameraEnabledToggle');
     if(cameraToggle)cameraToggle.onclick=()=>{
-      cameraEnabled=!cameraEnabled;
-      try{localStorage.setItem(CAMERA_PREFERENCE_KEY,String(cameraEnabled));}catch{/* Keep the current session preference. */}
+      setCameraEnabled(!cameraEnabled);
       cameraToggle.setAttribute('aria-checked',String(cameraEnabled));
       cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
-      if(!cameraEnabled){
-        reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;
-        reconCombatMeasurement=null;reconAutoAttempt=null;reconManualActivation=null;reconPlayerScanAttempt=null;
-        window.TombWorldReconTracking?.clearPreview();
-      }
       render();
     };
     const gameVolume=$('#gameVolume');

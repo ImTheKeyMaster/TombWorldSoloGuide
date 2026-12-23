@@ -4184,3 +4184,7 @@ html[data-ui="tomb"] .experimental-fight-choice-screen.is-duel-layout .experimen
   margin-top:auto;
 }
 
+
+/* Camera is an independent, device-level solo-game option. */
+.camera-option{margin-top:16px}
+.camera-option small{display:block;color:var(--muted);margin-top:4px}
