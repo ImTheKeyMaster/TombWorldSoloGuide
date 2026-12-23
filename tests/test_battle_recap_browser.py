@@ -66,6 +66,7 @@ try:
         page.reload()
         assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===3&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[2].targets.length===1&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
+        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===2&&a[0].photos===3}")
         page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
           try{const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'});
           const v=document.createElement('video');v.src=result.url;v.muted=true;document.body.append(v);
@@ -89,7 +90,7 @@ try:
         # A new game must delete even an in-flight capture and persisted images.
         assert page.evaluate("""async()=>{
           TombWorldRecap.record('battle',{id:'pending',actionId:'dash'},async signal=>{await new Promise(r=>setTimeout(r,100));return {status:'unavailable'}});
-          await TombWorldRecap.reset();return !(await TombWorldRecap.load('battle')).length;
+          await TombWorldRecap.reset();return !(await TombWorldRecap.load('battle')).length&&!(await TombWorldRecap.listArchives()).length;
         }""")
         page.reload()
         assert not page.evaluate("async()=> (await TombWorldRecap.load('battle')).length")

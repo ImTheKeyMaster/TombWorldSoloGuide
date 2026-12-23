@@ -20,7 +20,8 @@ class NewGameNarrationCleanupTests(unittest.TestCase):
         self.assertEqual(1, start_new_game.count("TombWorldNarration.stop();"))
         self.assertEqual(1, start_new_game.count("clearPendingBoardSetupMissionIntro();"))
         self.assertNotIn("TombWorldNarration.stop", confirm_new_game)
-        self.assertIn("$('#newGameBtn').onclick=startNewGameSetup", APP)
+        self.assertIn("$('#newGameBtn').onclick=async()=>", APP)
+        self.assertIn("if(archived?.length||archiveApi?.storageLimited())confirmNewGame();else startNewGameSetup();", APP)
         self.assertIn("$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();}", confirm_new_game)
 
     def test_opening_and_canceling_confirmation_do_not_stop_narration(self):

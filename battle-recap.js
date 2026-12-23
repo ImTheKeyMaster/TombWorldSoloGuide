@@ -71,13 +71,28 @@
     }).catch(error=>console.warn('[Battle recap] Record skipped:',error)).finally(()=>{if(epoch===generation)pending--;});
   }
   const settle=()=>queue;
-  async function load(id){
+  async function allFrames(){
     await settle();
     let rows=[];
     try{rows=await transaction('readonly',store=>store.getAll());}catch{dbError=true;}
-    const combined=new Map(rows.filter(row=>row.battleId===id).map(row=>[row.key,row]));
-    for(const [key,row] of memory)if(row.battleId===id)combined.set(key,row);
+    const combined=new Map(rows.map(row=>[row.key,row]));
+    for(const [key,row] of memory)combined.set(key,row);
     return sortFrames([...combined.values()]);
+  }
+  async function load(id){return (await allFrames()).filter(row=>row.battleId===id);}
+  // Discovery is independent of game-save validity and never changes the archive.
+  async function listArchives(){
+    const archives=new Map();
+    for(const row of await allFrames()){
+      if(!row.battleId)continue;
+      const info=archives.get(row.battleId)||{id:row.battleId,actions:0,photos:0,lastOrder:0,missionId:null};
+      if(row.actionId!=='setup')info.actions++;
+      if(row.photo)info.photos++;
+      info.lastOrder=row.order;
+      if(row.missionId)info.missionId=row.missionId;
+      archives.set(info.id,info);
+    }
+    return [...archives.values()].sort((a,b)=>b.lastOrder-a.lastOrder);
   }
   function release(url){if(urls.delete(url))URL.revokeObjectURL(url);}
   function reset(){
@@ -270,5 +285,5 @@
       await audio.close().catch(()=>{});
     }
   }
-  global.TombWorldRecap={record,load,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
+  global.TombWorldRecap={record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
 })(typeof window==='undefined'?globalThis:window);

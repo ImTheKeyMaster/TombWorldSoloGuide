@@ -2,11 +2,12 @@
   'use strict';
 
   const STORAGE_KEY = 'tombWorldBattleGuide.v1';
+  const RECAP_METADATA_KEY = 'tombWorldBattleRecapMetadata.v1';
   const EXPERIMENTAL_FEATURES_KEY = 'tombWorldSolo.experimentalFeatures.v1';
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.3.1';
+  const APP_VERSION = '10.3.2';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1271,6 +1272,11 @@ document.addEventListener('touchend',function(e){
     }
     state.version=APP_VERSION;
     state.saveVersion=currentSaveVersion();
+    // Keep recap metadata independent of the playable save. A roster migration
+    // may correctly block resuming a battle but must not block video export.
+    if(state.recapId&&state.missionId&&['victory','defeat'].includes(state.gameEnd)){
+      try{localStorage.setItem(RECAP_METADATA_KEY,JSON.stringify({recapId:state.recapId,missionId:state.missionId,gameEnd:state.gameEnd}));}catch{}
+    }
     try{localStorage.setItem(STORAGE_KEY,JSON.stringify(createPersistedSave(state)));return true;}
     catch{showToast('The game could not be saved. Check available browser storage.');return false;}
   }
@@ -3120,10 +3126,17 @@ document.addEventListener('touchend',function(e){
       <div class="button-row">
         <button class="btn primary" id="newGameBtn">New Game</button>
         <button class="btn secondary" id="continueBtn" ${canContinue?'':'disabled'}>Continue Game</button>
+        <button class="btn secondary" id="recoverLastRecap">Recover Last Battle Recap</button>
         <button class="btn ghost" id="homeHelpBtn">How It Works</button>
       </div>
     </section>`;
-    $('#newGameBtn').onclick=startNewGameSetup;
+    $('#newGameBtn').onclick=async()=>{
+      // An orphaned recap can exist even when Continue Game is disabled.
+      const archiveApi=window.TombWorldRecap;
+      const archived=await archiveApi?.listArchives().catch(()=>[]);
+      if(archived?.length||archiveApi?.storageLimited())confirmNewGame();else startNewGameSetup();
+    };
+    $('#recoverLastRecap').onclick=showRecoveredBattleRecap;
     $('#continueBtn').onclick=()=>{ if(savedGame){state=normalizeState(savedGame);state.screen='game';render();} };
     $('#homeHelpBtn').onclick=()=>{
       state.screen='help';
@@ -3575,7 +3588,7 @@ document.addEventListener('touchend',function(e){
       const resultClass=victory?'victory':'defeat';
       app.innerHTML=`<section class="hero-card mission-outcome"><p class="eyebrow">BATTLE COMPLETE</p><img class="game-end-image" src="Assets/Images/${resultClass}.png" alt=""><h2>Battle Complete</h2><h3 class="battle-result battle-result--${resultClass}">MISSION ${resultLabel.toUpperCase()}</h3><p>${escapeHtml(missionOutcomeExplanation(state.gameEnd))}</p>${missionProgressHtml(true)}<div class="button-row"><button class="btn secondary" id="reviewCompletedMission">Review Mission</button>${state.recapId?'<button class="btn secondary" id="battleRecap">Battle Recap</button>':''}<button class="btn primary" id="gameEndNewGame">Start New Game</button></div></section>`;
       $('#reviewCompletedMission').onclick=()=>showModal(`${mission().number} · ${mission().name}`,`<p><strong>Objective:</strong> ${escapeHtml(mission().objective)}</p><p><strong>Outcome:</strong> ${escapeHtml(missionOutcomeExplanation(state.gameEnd))}</p><div class="wizard-actions"><button class="btn primary" data-close>Done</button></div>`);
-      $('#battleRecap')?.addEventListener('click',showBattleRecap);
+      $('#battleRecap')?.addEventListener('click',()=>showBattleRecap());
       $('#gameEndNewGame').onclick=confirmNewGame;
       requestAnimationFrame(()=>{resetOutcomeScroll();$('#reviewCompletedMission')?.focus({preventScroll:true});});
       return;
@@ -5234,7 +5247,7 @@ document.addEventListener('touchend',function(e){
       const combatSummary=summaries.map(a=>[a.targetName,Number.isFinite(a.damageDealt)?'Dealt '+a.damageDealt+' · Suffered '+(a.damageSuffered||0):Number.isFinite(a.damage)?a.damage+' damage':''].filter(Boolean).join(' · ')).join(' / ');
       state.recapId||=window.TombWorldRecap.newId();
       window.TombWorldRecap.record(state.recapId,{
-        id:[state.turningPoint,state.activationNumber,side,activation.activationId,record.sequence].join(':'),turn:state.turningPoint,side,actorName,
+        id:[state.turningPoint,state.activationNumber,side,activation.activationId,record.sequence].join(':'),turn:state.turningPoint,side,actorName,missionId:state.missionId,
         actionId:record.id,actionName:record.name,apBefore:record.apBefore,apRemaining:record.apRemaining,
         summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||''
       },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement}));
@@ -5265,15 +5278,51 @@ document.addEventListener('touchend',function(e){
     if(!reconTrackingEnabled()||!window.TombWorldRecap||state.recapId)return;
     try{
       state.recapId=window.TombWorldRecap.newId();
-      window.TombWorldRecap.record(state.recapId,{id:'setup',actionId:'setup',actionName:'Deployment',turn:0},
+      window.TombWorldRecap.record(state.recapId,{id:'setup',actionId:'setup',actionName:'Deployment',turn:0,missionId:state.missionId},
         window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:null,setup:true}));
       save();
     }catch(error){console.warn('[Battle recap] Could not queue deployment:',error);}
   }
-  function showBattleRecap(){
-    const id=state.recapId,recap=window.TombWorldRecap;
+  function localRecapMetadata(id){
+    const candidates=[state,loadedSave?.state];
+    for(const key of [STORAGE_KEY,RECAP_METADATA_KEY]){
+      try{const raw=localStorage.getItem(key);if(raw)candidates.push(JSON.parse(raw));}catch{}
+    }
+    const matches=candidates.filter(candidate=>candidate?.recapId===id);
+    return {
+      missionId:matches.find(candidate=>missions.some(m=>m.id===candidate.missionId))?.missionId,
+      outcome:matches.find(candidate=>['victory','defeat'].includes(candidate.gameEnd))?.gameEnd
+    };
+  }
+  async function showRecoveredBattleRecap(){
+    const recap=window.TombWorldRecap;
+    if(!recap){showToast('Battle recap is unavailable.');return;}
+    showModal('Recover Last Battle Recap','<p id="recapRecoveryStatus" role="status">Looking for locally recorded photographs…</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button></div>');
+    const status=$('#recapRecoveryStatus');
+    try{
+      const archives=await recap.listArchives();
+      if(!status.isConnected)return;
+      const archive=archives[0];
+      if(!archive||!archive.photos){status.textContent=recap.storageLimited()?'The local recap database could not be read reliably. Do not clear browser data.':'No saved battle photographs were found on this device. A new game or cleared browser storage may have removed them.';return;}
+      const saved=localRecapMetadata(archive.id),selected=missions.find(m=>m.id===(saved.missionId||archive.missionId));
+      const open=(m,outcome)=>showBattleRecap(archive.id,{missionId:m.id,missionNumber:m.number,missionName:m.name,outcome});
+      if(selected&&saved.outcome){open(selected,saved.outcome);return;}
+      // Older archives lack mission/outcome metadata when their original save
+      // cannot be read. Confirm these values rather than inventing narration.
+      showModal('Recover Last Battle Recap',`<p>${archive.actions} recorded action(s) · ${archive.photos} photograph(s). Confirm the mission and result for its narration.</p>
+        <label for="recoveredMission">Mission</label><select id="recoveredMission"><option value="">Select mission</option>${missions.map(m=>`<option value="${escapeHtml(m.id)}" ${m.id===selected?.id?'selected':''}>${escapeHtml(m.name)}</option>`).join('')}</select>
+        <label for="recoveredOutcome">Battle result</label><select id="recoveredOutcome"><option value="">Select result</option><option value="victory" ${saved.outcome==='victory'?'selected':''}>Victory</option><option value="defeat" ${saved.outcome==='defeat'?'selected':''}>Defeat</option></select>
+        <div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="openRecoveredRecap" disabled>Open Battle Recap</button></div>`);
+      const missionChoice=$('#recoveredMission'),outcomeChoice=$('#recoveredOutcome'),next=$('#openRecoveredRecap');
+      const update=()=>{next.disabled=!missions.some(m=>m.id===missionChoice.value)||!['victory','defeat'].includes(outcomeChoice.value);};
+      missionChoice.onchange=outcomeChoice.onchange=update;update();
+      next.onclick=()=>{const m=missions.find(m=>m.id===missionChoice.value);if(m&&['victory','defeat'].includes(outcomeChoice.value))open(m,outcomeChoice.value);};
+    }catch(error){if(status.isConnected)status.textContent='Unable to read the local battle recap: '+error.message;}
+  }
+  function showBattleRecap(id=state.recapId,options=null){
+    const recap=window.TombWorldRecap;
     if(!id||!recap)return;
-    const selected=mission(),options={missionId:selected.id,missionNumber:selected.number,missionName:selected.name,outcome:state.gameEnd};
+    if(!options){const selected=mission();options={missionId:selected.id,missionNumber:selected.number,missionName:selected.name,outcome:state.gameEnd};}
     let controller=null,result=null,closed=false;
     const cleanup=()=>{closed=true;controller?.abort();if(result)recap.release(result.url);};
     showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><div class="wizard-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
@@ -12080,6 +12129,7 @@ function showPlayerActivation(){
         <button class="btn secondary" data-game-view="journal">Battle Journal</button>`:''}
         ${canOpenHelp()?'<button class="btn secondary" id="menuHelp" type="button">Help</button>':''}
         <button class="btn secondary" id="menuAbout" type="button">About</button>
+        <button class="btn secondary" id="menuRecoverRecap" type="button">Recover Last Battle Recap</button>
         <div class="ambient-toggle-row">
           <span id="narrationLabel">Narration</span>
           <button class="ambient-toggle" id="narrationToggle" type="button" role="switch" aria-labelledby="narrationLabel" aria-checked="${TombWorldNarration.isPreferenceEnabled()}">
@@ -12181,6 +12231,7 @@ function showPlayerActivation(){
       else syncNarrationControls();
     };
     $('#menuAbout').onclick=showAbout;
+    $('#menuRecoverRecap').onclick=showRecoveredBattleRecap;
     $('#menuExportSave').onclick=exportSave;
     $('#menuImportSave').onclick=()=>importInput.click();
     $('#menuNewGame').onclick=confirmNewGame;
@@ -12213,6 +12264,7 @@ function showPlayerActivation(){
 
   function startNewGameSetup(){
     window.TombWorldRecap?.reset();
+    try{localStorage.removeItem(RECAP_METADATA_KEY);}catch{}
     discardActiveManualDiceRequest();
     TombWorldNarration.stop();
     TombWorldAmbient.reset();
@@ -12237,7 +12289,7 @@ function showPlayerActivation(){
     updateGameBackground();
     render();
   }
-  function confirmNewGame(){showModal('Start New Game?',`<p>This will replace the current mission, roster, Threat, Turning Point, and Journal.${state.recapId?' Any locally recorded battle recap photos will also be deleted. Download the video first if you want to keep it.':''}</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`);$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();};}
+  function confirmNewGame(){showModal('Start New Game?',`<p>This will replace the current mission, roster, Threat, Turning Point, and Journal. Any locally recorded battle recap photos will also be deleted. Download the video first if you want to keep it.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`);$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();};}
   function exportSave(){
     if(objectiveEngine){
       const pendingDiceResults=state.missionRuntime?.pendingDiceResults;
@@ -12280,7 +12332,8 @@ function showPlayerActivation(){
   }
   function showRegenerationNotice(migration,source){
     const causes=[...migration.report.unsupportedRetiredTypes,...(migration.report.invalidVariantNpos||[]),...migration.report.invalidPhysicalLimits,...migration.report.errors];
-    showModal('Current battle cannot be resumed',`<p>The current battle uses retired or invalid NPO data and cannot be resumed safely.</p>${causes.length?`<p><strong>Cause:</strong> ${causes.map(escapeHtml).join('; ')}</p>`:''}<p>The battle will return to setup and a new legal NPO roster must be generated. The selected mission, player team and roster choices, completed battle history, settings, and preferences will be preserved where possible.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmLegacyReset">Return to Setup</button></div>`);
+    showModal('Current battle cannot be resumed',`<p>The current battle uses retired or invalid NPO data and cannot be resumed safely.</p>${causes.length?`<p><strong>Cause:</strong> ${causes.map(escapeHtml).join('; ')}</p>`:''}<p>The battle will return to setup and a new legal NPO roster must be generated. The selected mission, player team and roster choices, completed battle history, settings, and preferences will be preserved where possible.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button>${source==='storage'?'<button class="btn secondary" id="migrationRecoverRecap">Recover Last Battle Recap</button>':''}<button class="btn danger" id="confirmLegacyReset">Return to Setup</button></div>`);
+    if($('#migrationRecoverRecap'))$('#migrationRecoverRecap').onclick=showRecoveredBattleRecap;
     $('#confirmLegacyReset').onclick=async()=>{
       const reset=resetActiveBattle(migration.state);closeModal();
       if(await commitImported(reset,{...migration.report,requiresRegeneration:true}))showToast(source==='import'?'Imported battle could not be resumed. Your setup choices were preserved.':'Previous battle could not be resumed. Your setup choices were preserved.');

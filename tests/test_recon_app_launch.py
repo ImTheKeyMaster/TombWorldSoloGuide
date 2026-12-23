@@ -458,6 +458,47 @@ try:
         page.evaluate("__reconFixture.confirmAttack('shoot')")
         page.locator('#completeNpoCombat').wait_for(state='visible')
         assert page.locator('#confirmExperimentalNpoWeapon').count()==0
+        # A real blocked saved-game migration must not make its archived photos
+        # inaccessible. Use a retired/unknown NPO to trigger that exact path.
+        page.evaluate("""async()=>{
+          await TombWorldRecap.reset();
+          const c=document.createElement('canvas');c.width=600;c.height=440;
+          const photo=await new Promise(r=>c.toBlob(r,'image/jpeg'));
+          TombWorldRecap.record('recovery-battle',{id:'setup',actionId:'setup'},async()=>({status:'confirmed',photo}));
+          TombWorldRecap.record('recovery-battle',{id:'1',actionId:'move',actionName:'Reposition'},async()=>({status:'confirmed',photo}));
+          await TombWorldRecap.settle();
+          localStorage.setItem('tombWorldBattleGuide.v1',JSON.stringify({version:'10.3.1',saveVersion:3,screen:'game',gameMode:'solo',missionId:'shifting-labyrinth',gameEnd:'victory',completed:true,recapId:'recovery-battle',roster:[{id:'retired',type:'Unknown Retired NPO'}]}));
+        }""")
+        page.reload()
+        page.wait_for_function("window.__reconFixture?.ready()")
+        page.locator('#migrationRecoverRecap').wait_for()
+        assert page.locator('#continueBtn').is_disabled()
+        raw_save=page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")
+        page.locator('#migrationRecoverRecap').click()
+        page.locator('#createRecapVideo').wait_for()
+        page.wait_for_function("!document.querySelector('#createRecapVideo').disabled")
+        assert '1 recorded action · 2 photographs' in page.locator('#recapStatus').inner_text()
+        assert page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")==raw_save
+        page.locator('#closeRecapVideo').click()
+        # An old archive with no usable save still allows explicit metadata.
+        page.evaluate("localStorage.removeItem('tombWorldBattleGuide.v1')")
+        page.reload()
+        page.wait_for_function("window.__reconFixture?.ready()")
+        assert page.locator('#continueBtn').is_disabled()
+        page.locator('#recoverLastRecap').click()
+        page.locator('#recoveredMission').wait_for()
+        assert page.locator('#openRecoveredRecap').is_disabled()
+        page.locator('#recoveredMission').select_option('shifting-labyrinth')
+        page.locator('#recoveredOutcome').select_option('victory')
+        page.locator('#openRecoveredRecap').click()
+        page.wait_for_function("!document.querySelector('#createRecapVideo').disabled")
+        assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
+        page.locator('#closeRecapVideo').click()
+        page.locator('#newGameBtn').click()
+        page.locator('#confirmNewGame').wait_for(state='visible')
+        assert 'recap photos will also be deleted' in page.locator('#modal').inner_text()
+        page.get_by_role('button',name='Cancel',exact=True).click()
+        assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
         assert not errors,errors
         browser.close()
 finally:
