@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.1
+# Tomb World Battle Guide v10.3.2
+
+## v10.3.2
+
+- Recover the last local battle recap from Home, Game Menu or a blocked saved-game migration, even if Continue Game is disabled. Use the original mission and outcome when available, otherwise ask for them. Store completed recap metadata separately from the playable save and warn before starting a new game with surviving recap photographs.
 
 ## v10.3.1
 
