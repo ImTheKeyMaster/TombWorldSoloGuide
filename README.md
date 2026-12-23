@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.2
+# Tomb World Battle Guide v10.3.3
+
+## v10.3.3
+
+- Battle recap movements show the miniature at its origin, a movement arrow toward an empty yellow destination ring, and the confirmed arrival with its faction ring, each for 750 ms. Older archives reuse the preceding registered photograph when possible; if unavailable, show only the actual arrival. Newly recorded confirmed incapacitations get a skull-and-crossbones stage before the next battlefield photo. Existing recap archives remain intact.
 
 ## v10.3.2
 

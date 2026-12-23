@@ -3,19 +3,42 @@
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
   const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75;
-  const aligned=f=>Boolean(f?.photo&&['confirmed','captured'].includes(f.status));
+  const aligned=f=>Boolean(f?.photo&&(!f.status||['confirmed','captured'].includes(f.status)));
+  const movement=f=>Boolean(f?.origin&&f.actor)||['move','reposition','dash','charge','fall-back','fallBack'].includes(f?.actionId);
+  // Last-known photos are registered, but a stale movement photo cannot establish
+  // where that miniature arrived. Never skip over an unresolved board change.
+  const priorPhoto=f=>(aligned(f)||(f?.photo&&f.status==='last-known'&&!movement(f)))?f.photo:null;
+  function casualtyKeys(side,actorId,summaries){
+    const actorPrefix=side==='player'?'p:':'n:',targetPrefix=side==='player'?'n:':'p:';
+    const keys=new Set();
+    for(const a of summaries){
+      if(a.skipped)continue;
+      if(a.targetId&&(a.defenderIncapacitated===true||(Number.isFinite(a.after)&&a.after<=0&&a.before>0)))keys.add(targetPrefix+a.targetId);
+      if(actorId&&(a.attackerIncapacitated===true||(Number.isFinite(a.attackerAfter)&&a.attackerAfter<=0&&a.attackerBefore>0)))keys.add(actorPrefix+actorId);
+    }
+    return [...keys];
+  }
   function timeline(frames,introSeconds,endSeconds){
     const setup=frames.find(f=>f.actionId==='setup'),actions=frames.filter(f=>f.actionId!=='setup');
-    const slides=[{frame:setup||actions[0]||null,duration:2,title:true}];
+    const slides=[{frame:setup||actions[0]||null,...(!setup&&actions[0]?.beforePhoto?{photo:actions[0].beforePhoto}:{}),duration:2,title:true}];
     let previous=setup;
     for(const frame of actions){
       // New recordings retain the exact pre-move photograph. Existing
       // archives can use the immediately preceding aligned photograph.
-      const before=frame.beforePhoto||(aligned(previous)?previous.photo:null);
+      const before=frame.beforePhoto||priorPhoto(previous);
       if(aligned(frame)&&frame.origin&&frame.actor&&before){
         slides.push({frame,photo:before,phase:'origin',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:before,phase:'route',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:frame.photo,phase:'arrival',duration:MOVE_STAGE_SECONDS});
+      }else if(movement(frame)&&aligned(frame)&&frame.actor){
+        // No trustworthy pre-move image: show the real arrival, not a backwards
+        // movement arrow over the after image.
+        slides.push({frame,phase:'arrival',missingBefore:true,duration:ACTION_SECONDS});
+      }else if(frame.casualties?.length&&(before||aligned(frame)||frame.status==='last-known'&&frame.photo)){
+        const combatPhoto=frame.beforePhoto||priorPhoto(previous)||frame.photo;
+        slides.push({frame,photo:combatPhoto,duration:ACTION_SECONDS,phase:'combat'},
+          {frame,photo:combatPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
+        if(aligned(frame)&&frame.photo!==combatPhoto)slides.push({frame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
       }else slides.push({frame,duration:ACTION_SECONDS});
       previous=frame;
     }
@@ -28,7 +51,7 @@
     return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS};
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,paint};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -143,24 +166,60 @@
         const q=point(p);ctx.lineWidth=7;ctx.strokeStyle='#101512';ctx.beginPath();ctx.arc(q.x,q.y,q.r,0,Math.PI*2);ctx.stroke();
         ctx.strokeStyle=color;ctx.lineWidth=3.5;ctx.stroke();
       };
-      const line=(a,b,color,dashed=false)=>{
+      const line=(a,b,color,dashed=false,emptyDestination=false)=>{
         if(!a||!b)return;
-        const p=point(a),q=point(b),angle=Math.atan2(q.y-p.y,q.x-p.x);
-        if(Math.hypot(q.x-p.x,q.y-p.y)<2)return;
+        const p=point(a),q=point(b);let angle=Math.atan2(q.y-p.y,q.x-p.x),curve=null;
+        const distance=Math.hypot(q.x-p.x,q.y-p.y);
+        if(distance<2)return;
+        if(emptyDestination){
+          // End the arrow just outside the destination ring, keeping it empty.
+          if(distance<=p.r+q.r+4){
+            // On very short moves the rings overlap. Curve the arrow outside
+            // both bases rather than putting its arrowhead inside either ring.
+            const nx=Math.sin(angle),ny=-Math.cos(angle),offset=Math.max(p.r,q.r)+4;
+            p.x+=nx*offset;p.y+=ny*offset;q.x+=nx*offset;q.y+=ny*offset;
+            curve={x:(p.x+q.x)/2+nx*22,y:(p.y+q.y)/2+ny*22};
+            angle=Math.atan2(q.y-curve.y,q.x-curve.x);
+          }else{
+            p.x+=p.r*Math.cos(angle);p.y+=p.r*Math.sin(angle);
+            q.x-=(q.r+3)*Math.cos(angle);q.y-=(q.r+3)*Math.sin(angle);
+          }
+        }
         ctx.save();ctx.lineCap='round';
         if(dashed)ctx.setLineDash([12,7]);
         for(const [width,stroke] of [[8,'#0a0f0c'],[4,color]]){
-          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(p.x,p.y);if(curve)ctx.quadraticCurveTo(curve.x,curve.y,q.x,q.y);else ctx.lineTo(q.x,q.y);ctx.stroke();
         }
         ctx.setLineDash([]);ctx.fillStyle=color;ctx.strokeStyle='#0a0f0c';ctx.lineWidth=2;
-        ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-19*Math.cos(angle-.55),q.y-19*Math.sin(angle-.55));ctx.lineTo(q.x-19*Math.cos(angle+.55),q.y-19*Math.sin(angle+.55));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+        const head=emptyDestination?Math.max(8,Math.min(19,Math.hypot(q.x-p.x,q.y-p.y)/2)):19;
+        ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-head*Math.cos(angle-.55),q.y-head*Math.sin(angle-.55));ctx.lineTo(q.x-head*Math.cos(angle+.55),q.y-head*Math.sin(angle+.55));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+      };
+      const skull=p=>{
+        const q=point(p),r=Math.max(q.r,17);
+        // Draw a skull and crossbones directly for consistent canvas/video
+        // rendering, including browsers without a color emoji font.
+        ctx.save();ctx.translate(q.x,q.y);ctx.scale(r/20,r/20);
+        ctx.fillStyle='#101512';ctx.beginPath();ctx.arc(0,0,20,0,Math.PI*2);ctx.fill();
+        for(const [x,y] of [[1,1],[-1,1]]){
+          ctx.strokeStyle='#f5f7ef';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();
+          ctx.moveTo(-12*x,-9*y);ctx.lineTo(12*x,14*y);ctx.stroke();
+          ctx.fillStyle='#f5f7ef';for(const [a,b] of [[-12*x,-9*y],[12*x,14*y]]){ctx.beginPath();ctx.arc(a,b,3.5,0,Math.PI*2);ctx.fill();}
+        }
+        ctx.fillStyle='#f5f7ef';ctx.beginPath();ctx.arc(0,-5,12,0,Math.PI*2);ctx.fill();ctx.fillRect(-7,1,14,10);
+        ctx.fillStyle='#101512';for(const x of [-5,5]){ctx.beginPath();ctx.arc(x,-5,3.4,0,Math.PI*2);ctx.fill();}
+        ctx.beginPath();ctx.moveTo(0,-1);ctx.lineTo(-2,3);ctx.lineTo(2,3);ctx.fill();
+        for(const x of [-3,3])ctx.fillRect(x,7,1.5,4);
+        ctx.restore();
       };
       if(!slide.title&&f){
         const actorColor=f.side==='npo'?'#77f4aa':'#86ceff';
         if(slide.phase==='origin')ring(f.origin,actorColor);
-        else if(slide.phase==='route'){line(f.origin,f.actor,actorColor);ring(f.origin,actorColor);}
-        else{
-          if(!slide.phase&&f.origin&&f.actor){line(f.origin,f.actor,actorColor);ring(f.origin,'#e8d989');}
+        else if(slide.phase==='route'){
+          line(f.origin,f.actor,actorColor,false,true);
+          ring(f.origin,actorColor);ring(f.actor,'#ffdf72');
+        }else if(slide.phase==='arrival')ring(f.actor,actorColor);
+        else if(slide.phase==='incapacitated'){for(const casualty of f.casualties||[])skull(casualty);}
+        else if(slide.phase!=='aftermath'&&(!movement(f)||aligned(f))){
           for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
           ring(f.actor,actorColor);
         }
@@ -172,8 +231,9 @@
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    if(slide.phase)label(ctx,({origin:'BEFORE MOVE',route:'MOVEMENT',arrival:'ARRIVAL'})[slide.phase]+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
-    if(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable')label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
+    const phaseLabel={origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
+    if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
+    if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
   function recorderOptions(){
     if(typeof global.MediaRecorder!=='function')throw Error('This browser does not support video recording.');
@@ -285,5 +345,5 @@
       await audio.close().catch(()=>{});
     }
   }
-  global.TombWorldRecap={record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
+  global.TombWorldRecap={casualtyKeys,record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
 })(typeof window==='undefined'?globalThis:window);

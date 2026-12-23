@@ -29,3 +29,43 @@ assert.equal(exact.total,7.25);
 assert.equal(timeline([{...prior,status:'unaligned'},moved],.5,.5).slides.length,2,'do not use unaligned prior frame');
 assert.equal(timeline([prior,{...moved,status:'last-known'}],.5,.5).slides.length,2,'do not present stale movement as confirmed');
 console.log('Exact and legacy three-stage movement timeline passed');
+
+// Existing archives can reuse the registered last-known photo from a prior
+// non-movement action; they must never reuse a stale move as the origin.
+const lastCombat={actionId:'shoot',photo:'last.jpg',status:'last-known'};
+assert.deepEqual(timeline([prior,lastCombat,moved],.5,.5).slides.slice(-3).map(s=>s.photo),['last.jpg','last.jpg','after.jpg']);
+assert.equal(timeline([prior,{...lastCombat,actionId:'dash'},moved],.5,.5).slides.at(-1).phase,'arrival');
+assert.equal(timeline([{...prior,status:undefined},{...moved,status:undefined}],.5,.5).slides.length,4);
+assert.equal(timeline([{...prior,status:'unaligned'},moved],.5,.5).slides.at(-1).missingBefore,true);
+
+const {casualtyKeys,paint}=require('../battle-recap');
+assert.deepEqual(casualtyKeys('player','a',[{targetId:'b',before:7,after:0},{targetId:'c',damage:10}]),['n:b']);
+assert.deepEqual(casualtyKeys('npo','a',[{targetId:'b',before:8,after:2,attackerIncapacitated:true}]),['n:a']);
+assert.deepEqual(casualtyKeys('npo','a',[{targetId:'b',defenderIncapacitated:true,attackerIncapacitated:true}]),['p:b','n:a']);
+assert.deepEqual(casualtyKeys('player','a',[{targetId:'b',before:0,after:0},{targetId:'c',skipped:true,defenderIncapacitated:true}]),[]);
+const casualty={actionId:'shoot',photo:'removed.jpg',beforePhoto:'alive.jpg',status:'captured',actor:{x:.2,y:.3},targets:[{x:.4,y:.3}],casualties:[{x:.4,y:.3}]};
+assert.deepEqual(timeline([prior,casualty],.5,.5).slides.slice(1).map(s=>[s.phase,s.photo||s.frame.photo,s.duration]),[['combat','alive.jpg',2],['incapacitated','alive.jpg',.75],['aftermath','removed.jpg',.75]]);
+assert.equal(timeline([prior,{...casualty,casualties:[],summary:'11 damage'}],.5,.5).slides.length,2);
+assert.equal(timeline([prior,{...casualty,status:'unaligned'}],.5,.5).slides.at(-1).phase,'incapacitated');
+
+// Test the actual drawing instructions, including ring positions/colours.
+function trace(slide){
+  const rings=[],segments=[],labels=[];let arc=null,segment=null;
+  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);}},{
+    get(obj,k){return k in obj?obj[k]:()=>{};}
+  });
+  paint(ctx,slide,{width:600,height:440},{missionName:'Test'});
+  return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels};
+}
+const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
+const origin=trace(stages[0]),route=trace(stages[1]),arrival=trace(stages[2]);
+assert.deepEqual(origin.rings.map(r=>r[3]),['#86ceff']);
+assert.deepEqual(route.rings.map(r=>r[3]),['#86ceff','#ffdf72']);
+assert.deepEqual(route.rings[0],origin.rings[0]);
+assert.deepEqual(arrival.rings.map(r=>r[3]),['#86ceff']);
+assert.deepEqual(arrival.rings[0].slice(0,3),route.rings[1].slice(0,3));
+assert.equal(arrival.segments.length,0);
+assert.equal(trace({...stages[1],frame:{...moved,side:'npo'}}).rings[0][3],'#77f4aa');
+assert.equal(trace({...stages[2],frame:{...moved,side:'npo'}}).rings[0][3],'#77f4aa');
+assert.ok(route.segments.some(s=>s.at(-1)==='#86ceff'&&s[2]<arrival.rings[0][0]-arrival.rings[0][2]),'arrow ends outside empty destination ring');
+console.log('Movement overlay, legacy archive and casualty regressions passed');
