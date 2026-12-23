@@ -1294,6 +1294,73 @@ function mapCore(){
     // No visible structural evidence is not permission to distort the map.
     return best.score<6?{rotation:forcedRotation===null?0:rotations[0],fit:{sx:1,sy:1,dx:0,dy:0},score:best.score}:best;
   }
+  // Legacy recap captures have no mission-overlay transform. Register Mission
+  // 04 against the pictured wall network using dark wall interiors rather
+  // than miniature edges. The committed Breach action also constrains the
+  // objective to the acting model's possible control range.
+  function recapSarcophagus(data,w,h,actor){
+    if(!actor||!Number.isFinite(actor.x)||!Number.isFinite(actor.y)||data.length!==w*h*4||w<250||h<180)return null;
+    const board={x0:0,y0:0,x1:w,y1:h,width:30,height:22};
+    const gray=new Float32Array(w*h),smooth=new Float32Array(w*h);
+    for(let i=0;i<gray.length;i++)gray[i]=.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+      let sum=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)sum+=gray[(y+dy)*w+x+dx];
+      smooth[y*w+x]=sum/9;
+    }
+    const edges=[new Float32Array(w*h),new Float32Array(w*h)],distances=[7,10,13].map(d=>Math.max(3,Math.round(d*w/600))),margin=distances.at(-1)+2;
+    for(let y=margin;y<h-margin;y++)for(let x=margin;x<w-margin;x++){
+      const i=y*w+x;
+      for(let axis=0;axis<2;axis++){
+        const stride=axis===0?1:w;
+        let best=0;
+        for(const d of distances)best=Math.max(best,Math.min(smooth[i-d*stride],smooth[i+d*stride])-smooth[i]);
+        edges[axis][i]=Math.min(80,best);
+      }
+    }
+    const candidates=[],actorRadius=(actor.r||.024)*30;
+    for(let rotation=0;rotation<4;rotation++){
+      const layout=geometry('04',board,rotation),objective=layout.objectives.find(p=>p.label==='Sarcophagus');
+      const terrain=layout.terrain.find(p=>Math.hypot(p.x-objective.x,p.y-objective.y)<.01);
+      const pieces=layout.wallPieces.filter(p=>!p.floating);
+      let local=null;
+      const evaluate=fit=>{
+        if(fit.sx<.65||fit.sx>1.4||fit.sy<.65||fit.sy>1.4||Math.abs(fit.dx)>.2||Math.abs(fit.dy)>.2)return;
+        const point=q=>({x:w*(.5+(q.x/w-.5)*fit.sx+fit.dx),y:h*(.5+(q.y/h-.5)*fit.sy+fit.dy)});
+        const target=point(objective),distance=Math.hypot((target.x/w-actor.x)*30,(target.y/h-actor.y)*22);
+        if(target.x<margin||target.x>w-margin||target.y<margin||target.y>h-margin||
+          distance<Math.max(.65,actorRadius+.2)||distance>1.15+actorRadius+terrain.r/w*30)return;
+        let sum=0,count=0;
+        for(const {a,b} of pieces){
+          const p=point(a),q=point(b),dx=q.x-p.x,dy=q.y-p.y,len=Math.hypot(dx,dy),field=edges[Math.abs(dx)<1?0:1];
+          for(let t=8;t<len-8;t+=6){
+            const x=Math.round(p.x+dx*t/len),y=Math.round(p.y+dy*t/len);
+            if(x<margin||y<margin||x>=w-margin||y>=h-margin)continue;
+            sum+=field[y*w+x];count++;
+          }
+        }
+        if(count<50)return;
+        const score=sum/count-3*(Math.abs(fit.sx-1)+Math.abs(fit.sy-1))-4*(Math.abs(fit.dx)+Math.abs(fit.dy));
+        if(!local||score>local.score)local={fit,score,target};
+      };
+      for(const sx of [.7,.85,1,1.15,1.3])for(const sy of [.7,.85,1,1.15,1.3])
+        for(const dx of [-.12,-.06,0,.06,.12])for(const dy of [-.12,-.06,0,.06,.12])evaluate({sx,sy,dx,dy});
+      if(local){
+        for(const [step,shift] of [[.06,.025],[.025,.01],[.01,.004]]){
+          const f={...local.fit};
+          for(const sx of [-1,0,1])for(const sy of [-1,0,1])for(const dx of [-1,0,1])for(const dy of [-1,0,1])
+            evaluate({sx:f.sx+sx*step,sy:f.sy+sy*step,dx:f.dx+dx*shift,dy:f.dy+dy*shift});
+        }
+        candidates.push({score:local.score,x:local.target.x/w,y:local.target.y/h,r:terrain.r/w});
+      }
+    }
+    candidates.sort((a,b)=>b.score-a.score);
+    const best=candidates[0];
+    // Do not place an objective on an unsupported wall alignment or when
+    // substantially different orientations have comparable visual evidence.
+    if(!best||best.score<10||candidates.slice(1).some(p=>Math.hypot(p.x-best.x,p.y-best.y)>.05&&p.score>=best.score-2.5))return null;
+    return {x:best.x,y:best.y,r:best.r};
+  }
   // Use fixed reference bounds from the unscaled terrain, independent of
   // hatchway state. The mission overlay can stretch independently in X/Y;
   // this never changes the calibrated physical killzone or model positions.
@@ -1327,7 +1394,7 @@ function mapCore(){
     const [sy,y]=axis(bounds.t,bounds.b,fit.sy,fit.dy,dy/H,handle.includes('n'));
     return {sx,sy,dx:x,dy:y};
   }
-  return {geometry,alignment,fitBounds,fitRect,dragFit,dragPiece};
+  return {geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -2662,7 +2729,7 @@ function trackingUI(){
       breach={kind:breachDetails.kind,before:breachDetails.before,after:breachDetails.after,target:registered};
     }
     const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
-      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon})=>({target:point(positions[key],key),damage,weapon})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
+      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(eliminated?{eliminated:true}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
       const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
@@ -2730,9 +2797,19 @@ function trackingUI(){
     s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),door.id])];
     return [...s.openDoors];
   }
+  function recoverRecapSarcophagus(image,actor){
+    if(!image||!actor)return null;
+    const aspect=image.width/image.height;
+    if(Math.abs(aspect-30/22)>.04)return null;
+    const canvas=document.createElement('canvas');
+    canvas.width=600;canvas.height=Math.round(600/aspect);
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    return maps.recapSarcophagus(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,actor);
+  }
   function clearPreview(){preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.experimental==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true});
-  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture};
+  return {open,clearPreview,withinRange:core.withinRange,recordTerrainAction,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

@@ -1,4 +1,9 @@
-# Tomb World Battle Guide v10.3.6
+# Tomb World Battle Guide v10.3.7
+
+## v10.3.7
+
+- Show a white Eliminated label instead of a damage number on lethal shooting attacks.
+- Change legacy sarcophagus results to Sarcophagus Damaged. Recover missing sarcophagus locations from the photographed Mission 04 wall network; never centre a breach blast on an operative when no terrain location is available.
 
 ## v10.3.6
 

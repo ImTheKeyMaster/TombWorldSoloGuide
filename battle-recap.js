@@ -46,8 +46,10 @@
       const damage=attackDamage(attack);
       const weapon=attack.weaponName||attack.profile?.weaponName||attack.profile?.name||'';
       const previous=shots.get(key);
+      const eliminated=previous?.eliminated||attack.defenderIncapacitated===true||
+        (Number.isFinite(attack.after)&&attack.after<=0&&attack.before>0);
       shots.set(key,{key,damage:previous?(previous.damage!==null&&damage!==null?previous.damage+damage:null):damage,
-        weapon:previous&&previous.weapon!==weapon?'':weapon});
+        weapon:previous&&previous.weapon!==weapon?'':weapon,...(eliminated?{eliminated:true}:{})});
     }
     return [...shots.values()];
   }
@@ -361,7 +363,8 @@
       };
       const impact=(shot,amount)=>{
         const q=point(shot.target),known=Number.isFinite(shot.damage);
-        const confirmedHit=known?shot.damage>0:(f.casualties||[]).some(p=>Math.hypot(p.x-shot.target.x,p.y-shot.target.y)<.001);
+        const eliminated=shot.eliminated===true||(f.casualties||[]).some(p=>Math.hypot(p.x-shot.target.x,p.y-shot.target.y)<.001);
+        const confirmedHit=eliminated||known&&shot.damage>0;
         ctx.save();
         if(confirmedHit){
           const r=q.r+amount*24;
@@ -373,21 +376,22 @@
           }
         }
         ctx.globalAlpha=1;
-        floatingLabel(q,known?(shot.damage>0?'−'+shot.damage:'NO DAMAGE'):'DAMAGE NOT RECORDED',
-          known&&shot.damage>0?'#ff6969':known?'#e8f7ef':'#ffd37f',known&&shot.damage>0?26:16,amount);
+        floatingLabel(q,eliminated?'Eliminated':known?(shot.damage>0?'−'+shot.damage:'NO DAMAGE'):'DAMAGE NOT RECORDED',
+          eliminated?'#e8f7ef':known&&shot.damage>0?'#ff6969':known?'#e8f7ef':'#ffd37f',!eliminated&&known&&shot.damage>0?26:16,amount);
         ctx.restore();
       };
       const breachEffect=(breach,phase,amount)=>{
-        // Older archives did not store terrain coordinates. Keep the effect
-        // around the acting miniature and label the missing location rather
-        // than inventing a wall/objective position.
-        const p=breach.target||f.actor,q=point(p),gold='#ffdf72',known=Boolean(breach.target);
+        // Never substitute the acting miniature for a missing terrain
+        // target. A legacy sarcophagus can be registered from the photograph;
+        // if registration fails, show the result without a false impact.
+        const p=breach.target,known=Boolean(p),gold='#ffdf72';
+        const q=known?point(p):{x:area.x+area.w/2,y:area.y+42,r:0};
         if(phase==='breach-target'){
           if(known){line(f.actor,p,gold,false,true);ring(p,gold);}
-          else{ctx.save();ctx.strokeStyle=gold;ctx.lineWidth=4;ctx.setLineDash([6,5]);ctx.beginPath();ctx.arc(q.x,q.y,q.r+9,0,Math.PI*2);ctx.stroke();ctx.restore();}
           return;
         }
         if(phase==='breach-impact'){
+          if(!known)return;
           ctx.save();
           const r=q.r+5+amount*35;
           for(const [width,color] of [[9,'#101512'],[4,'#ffae52']]){
@@ -406,7 +410,7 @@
         const isSarcophagus=breach.kind==='sarcophagus',hasProgress=Number.isFinite(breach.before)&&Number.isFinite(breach.after);
         const destroyed=isSarcophagus&&hasProgress&&breach.after>=20;
         if(known)ring(p,'#77f4aa');
-        const message=isSarcophagus?(hasProgress?'+'+Math.max(0,breach.after-breach.before)+' DP · '+breach.after+'/20': 'SARCOPHAGUS BREACHED'):'WALL BREACHED';
+        const message=isSarcophagus?(hasProgress?'+'+Math.max(0,breach.after-breach.before)+' DP · '+breach.after+'/20': 'Sarcophagus Damaged'):'WALL BREACHED';
         floatingLabel(q,message,'#77f4aa',20,amount);
         if(destroyed)floatingLabel({x:q.x,y:q.y+30,r:q.r},'DESTROYED','#ffdf72',18,amount);
       };
@@ -455,7 +459,7 @@
     }
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
-    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
+    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':slide.breach?.recovered?'  ·  OBJECTIVE POSITION ESTIMATED':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
     const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
@@ -493,6 +497,19 @@
       const [introBuffer,endBuffer,background]=await Promise.all([decode(audio,intro.file,signal),decode(audio,ending.file,signal),decode(audio,ambient.file,signal)]);
       check(signal);
       const plan=timeline(frames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
+      // Recover legacy sarcophagus targets once per action, before recording
+      // starts. All four slides share the same breach object; the archive
+      // itself is left untouched and can be rendered again on a newer release.
+      const recover=global.TombWorldReconTracking?.recoverRecapSarcophagus;
+      if(recover)for(const slide of plan.slides){
+        if(slide.phase!=='breach-target'||slide.breach?.kind!=='sarcophagus'||slide.breach.target||!slide.photo)continue;
+        check(signal);
+        try{
+          const photo=await image(slide.photo),target=recover(photo,slide.frame.actor);
+          if(target){slide.breach.target=target;slide.breach.recovered=true;}
+        }catch(error){console.warn('[Battle recap] Could not register legacy objective:',error);}
+      }
+      check(signal);
       // Decode one photograph ahead. Consecutive stages sharing a photograph
       // share its decoded image too; an origin and route must never race decoding.
       let cachedPhoto,cachedImage;

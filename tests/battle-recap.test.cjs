@@ -50,12 +50,12 @@ assert.equal(timeline([prior,{...casualty,status:'unaligned'}],.5,.5).slides.at(
 
 // Test the actual drawing instructions, including ring positions/colours.
 function trace(slide){
-  const rings=[],segments=[],labels=[],polygons=[];let arc=null,segment=null;
-  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);}},{
+  const rings=[],segments=[],labels=[],polygons=[],labelColors=[];let arc=null,segment=null;
+  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);labelColors.push([t,this.fillStyle]);}},{
     get(obj,k){return k in obj?obj[k]:()=>{};}
   });
   paint(ctx,slide,{width:600,height:440},{missionName:'Test'},.45);
-  return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons};
+  return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons,labelColors};
 }
 const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
 const origin=trace(stages[0]),route=trace(stages[1]),arrival=trace(stages[2]);
@@ -100,7 +100,7 @@ assert.equal(recapShots({...shot,summary:'Enemy · 6 damage / Enemy · 1 damage'
 assert.deepEqual(recapShots({...shot,targets:[{x:.6,y:.2},{x:.7,y:.2}]}).map(s=>s.damage),[null,null]);
 assert.equal(recapShots({...shot,shots:[]}).length,0);
 assert.deepEqual(shootingDetails([{targetId:'b',damage:6,before:4,after:0,weaponName:'Bolt pistol'},{targetId:'c',damage:0,profile:{name:'Plasma pistol'}},{targetId:'d',skipped:true}],'n:'),[
-  {key:'n:b',damage:6,weapon:'Bolt pistol'},{key:'n:c',damage:0,weapon:'Plasma pistol'}]);
+  {key:'n:b',damage:6,weapon:'Bolt pistol',eliminated:true},{key:'n:c',damage:0,weapon:'Plasma pistol'}]);
 assert.deepEqual(shootingDetails([],'n:',['n:b']),[{key:'n:b',damage:null,weapon:''}]);
 assert.equal(firingStyle('Gauss flayer').kind,'beam');
 assert.equal(firingStyle('Plasma pistol').kind,'pulse');
@@ -150,3 +150,22 @@ assert.ok(trace(legacyBreach[1]).labels.some(t=>t.includes('LOCATION NOT RECORDE
 assert.equal(timeline([prior,{...wall,status:'unaligned'}],.5,.5).slides.at(-1).photo,'closed.jpg');
 assert.equal(timeline([prior,{...wall,actionId:'molecular-breach'}],.5,.5).slides.at(-1).phase,undefined);
 console.log('Legacy multi-target damage, unknown damage and wall/sarcophagus breach animations passed');
+
+
+// An incapacitating shot replaces (rather than supplements) its damage
+// number with a white label; other targets in the same volley are unaffected.
+const fatalImpact=timeline([prior,{...shot,casualties:[shot.targets[0]]}],.5,.5).slides.find(s=>s.phase==='impact');
+assert.ok(trace(fatalImpact).labelColors.some(([t,c])=>t==='Eliminated'&&c==='#e8f7ef'));
+assert.ok(!trace(fatalImpact).labels.includes('−6'));
+const mixed={...fatalImpact,shots:[{target:shot.targets[0],damage:6,eliminated:true},{target:{x:.8,y:.4},damage:3}]};
+assert.ok(trace(mixed).labels.includes('Eliminated')&&trace(mixed).labels.includes('−3'));
+assert.ok(trace({...shotStages[3],shots:[{target:shot.targets[0],damage:null,eliminated:true}]}).labels.includes('Eliminated'));
+assert.ok(trace(shotStages[3]).labelColors.some(([t,c])=>t==='−6'&&c==='#ff6969'));
+const oldSarc=timeline([prior,{...sarc,breach:undefined,beforePhoto:undefined}],.5,.5).slides.slice(1);
+assert.ok(trace(oldSarc[3]).labels.includes('Sarcophagus Damaged'));
+assert.ok(!trace(oldSarc[2]).rings.some(r=>r[3]==='#ffae52'),'never draw a blast on a miniature when the terrain location is missing');
+const recovered={...oldSarc[2],breach:{...oldSarc[2].breach,target:{x:.6,y:.34,r:.05},recovered:true}};
+const recoveredRender=trace(recovered),blast=recoveredRender.rings.find(r=>r[3]==='#ffae52'),actorRing=recoveredRender.rings.find(r=>r[3]==='#86ceff');
+assert.ok(blast&&actorRing&&Math.hypot(blast[0]-actorRing[0],blast[1]-actorRing[1])>50,'recovered blast is centered on the objective, not the attacker');
+assert.ok(recoveredRender.labels.some(t=>t.includes('OBJECTIVE POSITION ESTIMATED')));
+console.log('White elimination label, sarcophagus damage wording and correct/missing impact centre passed');
