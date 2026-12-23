@@ -495,6 +495,7 @@ try:
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
         page.locator('#closeRecapVideo').click()
         page.locator('#newGameBtn').click()
+        page.locator('#confirmNewGame').wait_for(state='visible')
         assert 'recap photos will also be deleted' in page.locator('#modal').inner_text()
         page.get_by_role('button',name='Cancel',exact=True).click()
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
