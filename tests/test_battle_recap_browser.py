@@ -77,7 +77,7 @@ try:
         page.wait_for_function('window.exportResult||window.exportError',timeout=25000)
         result=page.evaluate('window.exportResult||window.exportError')
         assert isinstance(result,dict),result
-        assert result['size']>10000 and result['duration']==9 and result['width']==1200 and result['height']==800,result
+        assert result['size']>10000 and result['duration']==9.25 and result['width']==1200 and result['height']==800,result
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
         if shutil.which('ffprobe'):

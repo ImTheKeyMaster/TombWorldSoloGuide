@@ -825,3 +825,18 @@ console.log('Profile-aware robust NPO firing positions and player targeting meas
   a.equal(c.controlContacts({...borderline,walls:[[{x:111,y:0},{x:111,y:220}]]},'n:a').length,0,'a wall separating both bases is not control range');
 }
 console.log('Direct shooting, short firing-position check, control-range rulings and safe placement passed.');
+
+// After a confirmed firing-position movement, honor a legal shot before Dash,
+// but never bypass the actual confirmed position, range, or control rules.
+{
+  const board={x0:0,y0:0,x1:300,y1:220,width:30,height:22};
+  const actor={key:'n:a',side:'npo',ready:true,base:28,move:5,ap:1,canShoot:true,range:6,focus:'shoot',wounds:7};
+  const enemy={key:'p:b',side:'player',ready:true,base:32,order:'Engage',wounds:10};
+  const input={board,models:[actor,enemy],positions:{'n:a':{x:100,y:100},'p:b':{x:150,y:100}},mapped:true,actionOrder:()=>['Dash','Shoot','Fight'],actorKey:'n:a',preferShot:true};
+  a.equal(c.plan(input).id,'shoot');
+  a.notEqual(c.plan({...input,positions:{...input.positions,'p:b':{x:270,y:100}}})?.id,'shoot');
+  a.notEqual(c.plan({...input,walls:[[{x:125,y:0},{x:125,y:220}]]})?.id,'shoot');
+  a.equal(c.plan({...input,positions:{...input.positions,'p:b':{x:118,y:100}}}).id,'fight');
+  a.notEqual(c.plan({...input,actionOrder:()=>['Dash']})?.id,'shoot');
+}
+console.log('Confirmed firing-position follow-up legality passed');

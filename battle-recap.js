@@ -2,10 +2,23 @@
 (function(global){
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
-  const ACTION_SECONDS=2;
+  const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75;
+  const aligned=f=>Boolean(f?.photo&&['confirmed','captured'].includes(f.status));
   function timeline(frames,introSeconds,endSeconds){
     const setup=frames.find(f=>f.actionId==='setup'),actions=frames.filter(f=>f.actionId!=='setup');
-    const slides=[{frame:setup||actions[0]||null,duration:2,title:true},...actions.map(frame=>({frame,duration:ACTION_SECONDS}))];
+    const slides=[{frame:setup||actions[0]||null,duration:2,title:true}];
+    let previous=setup;
+    for(const frame of actions){
+      // New recordings retain the exact pre-move photograph. Existing
+      // archives can use the immediately preceding aligned photograph.
+      const before=frame.beforePhoto||(aligned(previous)?previous.photo:null);
+      if(aligned(frame)&&frame.origin&&frame.actor&&before){
+        slides.push({frame,photo:before,phase:'origin',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
+          {frame,photo:before,phase:'route',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
+          {frame,photo:frame.photo,phase:'arrival',duration:MOVE_STAGE_SECONDS});
+      }else slides.push({frame,duration:ACTION_SECONDS});
+      previous=frame;
+    }
     // Narration starts with the opening shot and can continue over the actions.
     // For unusually short battles hold the opening until both sequences can fit.
     const actionDuration=slides.reduce((sum,s)=>sum+s.duration,0);
@@ -129,9 +142,13 @@
       };
       if(!slide.title&&f){
         const actorColor=f.side==='npo'?'#77f4aa':'#86ceff';
-        if(f.origin&&f.actor){line(f.origin,f.actor,actorColor);ring(f.origin,'#e8d989');}
-        for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
-        ring(f.actor,actorColor);
+        if(slide.phase==='origin')ring(f.origin,actorColor);
+        else if(slide.phase==='route'){line(f.origin,f.actor,actorColor);ring(f.origin,actorColor);}
+        else{
+          if(!slide.phase&&f.origin&&f.actor){line(f.origin,f.actor,actorColor);ring(f.origin,'#e8d989');}
+          for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
+          ring(f.actor,actorColor);
+        }
       }
     }else{
       label(ctx,'Photograph unavailable',50,Math.round(H/2),W-100,30,'#a8bcb0',true);
@@ -140,6 +157,7 @@
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
+    if(slide.phase)label(ctx,({origin:'BEFORE MOVE',route:'MOVEMENT',arrival:'ARRIVAL'})[slide.phase]+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
     if(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable')label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
   function recorderOptions(){
@@ -175,7 +193,7 @@
       check(signal);
       const plan=timeline(frames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
       // Decode one slide ahead, not every full-resolution photo at once.
-      const getImage=slide=>slide?.frame?.photo?image(slide.frame.photo).catch(()=>null):Promise.resolve(null);
+      const getImage=slide=>{const photo=slide?.photo||slide?.frame?.photo;return photo?image(photo).catch(()=>null):Promise.resolve(null);};
       let currentImage=await getImage(plan.slides[0]),nextImage=getImage(plan.slides[1]);
       paint(context,plan.slides[0],currentImage,options);
       const dest=audio.createMediaStreamDestination();
