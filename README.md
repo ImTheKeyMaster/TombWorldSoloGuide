@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.0
+# Tomb World Battle Guide v10.3.1
+
+## v10.3.1
+
+- Random Deathwatch teams include a Gravis. Battlefield Recon preserves a planned Shoot across the confirmed reposition, rechecks legal targeting, and places the acting operative and action above the map. Recap movement uses 750 ms origin, route and arrival stages, retaining the exact before photo for new moves and using the preceding aligned photo for existing archives. Other actions retain their two-second duration.
 
 ## v10.3.0
 

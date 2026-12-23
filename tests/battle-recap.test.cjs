@@ -15,3 +15,17 @@ assert.equal(short.slides[1].duration,2);
 assert.equal(short.total,43.5);
 assert.deepEqual(sortFrames([actions[1],setup,actions[0]]),[setup,actions[0],actions[1]]);
 console.log('Battle recap timeline tests passed');
+
+const prior={...setup,photo:'prior.jpg',status:'confirmed'};
+const moved={...actions[0],photo:'after.jpg',status:'confirmed',origin:{x:.1,y:.2},actor:{x:.4,y:.2}};
+const legacy=timeline([prior,moved],.5,.5);
+assert.deepEqual(legacy.slides.slice(1).map(s=>[s.phase,s.duration,s.photo,s.approximate]),[
+  ['origin',.75,'prior.jpg',true],['route',.75,'prior.jpg',true],['arrival',.75,'after.jpg',undefined]
+]);
+const exact=timeline([prior,{...moved,beforePhoto:'exact.jpg'}],.5,.5);
+assert.deepEqual(exact.slides.slice(1).map(s=>s.photo),['exact.jpg','exact.jpg','after.jpg']);
+assert.equal(exact.endStart,4.25);
+assert.equal(exact.total,7.25);
+assert.equal(timeline([{...prior,status:'unaligned'},moved],.5,.5).slides.length,2,'do not use unaligned prior frame');
+assert.equal(timeline([prior,{...moved,status:'last-known'}],.5,.5).slides.length,2,'do not present stale movement as confirmed');
+console.log('Exact and legacy three-stage movement timeline passed');

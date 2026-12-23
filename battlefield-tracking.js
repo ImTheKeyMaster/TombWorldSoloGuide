@@ -634,7 +634,7 @@ function trackingCore(){
       return {status:'uncertain',distance,reason:'Verify visibility around terrain'};
     return {status:'eligible',distance,reason:'In range'};
   }
-  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1,controlRuling=null}){
+  function plan({board,positions,models,walls=[],objectives=[],doors=[],futureWalls=null,terrain=[],mapped=false,actorKey=null,actionOrder,diagnostics=[],ignoreOrders=false,turn=1,controlRuling=null,preferShot=false}){
     const report=(code,message,actor=null,extra={})=>{diagnostics.push({code,message,actor:actor?.key||null,...extra});return null;};
     if(!board)return report('board','The playable board has not been calibrated.');
     if(!mapped)return report('terrain','Confirm the mission layout and hatchway states.');
@@ -682,7 +682,13 @@ function trackingCore(){
     // Ask for an actual tabletop ruling instead of blocking the activation.
     const borderline=players.filter(b=>Math.abs(edge(a,b)-1)<.15&&visible(a,b));
     if(!ruling&&borderline.length&&!players.some(b=>control(a,b)&&!borderline.includes(b)))return report('control','Verify which enemy is within control range.',a,{targets:borderline.map(b=>b.key)});
-    const order=actionOrder(a,inControl);
+    const priorities=actionOrder(a,inControl),order=Array.isArray(priorities)?[...priorities]:priorities;
+    // A firing-position move reserved an AP for a shot. Recheck the real board
+    // and prefer a legal shot, rather than spending that AP on another move.
+    if(preferShot&&a.key===actorKey&&!inControl&&Array.isArray(order)){
+      const index=order.findIndex(name=>String(name).toLowerCase().split(' ')[0]==='shoot');
+      if(index>0)order.unshift(...order.splice(index,1));
+    }
     const fightName=Array.isArray(order)&&order.find(name=>String(name).toLowerCase().split(' ')[0]==='fight');
     if(confirmedTarget&&fightName)return {actor:a.key,action:fightName,id:'fight',target:confirmedTarget.key,inControl:true,shootable:false,fightable:true,skipped};
     const canFollow=id=>a.ap>=2&&Array.isArray(order)&&order.some(name=>String(name).toLowerCase().split(' ')[0]===id);
@@ -1890,6 +1896,7 @@ function trackingUI(){
       hideLoupe();
       setRefreshAction(canPosition()?'Live Preview':'Refresh Camera');
       const layoutChanged=setPlanLayout(['move-review','control-review','correct-shot'].includes(stage)||stage==='plan'&&Boolean(plan));
+      if(planLayout){if(stage==='plan'&&plan)photoFrame.before(recommendation);else photoFrame.after(recommendation);}
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
       if(stage==='recovery'){
@@ -2011,6 +2018,7 @@ function trackingUI(){
             (Number.isFinite(plan.shotDistance)?'<p>'+esc('Potential shot: '+plan.shotDistance.toFixed(1)+'″'+(plan.shotRange!=null?' / '+plan.shotRange+'″ range':' · no maximum range'))+'</p>':'')+
             '<p class="rt-ap-summary"><b>'+esc(a.ap+' AP · '+remaining+' after '+actionLabel(plan.id))+'</b></p>'+
             (next?'<p>'+esc('Next: '+next)+'</p>':'')+
+            (config.preferShot&&plan.id!=='shoot'?'<p>Planned shot unavailable from the confirmed position. '+(plan.inControl?'The NPO is in enemy control range.':'No legal shot was established; check range and visibility.')+'</p>':'')+
             (plan.hatchway?'<p>Approach the hatchway; it must be opened before crossing.</p>':'')+
             ((plan.id==='operate-hatch'||plan.guardPad||plan.teleport||plan.approachPad)?'<p>'+esc(intent)+'</p>':'')+
             (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
@@ -2225,7 +2233,8 @@ function trackingUI(){
       // optional local recap. Never use a proposed waypoint as a final position.
       const recapMovingKey=movingKey();
       if(!reused&&recapMovingKey&&positions[recapMovingKey]){
-        s.recapMove={key:recapMovingKey,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame};
+        const sameGeometry=s.frame?.width===frame.width&&s.frame?.height===frame.height&&s.board&&['x0','x1','y0','y1'].every(k=>Math.abs(s.board[k]-board[k])<.01);
+        s.recapMove={key:recapMovingKey,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame,beforeFrame:sameGeometry?s.frame:null};
       }
       if(!reused)s.recapModels=models.map(m=>({key:m.key,base:m.base}));
       // A completed correction is part of the original action and costs no AP.
@@ -2235,7 +2244,7 @@ function trackingUI(){
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
       if(config.setup||config.measure){completeMeasurement();return;}
       const future=mapLayout&&maps.geometry(config.missionNumber,board,rotation,mapLayout.doors.filter(d=>d.open||d.kind==='hatch').map(d=>d.id),mapFit,mapEdits);
-      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn,controlRuling:validRuling()};
+      const input={board,positions,models,walls,objectives,doors:mapLayout?.doors||[],terrain:mapLayout?.terrain||[],futureWalls:future?.walls||null,mapped,actorKey:config.actorKey,actionOrder:config.actionOrder,ignoreOrders:true,turn:config.turn,controlRuling:validRuling(),preferShot:config.preferShot};
       const last=config.completedActionIds?.at(-1),activeActor=models.find(m=>m.key===config.actorKey);
       if(activeActor&&['reposition','dash'].includes(last)&&hasAction(activeActor,'shoot',false)&&input.controlRuling?.actor!==activeActor.key){
         if(offerControlReview(activeActor,core.controlContacts(scene(),activeActor.key),true))return;
@@ -2257,7 +2266,7 @@ function trackingUI(){
         // combat, rebuild the plan from the actual surviving roster.
         if(remaining>0&&!isMove(plan)&&plan.id!=='operate-hatch'){
           const projected={...positions};
-          nextPlan=core.plan({...input,controlRuling:null,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
+          nextPlan=core.plan({...input,controlRuling:null,preferShot:false,actorKey:actor.key,positions:projected,models:models.map(m=>m.key===actor.key?{...m,ap:remaining}:m),
             actionOrder:(m,inControl)=>config.actionOrder(m,inControl,[plan.id]).filter(name=>String(name).toLowerCase().split(' ')[0]!==plan.id)});
         }
       }
@@ -2648,7 +2657,14 @@ function trackingUI(){
     };
     return async signal=>{
       if(signal.aborted)return {status:'unavailable'};
-      if((setup||move)&&frame)return encode(frame,'confirmed',overlay);
+      if((setup||move)&&frame){
+        const captured=await encode(frame,'confirmed',overlay);
+        if(captured.photo&&move?.beforeFrame&&overlay.origin&&!signal.aborted){
+          const before=await encode(move.beforeFrame,'confirmed',{});
+          if(before.photo)captured.beforePhoto=before.photo;
+        }
+        return captured;
+      }
       const controller=new AbortController(),abort=()=>controller.abort();
       signal.addEventListener('abort',abort,{once:true});
       const timeout=setTimeout(abort,5000);

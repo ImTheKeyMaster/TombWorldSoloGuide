@@ -561,7 +561,7 @@ with sync_playwright() as p:
     assert page.evaluate("""async()=>{
       const before=captureCount;
       const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',movement:true})(new AbortController().signal);
-      return shot.status==='confirmed'&&shot.photo.size>0&&shot.origin.x<shot.actor.x&&Math.abs(shot.actor.x-acceptedSnapshot['n:a'].x/30)<.015&&before===captureCount;
+      return shot.status==='confirmed'&&shot.photo.size>0&&shot.beforePhoto?.size>0&&shot.origin.x<shot.actor.x&&Math.abs(shot.actor.x-acceptedSnapshot['n:a'].x/30)<.015&&before===captureCount;
     }""")
     count=page.evaluate("captureCount")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
@@ -680,9 +680,9 @@ with sync_playwright() as p:
             const box=q=>document.querySelector(q).getBoundingClientRect();
             const photo=box('.recon-frame'),canvas=box('.recon-frame canvas'),summary=box('.rt-recommendation'),
                   confirm=box('.rt-controls .primary'),secondary=box('.rt-plan-actions'),modal=box('#modal');
-            return photo.top>=box('#modalTitle').bottom &&
-                photo.top-box('#modalTitle').bottom<25 &&
-                photo.bottom<=summary.top && summary.bottom<=confirm.top &&
+            return summary.top>=box('#modalTitle').bottom &&
+                summary.top-box('#modalTitle').bottom<25 &&
+                summary.bottom<=photo.top && photo.bottom<=confirm.top &&
                 confirm.bottom<=secondary.top && secondary.bottom<=Math.min(modal.bottom,innerHeight) &&
                 Math.abs(canvas.width/canvas.height-600/440)<.02 &&
                 Math.abs((canvas.left+canvas.right-photo.left-photo.right)/2)<2 &&

@@ -6,7 +6,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.3.0';
+  const APP_VERSION = '10.3.1';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1239,6 +1239,8 @@ document.addEventListener('touchend',function(e){
       const current=operatives.filter(operative=>operative.category===category.id&&selected.has(operative.id)).length;
       addRandom(operatives.filter(operative=>operative.category===category.id),Math.max(0,required-current));
     });
+    // Random Deathwatch teams should include one Gravis, matching the setup gate.
+    if(operatives.some(operative=>operative.gravis)&&!operatives.some(operative=>operative.gravis&&selected.has(operative.id)))addRandom(operatives.filter(operative=>operative.gravis),1);
     const troopersRequired=Number(rules.mandatoryTroopers||0);
     const troopersSelected=operatives.filter(operative=>operative.role==='Trooper'&&selected.has(operative.id)).length;
     addRandom(operatives.filter(operative=>operative.role==='Trooper'),Math.max(0,troopersRequired-troopersSelected));
@@ -1257,6 +1259,7 @@ document.addEventListener('touchend',function(e){
       if(operative.selectionGroup&&Number.isFinite(selectionGroupMaximum)&&operatives.filter(candidate=>candidate.selectionGroup===operative.selectionGroup&&selected.has(candidate.id)).length>=selectionGroupMaximum)continue;
       selected.add(operative.id);
     }
+    if(!playerRosterValidation([...selected]).valid){showToast('Could not generate a legal team. Please try again.');return;}
     applyPlayerRoster(selected);
   }
 
@@ -5281,7 +5284,7 @@ document.addEventListener('touchend',function(e){
       if(closed)return;
       const actions=frames.filter(f=>f.actionId!=='setup'),photos=frames.filter(f=>f.photo).length;
       status.textContent=actions.length+' recorded action'+(actions.length===1?'':'s')+' · '+photos+' photograph'+(photos===1?'':'s');
-      details.textContent=frames.length?'Each action is shown for about 2 seconds, with full mission narration and background audio. Keep this screen open while the video is created.'+(recap.storageLimited()?' Some photos may only be available until this page is closed.':''):'No recap frames are available on this device.';
+      details.textContent=frames.length?'Movement is shown in three 750 ms stages; other actions are shown for 2 seconds, with full mission narration and background audio. Keep this screen open while the video is created.'+(recap.storageLimited()?' Some photos may only be available until this page is closed.':''):'No recap frames are available on this device.';
       create.disabled=!frames.length;
     }).catch(error=>{if(!closed)status.textContent=error.message;});
     create.onclick=async()=>{
@@ -5405,7 +5408,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -5454,6 +5457,8 @@ document.addEventListener('touchend',function(e){
     if(['shoot','fight'].includes(id)&&(!target||!eligibleNpoAttackTargets().includes(target))){reconDisplayPlan=null;reconCombatMeasurement=null;return false;}
     const contextBefore={...activation.currentContext};activation.currentContext=context;
     // Do not guarantee a follow-up: recalculate using the confirmed movement and actual combat results.
+    // Retain intent, not a guaranteed target: the fresh board still decides legality.
+    activation.reconShotIntent=p.movementConfirmed&&p.followUp==='shoot'&&['reposition','dash'].includes(id)?(activation.actionSequence||0)+1:null;
     activation.movementIntent=['reposition','dash'].includes(id)?{id:id+'-recon',purpose:'general-position',actionId:id,decisionPass:activation.decisionPass}:null;
     activation.pendingFollowUpAction=null;
     const nextHistory=[...history,{index:0,answers,answer:true,action:p.action,type:'feasibility',question:'Photo recommendation confirmed',contextBefore},{action:p.action,type:'selected',question:conciseNpoActionName({id,name:p.action})}];
@@ -10238,6 +10243,7 @@ function showPlayerActivation(){
     activation.remainingAp=Math.max(0,before-apCost);
     activation.completedActionIds=[...(activation.completedActionIds||[]),actionId];
     activation.actionSequence=(activation.actionSequence||0)+1;
+    if(activation.reconShotIntent!==activation.actionSequence||activation.remainingAp<=0)activation.reconShotIntent=null;
     const allAttackSummaries=Array.isArray(attackSummaries)?attackSummaries:attackSummary?[attackSummary]:[];
     const record={sequence:activation.actionSequence,id:actionId,name:actionName,apCost,apBefore:before,apRemaining:activation.remainingAp,result,
       ...(allAttackSummaries.length?{attackSummary:attackSummary||allAttackSummaries.at(-1),attackSummaries:allAttackSummaries}:{})};

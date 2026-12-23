@@ -63,6 +63,7 @@ jobs:
           node tests/npo-auto-weapon.test.cjs
           python tests/test_camera_bridge.py
           python tests/test_deathwatch_frag_cannon.py
+          python tests/test_ui_ux_phase1.py UiUxPhase1Tests.test_random_team_is_valid_and_includes_gravis
       - run: |
           python -m pip install playwright pytest -r tools/webrtc-relay/requirements.txt
           python -m playwright install --with-deps chromium
