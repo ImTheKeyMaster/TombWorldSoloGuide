@@ -30,7 +30,7 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
-    page.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
+    page.set_content('<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>')
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:page.add_style_tag(path=str(ROOT/f))
     page.add_script_tag(path=str(ROOT/"camera-feed.js"))
     page.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
@@ -903,7 +903,7 @@ with sync_playwright() as p:
     # tag 3 arrangement. A tagged view must not receive a second flip.
     orientation=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
     orientation.on("pageerror",lambda e: errors.append(str(e)))
-    orientation.route("https://orientation.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="on"><body><div id="host"></div></body></html>'))
+    orientation.route("https://orientation.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>'))
     orientation.goto("https://orientation.test/")
     fixture=page.evaluate("tagFixture.toString()")
     def orientation_capture(ids,reload=False):
@@ -973,7 +973,7 @@ with sync_playwright() as p:
     # interpolated 600x440 image. Verify touches and tactical marker positions.
     high=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
     high.on("pageerror",lambda e: errors.append(str(e)))
-    high.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
+    high.set_content('<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>')
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:high.add_style_tag(path=str(ROOT/f))
     high.add_script_tag(path=str(ROOT/"camera-feed.js"))
     high.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
@@ -1102,7 +1102,7 @@ with sync_playwright() as p:
     # Launch in the Scriptable mode with simulated native JPEG delivery.
     native=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
     native.on("pageerror",lambda e: errors.append(str(e)))
-    native.route("https://example.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="on"><body><div id="host"></div></body></html>'))
+    native.route("https://example.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>'))
     native.goto("https://example.test/?camera=scriptable")
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:native.add_style_tag(path=str(ROOT/f))
     native.add_script_tag(path=str(ROOT/"camera-feed.js"))
@@ -1149,7 +1149,7 @@ with sync_playwright() as p:
     # genuine movement must show a preview and require explicit photo selection.
     stability=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
     stability.on("pageerror",lambda e: errors.append(str(e)))
-    stability.set_content('<html data-experimental="on"><body><div id="host"></div></body></html>')
+    stability.set_content('<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>')
     for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:stability.add_style_tag(path=str(ROOT/f))
     stability.add_script_tag(path=str(ROOT/"camera-feed.js"))
     stability.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))

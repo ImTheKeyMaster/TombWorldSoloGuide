@@ -1,4 +1,9 @@
-# Tomb World Battle Guide v10.3.10
+# Tomb World Battle Guide v11.0.0
+
+## v11.0.0
+
+- Promote camera-assisted Battlefield Recon, automatic NPO tactical choices, player targeting, movement tracking, terrain state tracking and battle recap recording to Standard solo mode. Battlefield Camera is an independent device preference, off unless explicitly enabled, available in setup options and the Game Menu, and retained between games and reloads. Camera-off games retain the manual Guide workflow; prior saves, camera connection settings and recap archives remain compatible.
+- Promote eliminated NPO miniature reuse and two-player ammunition guidance to Standard. Experimental remains an independent opt-in for future previews.
 
 ## v10.3.10
 

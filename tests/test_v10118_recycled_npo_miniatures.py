@@ -61,7 +61,7 @@ assert.equal(a3.id,'necron-warrior-1-reused-2');
 state.roster.push(added(a3));
 assert(api.validateNpoRoster(state.roster).valid);
 experimental=false;
-assert(!api.experimentalNpoMiniatureReuseEnabled());
+assert(api.experimentalNpoMiniatureReuseEnabled());
 mode='pvp';experimental=true;
 assert(!api.experimentalNpoMiniatureReuseEnabled());
 """)
@@ -92,12 +92,12 @@ def test_retry_only_for_complete_inventory_blocked_strategy_checkpoints():
     assert "slots=Math.max(0,MAX_NPOS-activeNpos().length)" in retry
 
 
-def test_standard_and_pvp_keep_existing_allocation_behavior():
+def test_standard_solo_reuses_miniatures_and_pvp_keeps_existing_allocation_behavior():
     inventory=section("function experimentalNpoMiniatureReuseEnabled", "function validateNpoRoster")
     generation=section("function processReinforcementStage", "function reinforcementTriggered")
     picker=section("function randomReinforcement", "function nextNpo")
     assert "!isPvpMode()" in inventory
-    assert "experimentalFeaturesEnabled()" in inventory
+    assert "experimentalFeaturesEnabled()" not in inventory
     assert "reuseEliminated=experimentalNpoMiniatureReuseEnabled()" in generation
     assert "npoInventory(state.roster,{reuseEliminated:experimentalNpoMiniatureReuseEnabled()})" in picker
     assert "reserveNpos().find" in generation

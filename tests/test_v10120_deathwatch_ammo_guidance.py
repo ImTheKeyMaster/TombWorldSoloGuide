@@ -53,7 +53,7 @@ assert(DEATHWATCH_AMMO_BENEFITS['Blast 1"'].includes('other operatives'));
 
 def test_dynamic_guidance_is_in_both_solo_modes_and_next_to_selector():
     wizard = slice_between("function showPendingPlayerAttackWizard", "function showPlayerCombatResolution")
-    assert "const showAmmoGuidance=ammunitionAvailable&&document.documentElement.dataset.ui==='tomb'&&(!isPvpMode()||experimentalFeaturesEnabled());" in wizard
+    assert "const showAmmoGuidance=ammunitionAvailable&&document.documentElement.dataset.ui==='tomb';" in wizard
     assert "${showAmmoGuidance?" in wizard
     assert "${experimentalAmmoGuidance?" not in wizard
     assert 'id="deathwatchAmmoBenefit"' in wizard
@@ -89,7 +89,7 @@ for(const mode of ['standard','experimental']){{
       const isPvpMode=()=>gameMode==='pvp';
       const experimentalFeaturesEnabled=()=>mode==='experimental';
       {predicate}
-      assert.equal(showAmmoGuidance,available&&(gameMode==='solo'||mode==='experimental'));
+      assert.equal(showAmmoGuidance,available);
     }}
   }}
 }}
