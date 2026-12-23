@@ -3,6 +3,7 @@
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
   const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75, LOCK_SECONDS=.5;
+  const arrivalEvent=f=>['reinforcements','npo-arrivals'].includes(f?.actionId);
   const LAYOUT_WIDTH=1200,LAYOUT_HEIGHT=800,VIDEO_WIDTH=1920,VIDEO_HEIGHT=1280,VIDEO_BITRATE=8000000;
   const aligned=f=>Boolean(f?.photo&&(!f.status||['confirmed','captured'].includes(f.status)));
   const movement=f=>Boolean(f?.origin&&f.actor)||['move','reposition','dash','charge','fall-back','fallBack'].includes(f?.actionId);
@@ -177,7 +178,9 @@
       const shots=frame.actionId==='shoot'?recapShots(frame):[];
       const shootingPhoto=before||priorPhoto(frame);
       const breach=recapBreach(frame);
-      if(aligned(frame)&&frame.origin&&frame.actor&&before){
+      if(arrivalEvent(frame)){
+        slides.push({frame,phase:'reinforcements',duration:ACTION_SECONDS});
+      }else if(aligned(frame)&&frame.origin&&frame.actor&&before){
         slides.push({frame,photo:before,phase:'origin',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:before,phase:'route',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:frame.photo,phase:'arrival',duration:MOVE_STAGE_SECONDS});
@@ -472,10 +475,13 @@
         // Never substitute the acting miniature for a missing terrain
         // target. A legacy sarcophagus can be registered from the photograph;
         // if registration fails, show the result without a false impact.
-        const p=breach.target,known=Boolean(p),gold='#ffdf72';
+        const p=breach.target,known=Boolean(p),gold='#ffdf72',isSarcophagus=breach.kind==='sarcophagus';
         const q=known?point(p):{x:area.x+area.w/2,y:area.y+42,r:0};
         if(phase==='breach-target'){
-          if(known){line(f.actor,p,gold,false,true);ring(p,gold);}
+          if(known){
+            if(!isSarcophagus)line(f.actor,p,gold,false,true);
+            ring(p,isSarcophagus?red:gold);
+          }
           return;
         }
         if(phase==='breach-impact'){
@@ -495,7 +501,7 @@
           ctx.restore();
           return;
         }
-        const isSarcophagus=breach.kind==='sarcophagus',hasProgress=Number.isFinite(breach.before)&&Number.isFinite(breach.after);
+        const hasProgress=Number.isFinite(breach.before)&&Number.isFinite(breach.after);
         const destroyed=isSarcophagus&&hasProgress&&breach.after>=20;
         if(known)ring(p,'#77f4aa');
         const message=isSarcophagus?(hasProgress?'+'+Math.max(0,breach.after-breach.before)+' DP · '+breach.after+'/20': 'Sarcophagus Damaged'):'WALL BREACHED';
@@ -537,7 +543,14 @@
       };
       if(!slide.title&&f){
         const actorColor=f.side==='npo'?'#77f4aa':'#86ceff';
-        if(slide.phase==='origin')ring(f.origin,actorColor);
+        if(slide.phase==='reinforcements'){
+          const arrivals=aligned(f)?(f.arrivals||[]):[];
+          for(const p of arrivals)ring(p,'#77f4aa');
+          if(arrivals.length){
+            const top=arrivals.reduce((a,b)=>a.y<b.y?a:b);
+            floatingLabel(point(top),f.actionId==='reinforcements'?'Reinforcements':'New NPOs','#f1fff7',22,0);
+          }
+        }else if(slide.phase==='origin')ring(f.origin,actorColor);
         else if(slide.phase==='route'){
           line(f.origin,f.actor,actorColor,false,true);
           ring(f.origin,actorColor);ring(f.actor,'#ffdf72');
@@ -562,11 +575,11 @@
       label(ctx,'Photograph unavailable',50,Math.round(H/2),W-100,30,'#a8bcb0',true);
     }
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
-    label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
+    label(ctx,slide.title?options.missionName:arrivalEvent(f)?(f.actionName||'Reinforcements Arrived'):(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':slide.breach?.recovered?'  ·  OBJECTIVE POSITION ESTIMATED':'')+(f?.eliminationInferred&&['impact','incapacitated'].includes(slide.phase)?'  ·  REMOVAL DETECTED IN PHOTO':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
-    if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
+    const phaseLabel={reinforcements:f?.actionId==='reinforcements'?'REINFORCEMENTS':'NPO ARRIVALS',activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
+    if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,slide.phase==='reinforcements'?'#f1fff7':'#77f4aa',true);
     if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
     ctx.restore();
   }

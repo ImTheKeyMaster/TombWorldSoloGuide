@@ -233,7 +233,7 @@ with sync_playwright() as p:
     assert page.get_by_text("Resolve Shoot",exact=True).count()==0
     # New models must be identified rather than silently omitted from the scan.
     page.evaluate("data=>window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))",base64.b64encode(image(reinforcement=True)).decode())
-    page.evaluate("""()=>{window.reinforcedConfig={...reconConfig,measure:true,identifyAll:true,ready:['n:a','n:c'],changedKeys:['n:c'],models:[...reconConfig.models,{...reconConfig.models[0],key:'n:c',name:'Reinforcement'}],complete:snapshot=>window.reinforced=snapshot};TombWorldReconTracking.open(document.querySelector('#host'),reinforcedConfig)}""")
+    page.evaluate("""()=>{window.newNpoArrivals=[];window.reinforcedConfig={...reconConfig,measure:true,identifyAll:true,ready:['n:a','n:c'],changedKeys:['n:c'],onNewNpos:keys=>window.newNpoArrivals.push(keys),models:[...reconConfig.models,{...reconConfig.models[0],key:'n:c',name:'Reinforcement'}],complete:snapshot=>window.reinforced=snapshot};TombWorldReconTracking.open(document.querySelector('#host'),reinforcedConfig)}""")
     page.locator('.rt-identify').wait_for(state='visible')
     assert 'Reinforcement' in page.locator('.rt-identify-name').inner_text()
     assert page.locator('.rt-identify-progress').inner_text()=='2/3 identified'
@@ -243,6 +243,14 @@ with sync_playwright() as p:
         page.get_by_text('Confirm Miniature Position',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).click()
     page.wait_for_function("window.reinforced && reinforced['n:a'] && reinforced['p:b'] && reinforced['n:c']")
+    assert page.evaluate("newNpoArrivals")==[['n:c']], 'Only the new NPO identity is reported'
+    assert page.evaluate("""async()=>{
+      const before=captureCount,signal=new AbortController().signal;
+      const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,arrivalKeys:['n:c','n:a']})(signal);
+      const missing=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,arrivalKeys:['n:missing']})(signal);
+      return shot.status==='confirmed'&&shot.photo.size>0&&shot.arrivals.length===2&&Math.abs(shot.arrivals[0].x-reinforced['n:c'].x/30)<.015&&Math.abs(shot.arrivals[1].x-reinforced['n:a'].x/30)<.015&&missing.status==='unavailable'&&captureCount===before;
+    }"""), 'Arrival scenes reuse a confirmed photograph and cannot invent a position'
+
     # Shooting must also identify a previously unknown target before mapping it.
     page.evaluate("""()=>{TombWorldReconTracking.invalidatePosition(reconConfig.token,'n:c');TombWorldReconTracking.open(document.querySelector('#host'),{...reinforcedConfig,targeting:true,identifyAll:false,complete:(snapshot,control,targeting)=>window.reinforcedTargeting=targeting})}""")
     page.locator('.rt-identify').wait_for(state='visible')
@@ -253,6 +261,7 @@ with sync_playwright() as p:
         page.get_by_text('Confirm Miniature Position',exact=True).click()
     page.get_by_text('Confirm Operative Positions',exact=True).click()
     page.wait_for_function("window.reinforcedTargeting?.positions['n:c']")
+    assert page.evaluate('newNpoArrivals')==[['n:c']], 'A repeated scan must not create another arrival'
     page.evaluate("data=>window.cameraFrame=Uint8Array.from(atob(data),c=>c.charCodeAt(0))",base64.b64encode(image()).decode())
     page.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     # Repeat photo: skip crop and review, show the action and target.

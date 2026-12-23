@@ -2325,10 +2325,16 @@ function trackingUI(){
         const sameGeometry=s.frame?.width===frame.width&&s.frame?.height===frame.height&&s.board&&['x0','x1','y0','y1'].every(k=>Math.abs(s.board[k]-board[k])<.01);
         s.recapMove={key:recapMovingKey,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame,beforeFrame:sameGeometry?s.frame:null};
       }
+      // With a previous confirmed full roster, identify newly present NPOs
+      // from their game identities, not from pixel changes or model likeness.
+      // The explicit reinforcement review handles its own complete wave.
+      const priorKeys=new Set((s.recapModels||[]).map(m=>m.key));
+      const newNpos=!reused&&s.frame&&priorKeys.size?models.filter(m=>m.side==='npo'&&!priorKeys.has(m.key)&&!(config.reinforcementKeys||[]).includes(m.key)).map(m=>m.key):[];
       if(!reused)s.recapModels=models.map(m=>({key:m.key,base:m.base}));
       // A completed correction is part of the original action and costs no AP.
       correctionActor=null;contactReview=null;
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
+      if(newNpos.length)config.onNewNpos?.(newNpos);
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
       if(config.setup||config.measure){completeMeasurement();return;}
@@ -2726,7 +2732,7 @@ function trackingUI(){
   function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
-  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null}){
+  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null,arrivalKeys=[]}){
     const s=session?.token===token?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
@@ -2750,7 +2756,7 @@ function trackingUI(){
       const registered=target&&frame&&board?{x:target.x/frame.width,y:target.y/frame.height,r:target.r?target.r/frame.width:.034}:null;
       breach={kind:breachDetails.kind,before:breachDetails.before,after:breachDetails.after,target:registered};
     }
-    const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
+    const overlay={...(arrivalKeys.length?{arrivals:arrivalKeys.map(key=>point(positions[key],key)).filter(Boolean)}:{}),actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
       ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(typeof eliminated==='boolean'?{eliminated}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
@@ -2761,6 +2767,12 @@ function trackingUI(){
     };
     return async signal=>{
       if(signal.aborted)return {status:'unavailable'};
+      // Arrivals are recorded from the exact confirmed identification photo,
+      // never a new request or a stale/unregistered camera image.
+      if(arrivalKeys.length){
+        if(!frame||overlay.arrivals.length!==arrivalKeys.length)return {status:'unavailable'};
+        return encode(frame,'confirmed',overlay);
+      }
       if((setup||move)&&frame){
         const captured=await encode(frame,'confirmed',overlay);
         if(captured.photo&&move?.beforeFrame&&overlay.origin&&!signal.aborted){

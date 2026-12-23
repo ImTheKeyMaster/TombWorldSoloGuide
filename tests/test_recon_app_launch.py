@@ -69,6 +69,13 @@ hook=r"""
       reconReinforcementReview=null;
       const original=window.TombWorldReconTracking.open;
       window.__reinforcementScans=[];window.TombWorldReconTracking.open=(host,config)=>{if(config.identifyAll&&!config.targeting)window.__reinforcementScans.push(config);original(host,config);};
+      window.__arrivalCaptures=[];
+      const originalCapture=window.TombWorldReconTracking.prepareRecapCapture;
+      window.TombWorldReconTracking.prepareRecapCapture=args=>{
+        if(!args.arrivalKeys?.length)return originalCapture(args);
+        window.__arrivalCaptures.push([...args.arrivalKeys]);
+        return async()=>({status:'confirmed',photo:new Blob(['fixture'],{type:'image/jpeg'}),arrivals:args.arrivalKeys.map((_,i)=>({x:.2+i*.1,y:.4,r:.025}))});
+      };
       render();return ids;
     },
     npoBases:()=>Object.fromEntries(Object.values({...npoDefinitions,...tombsBeyondCountingNpoDefinitions}).map(d=>[d.id,d.baseSize])),
@@ -294,6 +301,9 @@ try:
         assert page.evaluate("__reconFixture.state().phase")=="strategy"
         assert page.evaluate("window.__reinforcementScans[0].measure && !window.__reinforcementScans[0].actorKey")
         page.evaluate("window.__reinforcementScans[0].complete({})")
+        assert set(page.evaluate("window.__arrivalCaptures[0]"))=={'n:'+first,'n:'+second}
+        assert page.evaluate("""async()=>{const archives=await TombWorldRecap.listArchives(),frames=(await Promise.all(archives.map(a=>TombWorldRecap.load(a.id)))).flat();const wave=frames.filter(f=>f.id==='2:reinforcements');return wave.length===1&&wave[0].arrivals.length===2&&wave[0].turn===2&&wave[0].actionName==='Reinforcements Arrived'&&wave[0].apBefore===undefined}""")
+
         page.locator("#modal").wait_for(state="hidden")
         page.evaluate("__reconFixture.rerender()")
         page.wait_for_timeout(100)
@@ -306,6 +316,7 @@ try:
         page.get_by_text("Use Manual Guide",exact=True).click()
         page.locator("#modal").wait_for(state="hidden")
         assert page.evaluate("__reconFixture.state().phase")=="strategy"
+        assert page.evaluate("window.__arrivalCaptures.length")==1, "Manual review must not record unconfirmed positions"
         page.evaluate("__reconFixture.prepare()")
         actor=page.evaluate("__reconFixture.prepareMovement()")
         assert page.evaluate("window.__reconConfig.models.filter(m=>m.side==='npo').every(m=>m.portrait.includes('NecronActivation/necron-warrior'))")
