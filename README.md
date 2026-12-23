@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.1
+# Tomb World Battle Guide v11.0.2
+
+## v11.0.2
+
+- Preview the generated battle recap with native video playback controls before downloading or uploading. Upload to YouTube opens the official uploader in a separate tab; download and select the video file manually, without account integration or Google Cloud setup.
 
 ## v11.0.1
 

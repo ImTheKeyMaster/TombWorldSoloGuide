@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.1';
+  const APP_VERSION = '11.0.2';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5355,11 +5355,22 @@ document.addEventListener('touchend',function(e){
     if(!id||!recap)return;
     if(!options){const selected=mission();options={missionId:selected.id,missionNumber:selected.number,missionName:selected.name,outcome:state.gameEnd};}
     let controller=null,result=null,closed=false;
-    const cleanup=()=>{closed=true;controller?.abort();if(result)recap.release(result.url);};
-    showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><div class="wizard-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
-    const status=$('#recapStatus'),details=$('#recapDetails'),progress=$('#recapProgress'),create=$('#createRecapVideo'),download=$('#downloadRecapVideo'),close=$('#closeRecapVideo');
-    // Explicit hidden handling for the existing button styling.
-    download.style.display='none';
+    const cleanup=()=>{
+      closed=true;controller?.abort();
+      preview.pause();preview.removeAttribute('src');preview.load();
+      if(result)recap.release(result.url);
+    };
+    showModal('Battle Recap',`<p id="recapStatus" role="status" aria-live="polite">Loading locally recorded battle actions…</p><progress id="recapProgress" max="1" value="0" hidden style="width:100%;accent-color:#77f4aa"></progress><p id="recapDetails" class="muted"></p><video id="recapPreview" class="recap-preview" controls playsinline preload="metadata" aria-label="Battle recap video preview" hidden></video><p id="recapYouTubeHelp" class="muted" hidden>Review your video above. To upload, download the video first, then open YouTube and select the downloaded file. Choose its visibility in YouTube.</p><div class="wizard-actions recap-video-actions"><button class="btn primary" id="createRecapVideo" disabled>Create Video</button><a class="btn primary" id="downloadRecapVideo" hidden download>Download Video</a><a class="btn secondary" id="uploadRecapYouTube" href="https://www.youtube.com/upload" target="_blank" rel="noopener noreferrer" aria-describedby="recapYouTubeHelp" hidden>Upload to YouTube</a><button class="btn ghost" data-close id="closeRecapVideo">Done</button></div>`,cleanup);
+    const status=$('#recapStatus'),details=$('#recapDetails'),progress=$('#recapProgress'),create=$('#createRecapVideo'),download=$('#downloadRecapVideo'),upload=$('#uploadRecapYouTube'),preview=$('#recapPreview'),help=$('#recapYouTubeHelp'),close=$('#closeRecapVideo');
+    const setVideoReady=ready=>{
+      for(const element of [preview,help,download,upload]){
+        element.hidden=!ready;element.style.display=ready?'':'none';
+      }
+    };
+    setVideoReady(false);
+    preview.addEventListener('error',()=>{
+      if(!closed&&result)status.textContent='This browser could not preview the video. You can still download it and review it before uploading.';
+    });
     recap.load(id).then(frames=>{
       if(closed)return;
       const actions=frames.filter(f=>f.actionId!=='setup'),photos=frames.filter(f=>f.photo).length;
@@ -5370,16 +5381,16 @@ document.addEventListener('touchend',function(e){
     create.onclick=async()=>{
       if(closed||controller)return;
       controller=new AbortController();create.disabled=true;progress.hidden=false;progress.value=0;close.textContent='Cancel';
-      if(result){recap.release(result.url);result=null;}download.style.display='none';download.hidden=true;
+      if(result){preview.pause();preview.removeAttribute('src');preview.load();recap.release(result.url);result=null;}setVideoReady(false);
       try{
         result=await recap.createVideo(id,options,{signal:controller.signal,onProgress:info=>{
           if(closed)return;progress.value=info.fraction;
           status.textContent=info.total?`${info.phase} · ${Math.floor(info.elapsed)} / ${Math.ceil(info.total)} sec`:info.phase+'…';
         }});
         if(closed){recap.release(result.url);return;}
-        progress.value=1;status.textContent='Video ready to download';
+        progress.value=1;progress.hidden=true;status.textContent='Video ready to review';
         details.textContent=`${Math.round(result.duration)} seconds · ${(result.blob.size/1048576).toFixed(1)} MB · ${result.extension.toUpperCase()}`+(result.missing?` · ${result.missing} unavailable photograph(s)`:'');
-        download.href=result.url;download.download='tomb-world-battle-recap.'+result.extension;download.hidden=false;download.style.display='';create.hidden=true;create.style.display='none';
+        preview.src=result.url;download.href=result.url;download.download='tomb-world-battle-recap.'+result.extension;setVideoReady(true);create.hidden=true;create.style.display='none';
       }catch(error){
         if(!closed){status.textContent=error.name==='AbortError'?'Video creation cancelled.':error.message;progress.hidden=true;create.disabled=false;}
       }finally{controller=null;close.textContent='Done';}
