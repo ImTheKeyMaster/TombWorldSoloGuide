@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.4
+# Tomb World Battle Guide v10.3.5
+
+## v10.3.5
+
+- Battle recap shooting sequences now show the shooter highlight (750 ms), animated red target brackets (500 ms), a red arrow pointing from shooter to target with muzzle flash and animated projectiles (750 ms), and impact sparks with recorded damage (750 ms). New recordings retain per-target weapon and damage data for weapon-specific visual effects. Existing archives use generic red tracers and only recover unambiguous damage values; melee and movement remain unchanged.
 
 ## v10.3.4
 
