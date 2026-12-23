@@ -166,6 +166,9 @@ assert.ok(trace(wallStages[3]).labels.includes('WALL BREACHED'));
 assert.ok(trace(wallStages[3]).rings.some(r=>r[3]==='#77f4aa'));
 const sarc={...wall,actionName:'Breach Sarcophagus',breach:{kind:'sarcophagus',before:14,after:20,target:{x:.5,y:.3,r:.05}}};
 const sarcStages=timeline([prior,sarc],.5,.5).slides.slice(1);
+assert.deepEqual(trace(sarcStages[1]).rings.map(r=>r[3]),['#ff4545','#86ceff'],'sarcophagus target red, attacker blue');
+assert.equal(trace(sarcStages[1]).segments.length,0,'no arrow for sarcophagus attack');
+assert.ok(trace(wallStages[1]).segments.length>0,'wall breach retains arrow');
 assert.ok(trace(sarcStages[3]).labels.includes('+6 DP · 20/20'));
 assert.ok(trace(sarcStages[3]).labels.includes('DESTROYED'));
 const legacyBreach=timeline([prior,{...wall,breach:undefined,beforePhoto:undefined}],.5,.5).slides.slice(1);
@@ -175,6 +178,21 @@ assert.ok(trace(legacyBreach[1]).labels.some(t=>t.includes('LOCATION NOT RECORDE
 assert.equal(timeline([prior,{...wall,status:'unaligned'}],.5,.5).slides.at(-1).photo,'closed.jpg');
 assert.equal(timeline([prior,{...wall,actionId:'molecular-breach'}],.5,.5).slides.at(-1).phase,undefined);
 console.log('Legacy multi-target damage, unknown damage and wall/sarcophagus breach animations passed');
+// A reinforcement wave is one scene, not one scene per miniature or AP action.
+const wave={actionId:'reinforcements',actionName:'Reinforcements Arrived',turn:2,status:'confirmed',photo:'wave.jpg',arrivals:[{x:.2,y:.3},{x:.6,y:.5,r:.03},{x:.8,y:.4}],summary:'3 NPOs added to the battlefield'};
+const wavePlan=timeline([prior,wave,{...moved,turn:2}],.5,.5);
+assert.equal(wavePlan.slides[1].phase,'reinforcements');
+assert.equal(wavePlan.slides[1].duration,2);
+assert.equal(wavePlan.slides[1].frame.photo,'wave.jpg');
+assert.equal(wavePlan.slides[2].photo,'wave.jpg','first action uses the post-arrival board');
+const waveDraw=trace(wavePlan.slides[1]);
+assert.deepEqual(waveDraw.rings.map(r=>r[3]),['#77f4aa','#77f4aa','#77f4aa']);
+assert.equal(waveDraw.segments.length,0);
+assert.ok(waveDraw.labelColors.some(([t,c])=>t==='Reinforcements'&&c==='#f1fff7'));
+assert.ok(waveDraw.labels.includes('Reinforcements Arrived'));
+assert.deepEqual(trace({...wavePlan.slides[1],frame:{...wave,status:'last-known'}}).rings,[],'stale photo must not identify new NPOs');
+assert.ok(trace({...wavePlan.slides[1],frame:{...wave,actionId:'npo-arrivals',actionName:'New NPOs Arrived'}}).labels.includes('New NPOs'));
+console.log('Confirmed group reinforcement and other NPO arrival scenes passed');
 
 
 // An incapacitating shot replaces (rather than supplements) its damage

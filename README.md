@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.0
+# Tomb World Battle Guide v11.0.1
+
+## v11.0.1
+
+- Sarcophagus targeting uses a red ring without a close-range arrow. Wall breach overlays are unchanged. Add a two-second recap scene for each confirmed reinforcement wave, with every arriving NPO circled in green and a white caption. Other new NPOs identified during confirmed scans also receive an arrival scene. Use the confirmed photo without an additional capture; older archives retain their existing recordings and can regenerate the revised sarcophagus effects.
 
 ## v11.0.0
 

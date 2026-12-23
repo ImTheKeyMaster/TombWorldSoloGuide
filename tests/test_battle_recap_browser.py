@@ -83,12 +83,13 @@ try:
           TombWorldRecap.record('battle',{id:'1:4:player:p:1',actionId:'breach',actionName:'Breach',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallBefore,status:'captured',actor:{x:.2,y:.65},breach:{kind:'wall',target:{x:.3,y:.65,r:.034}}}));
           TombWorldRecap.record('battle',{id:'1:5:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallAfter,status:'captured',actor:{x:.4,y:.65},breach:{kind:'sarcophagus',target:{x:.5,y:.65,r:.045},before:14,after:20}}));
           TombWorldRecap.record('battle',{id:'1:6:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',missionId:'destroy-sarcophagus',turn:1,side:'player'},async()=>({photo:legacyPhoto,beforePhoto:legacyPhoto,status:'captured',actor:legacyActor}));
+          TombWorldRecap.record('battle',{id:'2:reinforcements',actionId:'reinforcements',actionName:'Reinforcements Arrived',summary:'2 NPOs added to the battlefield',turn:2,side:'npo'},async()=>({photo:await boardPhoto(.2,.8),status:'confirmed',arrivals:[{x:.2,y:.4,r:.024},{x:.8,y:.4,r:.024}]}));
           await TombWorldRecap.settle();
         }""")
         page.reload()
-        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===7&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&!r[3].shots&&!r[3].casualties&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r.every(f=>f.photo.size>0)}")
+        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===8&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&!r[3].shots&&!r[3].casualties&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r[7].arrivals.length===2&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
-        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===6&&a[0].photos===7}")
+        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===7&&a[0].photos===8}")
         page.evaluate("""()=>{
           window.MediaRecorder=class extends MediaRecorder{
             constructor(stream,options){super(stream,options);window.recapBitrate=options.videoBitsPerSecond;}
@@ -116,9 +117,9 @@ try:
         assert result['size']>10000 and result['duration']>=22 and result['width']==1920 and result['height']==1280,result
         assert page.evaluate('window.recapBitrate')==8_000_000
         starts=page.evaluate('window.slideStarts')
-        assert len(starts)==26,starts
+        assert len(starts)==27,starts
         assert starts['1']>=3.0,starts
-        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75]):
+        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,2]):
             assert starts[str(i+1)]-starts[str(i)]>=minimum-.03,starts
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
@@ -180,10 +181,15 @@ try:
                     legacy_lock,legacy_impact,legacy_result=(frame_at(i) for i in (22,23,24))
                     # Correct recovered terrain centre is around (680,286)
                     # and the attacker is below it around (665,346).
-                    assert patch_has(legacy_lock,680,242,yellow,12), 'Legacy sarcophagus receives an amber target ring'
+                    assert patch_has(legacy_lock,680,242,red,12), 'Legacy sarcophagus receives a red target ring'
+                    assert not patch_has(legacy_lock,680,242,yellow,12), 'No amber ring or arrow around the sarcophagus'
                     assert patch_has(legacy_impact,680,222,orange,15), 'Blast appears on the recovered sarcophagus'
                     assert not patch_has(legacy_impact,665,395,orange,10), 'No blast centred on the attacker'
                     assert patch_has(legacy_result,680,242,green,12), 'Legacy sarcophagus result highlights the recovered objective'
+                    wave=frame_at(25)
+                    assert patch_has(wave,342,301,green,7) and patch_has(wave,858,301,green,7), 'All reinforcement positions receive green rings'
+                    assert patch_has(wave,858,293,white,12), 'White group label is visible on the arrival photo'
+
 
 
 
