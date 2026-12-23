@@ -8,6 +8,18 @@
   // Last-known photos are registered, but a stale movement photo cannot establish
   // where that miniature arrived. Never skip over an unresolved board change.
   const priorPhoto=f=>(aligned(f)||(f?.photo&&f.status==='last-known'&&!movement(f)))?f.photo:null;
+  const activationKey=f=>{
+    // Recap IDs already contain the activation identity in existing archives.
+    const id=f?.id;
+    return typeof id==='string'&&/^\d+:\d+:(player|npo):/.test(id)?id.slice(0,id.lastIndexOf(':')):null;
+  };
+  function newActivation(f,previous){
+    if(!previous||previous.actionId==='setup')return true;
+    const key=activationKey(f),priorKey=activationKey(previous);
+    if(key&&priorKey)return key!==priorKey;
+    return f.turn!==previous.turn||f.side!==previous.side||f.actorName!==previous.actorName||
+      (Number.isFinite(f.apBefore)&&Number.isFinite(previous.apRemaining)&&f.apBefore>previous.apRemaining);
+  }
   function casualtyKeys(side,actorId,summaries){
     const actorPrefix=side==='player'?'p:':'n:',targetPrefix=side==='player'?'n:':'p:';
     const keys=new Set();
@@ -34,12 +46,19 @@
         // No trustworthy pre-move image: show the real arrival, not a backwards
         // movement arrow over the after image.
         slides.push({frame,phase:'arrival',missingBefore:true,duration:ACTION_SECONDS});
-      }else if(frame.casualties?.length&&(before||aligned(frame)||frame.status==='last-known'&&frame.photo)){
-        const combatPhoto=frame.beforePhoto||priorPhoto(previous)||frame.photo;
-        slides.push({frame,photo:combatPhoto,duration:ACTION_SECONDS,phase:'combat'},
-          {frame,photo:combatPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
-        if(aligned(frame)&&frame.photo!==combatPhoto)slides.push({frame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
-      }else slides.push({frame,duration:ACTION_SECONDS});
+      }else{
+        // A first action may be Shoot, Fight or an interaction rather than
+        // movement. Show just the active miniature before any action overlay.
+        const activationPhoto=before||priorPhoto(frame);
+        if(!movement(frame)&&newActivation(frame,previous)&&frame.actor&&activationPhoto)
+          slides.push({frame,photo:activationPhoto,phase:'activation',approximate:!frame.beforePhoto&&activationPhoto!==frame.photo,duration:MOVE_STAGE_SECONDS});
+        if(frame.casualties?.length&&(before||aligned(frame)||frame.status==='last-known'&&frame.photo)){
+          const combatPhoto=before||frame.photo;
+          slides.push({frame,photo:combatPhoto,duration:ACTION_SECONDS,phase:'combat'},
+            {frame,photo:combatPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
+          if(aligned(frame)&&frame.photo!==combatPhoto)slides.push({frame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
+        }else slides.push({frame,duration:ACTION_SECONDS});
+      }
       previous=frame;
     }
     // Narration starts with the opening shot and can continue over the actions.
@@ -217,9 +236,9 @@
         else if(slide.phase==='route'){
           line(f.origin,f.actor,actorColor,false,true);
           ring(f.origin,actorColor);ring(f.actor,'#ffdf72');
-        }else if(slide.phase==='arrival')ring(f.actor,actorColor);
+        }else if(slide.phase==='arrival'||slide.phase==='activation')ring(f.actor,actorColor);
         else if(slide.phase==='incapacitated'){for(const casualty of f.casualties||[])skull(casualty);}
-        else if(slide.phase!=='aftermath'&&(!movement(f)||aligned(f))){
+        else if(slide.phase!=='aftermath'&&(f.status!=='unaligned'||slide.photo)&&(!movement(f)||aligned(f))){
           for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
           ring(f.actor,actorColor);
         }
@@ -231,7 +250,7 @@
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    const phaseLabel={origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
+    const phaseLabel={activation:'ACTIVATION',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
     if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
@@ -267,8 +286,15 @@
       const [introBuffer,endBuffer,background]=await Promise.all([decode(audio,intro.file,signal),decode(audio,ending.file,signal),decode(audio,ambient.file,signal)]);
       check(signal);
       const plan=timeline(frames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
-      // Decode one slide ahead, not every full-resolution photo at once.
-      const getImage=slide=>{const photo=slide?.photo||slide?.frame?.photo;return photo?image(photo).catch(()=>null):Promise.resolve(null);};
+      // Decode one photograph ahead. Consecutive stages sharing a photograph
+      // share its decoded image too; an origin and route must never race decoding.
+      let cachedPhoto,cachedImage;
+      const getImage=slide=>{
+        const photo=slide?.photo||slide?.frame?.photo;
+        if(photo===cachedPhoto&&cachedImage)return cachedImage;
+        cachedPhoto=photo;cachedImage=photo?image(photo).catch(()=>null):Promise.resolve(null);
+        return cachedImage;
+      };
       let currentImage=await getImage(plan.slides[0]),nextImage=getImage(plan.slides[1]);
       paint(context,plan.slides[0],currentImage,options);
       const dest=audio.createMediaStreamDestination();
@@ -299,41 +325,59 @@
       recorder.start(1000);
       const start=audio.currentTime+.05,normal=Number(ambient.normalGain)||.22,duck=Number(ambient.duckGain)||.055;
       bed.gain.setValueAtTime(duck,start);
-      if(introBuffer.duration<plan.endStart-.4){
-        bed.gain.setValueAtTime(duck,start+introBuffer.duration);
-        bed.gain.linearRampToValueAtTime(normal,start+introBuffer.duration+.3);
-        bed.gain.setValueAtTime(normal,Math.max(start+introBuffer.duration+.3,start+plan.endStart-.25));
-        bed.gain.linearRampToValueAtTime(duck,start+plan.endStart);
-      }
-      bed.gain.setValueAtTime(duck,start+plan.total-.3);
-      bed.gain.linearRampToValueAtTime(0,start+plan.total);
-      ambientSource.start(start);introSource.start(start);endSource.start(start+plan.endStart);
-      let index=0;
-      // Redraw at a steady rate so static photographs and the outcome graphic
-      // remain visible for their entire duration in the encoded video.
-      while(true){
-        check(signal);if(recorderError)throw recorderError;
-        const t=Math.max(0,audio.currentTime-start);
-        if(t>=plan.total)break;
-        if(t>=plan.endStart){
-          // Match the native 3:2 outcome art, full screen with no crop.
-          context.fillStyle='#000';context.fillRect(0,0,canvas.width,canvas.height);
-          const area=fit(endImage,0,0,canvas.width,canvas.height);context.drawImage(endImage,area.x,area.y,area.w,area.h);
-        }else{
-          while(index<plan.slides.length-1&&t>=plan.slides[index].end){
-            index++;currentImage=await nextImage;
-            nextImage=getImage(plan.slides[index+1]);
-          }
-          paint(context,plan.slides[index],currentImage,options);
+      bed.gain.setValueAtTime(duck,start+introBuffer.duration);
+      bed.gain.linearRampToValueAtTime(normal,start+introBuffer.duration+.3);
+      ambientSource.start(start);introSource.start(start);
+      const verify=()=>{check(signal);if(recorderError)throw recorderError;};
+      const sleep=ms=>new Promise(resolve=>{timer=setTimeout(resolve,ms);});
+      // Do not derive the slide index from elapsed audio time. Slow decoding or
+      // a busy iOS browser can jump across multiple 750 ms stages. Always paint
+      // each slide, start its own hold clock *after* painting, then advance once.
+      // Keep audio running and move the ending narration with the actual video.
+      let plannedElapsed=0,total=plan.total;
+      const hold=async(draw,duration,index,notBefore=0)=>{
+        verify();draw();
+        const began=Math.max(notBefore,audio.currentTime),deadline=began+duration;
+        total=Math.max(total,began-start+plan.total-plannedElapsed);
+        while(audio.currentTime<deadline){
+          verify();
+          const elapsed=Math.max(0,audio.currentTime-start);
+          onProgress({phase:'Creating battle recap video',fraction:Math.min(1,(plannedElapsed+Math.max(0,audio.currentTime-began))/plan.total),elapsed,total,slideIndex:index,slideStart:began-start});
+          await sleep(Math.max(1,Math.min(80,(deadline-audio.currentTime)*1000)));
+          verify();
+          if(audio.currentTime<deadline)draw();
         }
-        onProgress({phase:'Creating battle recap video',fraction:Math.min(1,t/plan.total),elapsed:t,total:plan.total});
-        await new Promise(resolve=>{timer=setTimeout(resolve,80);});
+        plannedElapsed+=duration;
+      };
+      for(let index=0;index<plan.slides.length;index++){
+        if(index){
+          currentImage=await nextImage;verify();
+          nextImage=getImage(plan.slides[index+1]);
+        }
+        const slide=plan.slides[index];
+        await hold(()=>paint(context,slide,currentImage,options),slide.duration,index,index===0?start:0);
       }
+      verify();
+      const drawOutcome=()=>{
+        // Match the native 3:2 outcome art, full screen with no crop.
+        context.fillStyle='#000';context.fillRect(0,0,canvas.width,canvas.height);
+        const area=fit(endImage,0,0,canvas.width,canvas.height);context.drawImage(endImage,area.x,area.y,area.w,area.h);
+      };
+      const now=audio.currentTime,endAt=now+.25,endDuration=plan.total-plan.endStart;
+      const introFade=Math.max(0,Math.min(1,(now-start-introBuffer.duration)/.3));
+      bed.gain.cancelScheduledValues(now);
+      bed.gain.setValueAtTime(duck+(normal-duck)*introFade,now);
+      bed.gain.linearRampToValueAtTime(duck,endAt);
+      bed.gain.setValueAtTime(duck,endAt+endDuration-.3);
+      bed.gain.linearRampToValueAtTime(0,endAt+endDuration);
+      endSource.start(endAt);
+      await hold(drawOutcome,endDuration,plan.slides.length,endAt);
+      const duration=audio.currentTime-start;
       recorder.stop();await stopped;check(signal);
       const type=recorder.mimeType||format.mimeType,blob=new Blob(chunks,{type});
       if(!blob.size)throw Error('The encoder produced an empty video.');
       const ext=type.includes('mp4')?'mp4':'webm',url=URL.createObjectURL(blob);urls.add(url);
-      return {url,blob,extension:ext,duration:plan.total,frames:frames.length,missing:frames.filter(f=>!f.photo).length};
+      return {url,blob,extension:ext,duration,frames:frames.length,missing:frames.filter(f=>!f.photo).length};
     }finally{
       clearTimeout(timer);
       if(cancelListener)signal?.removeEventListener('abort',cancelListener);

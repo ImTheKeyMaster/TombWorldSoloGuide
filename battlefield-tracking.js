@@ -2637,7 +2637,7 @@ function trackingUI(){
   function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
-  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false}){
+  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false}){
     const s=session?.token===token?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
@@ -2665,27 +2665,27 @@ function trackingUI(){
         }
         return captured;
       }
-      // Preserve the registered pre-combat board for a casualty overlay even
-      // when the fresh photo is taken after the miniature has been removed.
-      const beforeCombat=overlay.casualties.length&&frame?await encode(frame,'confirmed',{}):null;
-      const withCasualties=points=>beforeCombat?.photo?{...overlay,...points,beforePhoto:beforeCombat.photo}:points;
+      // Preserve a registered pre-action photograph for a first-action
+      // highlight or a casualty even when the fresh photo is taken afterward.
+      const beforeAction=frame&&(overlay.casualties.length||activationStart&&!movement&&overlay.actor)?await encode(frame,'confirmed',{}):null;
+      const withBefore=points=>beforeAction?.photo?{...overlay,...points,beforePhoto:beforeAction.photo}:points;
       const controller=new AbortController(),abort=()=>controller.abort();
       signal.addEventListener('abort',abort,{once:true});
       const timeout=setTimeout(abort,5000);
       try{
         const raw=await window.TombWorldCamera.frame(controller.signal,2400);
         if(signal.aborted)return {status:'unavailable'};
-        if(!frame||!cal||Math.abs(raw.width/raw.height-cal.rawAspect)>.015)return encode(raw,'unaligned',withCasualties({}));
+        if(!frame||!cal||Math.abs(raw.width/raw.height-cal.rawAspect)>.015)return encode(raw,'unaligned',withBefore({}));
         let corrected=raw;
         if(cal.rectified){
           const scale=Math.min(1,1200/Math.max(raw.width,raw.height));
           const search=scale===1?raw:resized(raw,Math.round(raw.width*scale),Math.round(raw.height*scale));
           const corners=calibration.markers(search.getContext('2d').getImageData(0,0,search.width,search.height).data,search.width,search.height);
-          if(!cal.rawQuad)return encode(raw,'unaligned',withCasualties({}));
+          if(!cal.rawQuad)return encode(raw,'unaligned',withBefore({}));
           const q=cal.rawQuad.map(p=>({x:p.x*raw.width,y:p.y*raw.height,id:p.id}));
           // If newly visible tags disagree with the confirmed geometry, never
           // mislabel the fresh shot using the old coordinates.
-          if(corners&&corners.some((p,i)=>p.id!==q[i].id||Math.hypot(p.x/search.width-q[i].x/raw.width,p.y/search.height-q[i].y/raw.height)>.01))return encode(raw,'unaligned',withCasualties({}));
+          if(corners&&corners.some((p,i)=>p.id!==q[i].id||Math.hypot(p.x/search.width-q[i].x/raw.width,p.y/search.height-q[i].y/raw.height)>.01))return encode(raw,'unaligned',withBefore({}));
           const data=raw.getContext('2d').getImageData(0,0,raw.width,raw.height).data;
           const factor=detailScale(raw.width,raw.height,600,440);
           corrected=rectified(data,raw.width,raw.height,q,600*factor,440*factor,24*factor);
@@ -2694,11 +2694,11 @@ function trackingUI(){
         const r=cal.rect,out=document.createElement('canvas');
         out.width=frame.width*2;out.height=frame.height*2;
         out.getContext('2d').drawImage(corrected,r.x*corrected.width,r.y*corrected.height,r.w*corrected.width,r.h*corrected.height,0,0,out.width,out.height);
-        return encode(out,'captured',withCasualties(movement?{...overlay,origin:null}:overlay));
+        return encode(out,'captured',withBefore(movement?{...overlay,origin:null}:overlay));
       }catch(error){
         if(signal.aborted)return {status:'unavailable'};
         // Explicitly label a stale image rather than imply it shows the action.
-        return encode(frame,'last-known',withCasualties(movement?{...overlay,origin:null}:overlay));
+        return encode(frame,'last-known',withBefore(movement?{...overlay,origin:null}:overlay));
       }finally{clearTimeout(timeout);signal.removeEventListener('abort',abort);}
     };
   }
