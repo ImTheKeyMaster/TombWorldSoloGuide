@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.3
+# Tomb World Battle Guide v10.3.4
+
+## v10.3.4
+
+- Recap export renders each stage in order and holds it for its full duration, even if the browser is busy or image decoding is slow. Blue player and green NPO origin rings precede every recorded movement route; first non-movement actions also get a standalone activation highlight when registered positions are available. End narration follows the actual final slide, not a fixed clock. Existing archives remain intact.
 
 ## v10.3.3
 

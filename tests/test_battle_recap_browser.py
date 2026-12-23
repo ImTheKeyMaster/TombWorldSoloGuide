@@ -55,24 +55,35 @@ try:
         page.goto(f'http://127.0.0.1:{server.server_port}/recap-test')
         page.evaluate("""async()=>{
           const c=document.createElement('canvas');c.width=600;c.height=440;const ctx=c.getContext('2d');
-          const boardPhoto=async(x)=>{
+          const boardPhoto=async(x,n)=>{
             ctx.fillStyle='#546050';ctx.fillRect(0,0,600,440);
             if(x!==null){ctx.fillStyle='#e22020';ctx.fillRect(x*600-12,.4*440-12,24,24);}
+            ctx.fillStyle='#bb28cc';ctx.fillRect(n*600-12,.4*440-12,24,24);
             return new Promise(r=>c.toBlob(r,'image/jpeg'));
           };
-          const photo=await boardPhoto(.2),arrived=await boardPhoto(.5),removed=await boardPhoto(null);
+          const photo=await boardPhoto(.2,.7),arrived=await boardPhoto(.5,.7),nArrived=await boardPhoto(.5,.8),removed=await boardPhoto(null,.8);
           await TombWorldRecap.reset();
           TombWorldRecap.record('battle',{id:'setup',actionId:'setup'},async()=>({photo,status:'confirmed'}));
-          TombWorldRecap.record('battle',{id:'1',actionId:'move',actionName:'Reposition',actorName:'Player',turn:1,apBefore:3,apRemaining:2,side:'player'},async()=>({photo:arrived,status:'confirmed',origin:{x:.2,y:.4},actor:{x:.5,y:.4}}));
-          TombWorldRecap.record('battle',{id:'2',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:removed,beforePhoto:arrived,status:'captured',actor:{x:.3,y:.4},targets:[{x:.5,y:.4}],casualties:[{x:.5,y:.4}]}));
+          TombWorldRecap.record('battle',{id:'1:1:player:p:1',actionId:'move',actionName:'Reposition',actorName:'Player',turn:1,apBefore:3,apRemaining:2,side:'player'},async()=>({photo:arrived,status:'confirmed',origin:{x:.2,y:.4},actor:{x:.5,y:.4}}));
+          TombWorldRecap.record('battle',{id:'1:2:npo:n:1',actionId:'reposition',actionName:'Reposition',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:nArrived,beforePhoto:arrived,status:'confirmed',origin:{x:.7,y:.4},actor:{x:.8,y:.4}}));
+          TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:removed,beforePhoto:nArrived,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}],casualties:[{x:.5,y:.4}]}));
           await TombWorldRecap.settle();
         }""")
         page.reload()
-        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===3&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[2].targets.length===1&&r.every(f=>f.photo.size>0)}")
+        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===4&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
-        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===2&&a[0].photos===3}")
+        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===3&&a[0].photos===4}")
         page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
-          try{const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'});
+          try{
+          window.slideStarts={};let delayed=false;
+          const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'},{onProgress:info=>{
+            if(info.slideIndex!==undefined)window.slideStarts[info.slideIndex]??=info.slideStart;
+            // Simulate an overloaded phone at the end of the setup slide.
+            // The old absolute-clock loop skipped the next origin entirely.
+            if(info.slideIndex===0&&info.elapsed>1.6&&!delayed){
+              delayed=true;const until=performance.now()+1500;while(performance.now()<until){}
+            }
+          }});
           const v=document.createElement('video');v.src=result.url;v.muted=true;document.body.append(v);
           await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=()=>reject(new Error('Could not play output'))});
           window.exportBlob=result.blob;window.exportResult={size:result.blob.size,type:result.blob.type,duration:result.duration,width:v.videoWidth,height:v.videoHeight};
@@ -82,7 +93,12 @@ try:
         page.wait_for_function('window.exportResult||window.exportError',timeout=25000)
         result=page.evaluate('window.exportResult||window.exportError')
         assert isinstance(result,dict),result
-        assert result['size']>10000 and result['duration']==10.75 and result['width']==1200 and result['height']==800,result
+        assert result['size']>10000 and result['duration']>=13.75 and result['width']==1200 and result['height']==800,result
+        starts=page.evaluate('window.slideStarts')
+        assert len(starts)==12,starts
+        assert starts['1']>=3.0,starts
+        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,2,.75,.75]):
+            assert starts[str(i+1)]-starts[str(i)]>=minimum-.03,starts
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
         if shutil.which('ffprobe'):
@@ -103,12 +119,21 @@ try:
                     blue=lambda r,g,b:b>170 and g>135 and b>r+45
                     yellow=lambda r,g,b:r>180 and g>145 and b<160 and r>b+55
                     white=lambda r,g,b:min(r,g,b)>205
-                    before,route,arrival,skull,after=(pixels_at(t) for t in (2.35,3.1,3.85,6.6,7.35))
+                    green=lambda r,g,b:g>180 and g>r+50 and g>b+30
+                    purple=lambda r,g,b:r>110 and g<110 and b>130
+                    frame_at=lambda i:pixels_at(starts[str(i)]+.33)
+                    before,route,arrival,skull,after=(frame_at(i) for i in (1,2,3,9,10))
                     assert patch_has(before,342,322,red) and patch_has(before,342,301,blue)
                     assert patch_has(route,342,322,red) and not patch_has(route,600,322,red)
                     assert patch_has(route,600,301,yellow) and not patch_has(route,600,322,yellow)
                     assert patch_has(arrival,600,322,red) and patch_has(arrival,600,301,blue)
                     assert not patch_has(arrival,342,322,red) and not patch_has(arrival,342,301,yellow)
+                    n_before,n_route,n_arrival,n_activation=(frame_at(i) for i in (4,5,6,7))
+                    assert patch_has(n_before,772,322,purple) and patch_has(n_before,772,301,green)
+                    assert not patch_has(n_before,858,301,yellow)
+                    assert patch_has(n_route,772,301,green) and patch_has(n_route,858,301,yellow)
+                    assert patch_has(n_arrival,858,322,purple) and patch_has(n_arrival,858,301,green)
+                    assert patch_has(n_activation,858,301,green) and not patch_has(n_activation,600,301,green)
                     assert patch_has(skull,600,316,white,12), 'Skull stage must appear in the encoded video'
                     assert not patch_has(after,600,322,red) and not patch_has(after,600,316,white,12)
 
