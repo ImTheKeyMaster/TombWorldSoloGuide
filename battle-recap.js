@@ -46,10 +46,11 @@
       const damage=attackDamage(attack);
       const weapon=attack.weaponName||attack.profile?.weaponName||attack.profile?.name||'';
       const previous=shots.get(key);
-      const eliminated=previous?.eliminated||attack.defenderIncapacitated===true||
+      const eliminated=previous?.eliminated===true||attack.defenderIncapacitated===true||
         (Number.isFinite(attack.after)&&attack.after<=0&&attack.before>0);
+      const outcomeKnown=eliminated||typeof attack.defenderIncapacitated==='boolean'||Number.isFinite(attack.after);
       shots.set(key,{key,damage:previous?(previous.damage!==null&&damage!==null?previous.damage+damage:null):damage,
-        weapon:previous&&previous.weapon!==weapon?'':weapon,...(eliminated?{eliminated:true}:{})});
+        weapon:previous&&previous.weapon!==weapon?'':weapon,...(outcomeKnown?{eliminated}:{})});
     }
     return [...shots.values()];
   }
@@ -73,6 +74,83 @@
       return {...shot,damage:Number.isFinite(shot.damage)?shot.damage:at>=0?damages[at]:null};
     });
     return targets.map((target,i)=>({target,damage:damages[i],weapon:''}));
+  }
+  const samePoint=(a,b)=>a&&b&&Math.hypot(a.x-b.x,a.y-b.y)<.001;
+  // Legacy archives saved only damage text and the target position. Use the
+  // registered photographs, not damage totals (healing/reanimation is possible).
+  function removalEvidence(before,after,target,others=[]){
+    if(!before||!after||before.width!==after.width||before.height!==after.height)return null;
+    const {width:w,height:h,data:a}=before,b=after.data;
+    const x=target.x*w,y=target.y*h,r=Math.max(9,(target.r||.024)*w);
+    if(!Number.isFinite(x)||!Number.isFinite(y)||x-r<0||y-r<0||x+r>=w||y+r>=h)return null;
+    const delta=i=>(b[i]+b[i+1]+b[i+2]-a[i]-a[i+1]-a[i+2])/3;
+    // Estimate exposure from the unaffected board and reject camera shifts,
+    // hands in the image or widespread changes rather than guessing a death.
+    const background=[];
+    for(let yy=6;yy<h;yy+=8)for(let xx=6;xx<w;xx+=8){
+      if(Math.hypot(xx-x,yy-y)<r*2||others.some(p=>Math.hypot(xx-p.x*w,yy-p.y*h)<(p.r||.024)*w*2))continue;
+      background.push(delta((yy*w+xx)*4));
+    }
+    if(background.length<100)return null;
+    background.sort((a,b)=>a-b);
+    const exposure=background[Math.floor(background.length/2)];
+    if(Math.abs(exposure)>20||background.filter(d=>Math.abs(d-exposure)>22).length/background.length>.08||
+      background.reduce((sum,d)=>sum+Math.abs(d-exposure),0)/background.length>9)return null;
+    let count=0,changed=0,brightened=0,darkened=0,absolute=0,signed=0;
+    for(let yy=Math.ceil(y-r*.9);yy<=y+r*.9;yy++)for(let xx=Math.ceil(x-r*.9);xx<=x+r*.9;xx++){
+      if(Math.hypot(xx-x,yy-y)>r*.9)continue;
+      const i=(yy*w+xx)*4,d=delta(i)-exposure;
+      const color=(Math.abs(b[i]-a[i]-exposure)+Math.abs(b[i+1]-a[i+1]-exposure)+Math.abs(b[i+2]-a[i+2]-exposure))/3;
+      count++;absolute+=color;signed+=d;if(color>24)changed++;if(d>24)brightened++;if(d< -24)darkened++;
+    }
+    // If an equally large opposite change appears beside the model, it
+    // may simply have been nudged rather than removed.
+    let nearbyBright=0,nearbyDark=0;
+    for(let yy=Math.max(0,Math.ceil(y-r*2.5));yy<Math.min(h,y+r*2.5);yy++)for(let xx=Math.max(0,Math.ceil(x-r*2.5));xx<Math.min(w,x+r*2.5);xx++){
+      const distance=Math.hypot(xx-x,yy-y);
+      if(distance<=r*.9||distance>r*2.5||others.some(p=>Math.hypot(xx-p.x*w,yy-p.y*h)<(p.r||.024)*w))continue;
+      const d=delta((yy*w+xx)*4)-exposure;
+      if(d>24)nearbyBright++;if(d< -24)nearbyDark++;
+    }
+    return count?{mean:absolute/count,changed:changed/count,brightened:brightened/count,signed:signed/count,
+      shifted:signed>0?nearbyDark>brightened*.65:nearbyBright>darkened*.65}:null;
+  }
+  async function recoverLegacyEliminations(frames,readPhoto){
+    const result=[];
+    for(let i=0;i<frames.length;i++){
+      const frame=frames[i],previous=frames[i-1],before=frame.beforePhoto||priorPhoto(previous);
+      const shots=frame.actionId==='shoot'?recapShots(frame):[];
+      // Explicit current outcomes always win. Older empty casualty arrays are
+      // not proof of survival, because older captures often omitted casualties.
+      const candidates=shots.filter(s=>s.eliminated===undefined&&s.damage>0&&
+        !(frame.casualties||[]).some(p=>samePoint(p,s.target)));
+      if(!candidates.length||!before||!aligned(frame)||frame.photo===before){result.push(frame);continue;}
+      const [a,b]=await Promise.all([readPhoto(before),readPhoto(frame.photo)]);
+      const casualties=[...(frame.casualties||[])];let inferred=false;
+      for(const shot of candidates){
+        const other=shots.filter(s=>s!==shot).map(s=>s.target);
+        const evidence=removalEvidence(a,b,shot.target,other);
+        if(!evidence||evidence.mean<23||evidence.changed<.42||evidence.shifted)continue;
+        // When the new image exposes the floor, a brightening over most of
+        // the model's base is strong evidence of removal. For bright models
+        // on dark floors, verify the revealed patch against an older photo.
+        let removed=evidence.brightened>=.42&&evidence.signed>=18;
+        if(!removed){
+          const references=[frames[0],...frames.slice(Math.max(0,i-8),i-1).reverse()];
+          for(const ref of references){
+            const photo=priorPhoto(ref);
+            if(!photo||photo===before||photo===frame.photo)continue;
+            const earlier=await readPhoto(photo);
+            const match=removalEvidence(earlier,b,shot.target,other);
+            const old=removalEvidence(earlier,a,shot.target,other);
+            if(match&&old&&match.mean<10&&match.changed<.12&&old.mean>=23&&old.changed>=.42){removed=true;break;}
+          }
+        }
+        if(removed){shot.eliminated=true;casualties.push(shot.target);inferred=true;}
+      }
+      result.push(inferred?{...frame,shots,casualties,eliminationInferred:true}:frame);
+    }
+    return result;
   }
   function recapBreach(frame){
     if(frame.actionId!=='breach'&&frame.actionId!=='breachSarcophagus'&&frame.actionId!=='breach-sarcophagus')return null;
@@ -113,14 +191,19 @@
           {...breachSlide,phase:'breach-impact',duration:MOVE_STAGE_SECONDS},
           {...breachSlide,photo:aligned(frame)?frame.photo:shootingPhoto,phase:'breach-result',approximate:!aligned(frame),duration:MOVE_STAGE_SECONDS});
       }else if(frame.actor&&shots.length&&shootingPhoto){
-        const shotSlide={frame,photo:shootingPhoto,shots,approximate:!frame.beforePhoto&&shootingPhoto!==frame.photo};
+        // A recorded lethal result must produce the skull stage even if the
+        // older tracker did not store a separate casualty coordinate.
+        const casualties=[...(frame.casualties||[])];
+        for(const shot of shots)if(shot.eliminated===true&&!casualties.some(p=>samePoint(p,shot.target)))casualties.push(shot.target);
+        const resolvedFrame=casualties.length?{...frame,casualties}:frame;
+        const shotSlide={frame:resolvedFrame,photo:shootingPhoto,shots,approximate:!frame.beforePhoto&&shootingPhoto!==frame.photo};
         slides.push({...shotSlide,phase:'activation',duration:MOVE_STAGE_SECONDS},
           {...shotSlide,phase:'target-lock',duration:LOCK_SECONDS},
           {...shotSlide,phase:'fire',duration:MOVE_STAGE_SECONDS},
           {...shotSlide,phase:'impact',duration:MOVE_STAGE_SECONDS});
-        if(frame.casualties?.length){
-          slides.push({frame,photo:shootingPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
-          if(aligned(frame)&&frame.photo!==shootingPhoto)slides.push({frame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
+        if(casualties.length){
+          slides.push({frame:resolvedFrame,photo:shootingPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
+          if(aligned(frame)&&frame.photo!==shootingPhoto)slides.push({frame:resolvedFrame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
         }
       }else{
         // A first action may be Shoot, Fight or an interaction rather than
@@ -146,7 +229,7 @@
     return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint};
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint,removalEvidence,recoverLegacyEliminations};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -459,7 +542,7 @@
     }
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
-    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':slide.breach?.recovered?'  ·  OBJECTIVE POSITION ESTIMATED':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
+    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':slide.breach?.recovered?'  ·  OBJECTIVE POSITION ESTIMATED':'')+(f?.eliminationInferred&&['impact','incapacitated'].includes(slide.phase)?'  ·  REMOVAL DETECTED IN PHOTO':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
     const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
@@ -496,7 +579,26 @@
       if(!intro?.file||!ending?.available||!ending.file)throw Error('The mission intro or endgame narration is unavailable.');
       const [introBuffer,endBuffer,background]=await Promise.all([decode(audio,intro.file,signal),decode(audio,ending.file,signal),decode(audio,ambient.file,signal)]);
       check(signal);
-      const plan=timeline(frames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
+      // Decode only the images needed for older attacks, using a small cache
+      // so long recaps do not retain full-size photos in memory.
+      const pixels=new Map();
+      const readPhoto=async photo=>{
+        check(signal);
+        if(pixels.has(photo))return pixels.get(photo);
+        try{
+          const im=await image(photo);
+          const sample=document.createElement('canvas');
+          sample.width=600;sample.height=Math.round(600*im.height/im.width);
+          const ctx=sample.getContext('2d',{willReadFrequently:true});
+          ctx.drawImage(im,0,0,sample.width,sample.height);
+          const data=ctx.getImageData(0,0,sample.width,sample.height);
+          pixels.set(photo,data);if(pixels.size>6)pixels.delete(pixels.keys().next().value);
+          return data;
+        }catch{return null;}
+      };
+      const resolvedFrames=await recoverLegacyEliminations(frames,readPhoto);
+      pixels.clear();check(signal);
+      const plan=timeline(resolvedFrames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
       // Recover legacy sarcophagus targets once per action, before recording
       // starts. All four slides share the same breach object; the archive
       // itself is left untouched and can be rendered again on a newer release.

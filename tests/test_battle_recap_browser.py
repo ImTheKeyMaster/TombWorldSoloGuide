@@ -79,14 +79,14 @@ try:
           TombWorldRecap.record('battle',{id:'setup',actionId:'setup'},async()=>({photo,status:'confirmed'}));
           TombWorldRecap.record('battle',{id:'1:1:player:p:1',actionId:'move',actionName:'Reposition',actorName:'Player',turn:1,apBefore:3,apRemaining:2,side:'player'},async()=>({photo:arrived,status:'confirmed',origin:{x:.2,y:.4},actor:{x:.5,y:.4}}));
           TombWorldRecap.record('battle',{id:'1:2:npo:n:1',actionId:'reposition',actionName:'Reposition',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:nArrived,beforePhoto:arrived,status:'confirmed',origin:{x:.7,y:.4},actor:{x:.8,y:.4}}));
-          TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo',summary:'Player · 6 damage'},async()=>({photo:removed,beforePhoto:nArrived,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}],shots:[{target:{x:.5,y:.4},weapon:'Gauss flayer',damage:6}],casualties:[{x:.5,y:.4}]}));
+          TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo',summary:'Player · 11 damage'},async()=>({photo:removed,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}]}));
           TombWorldRecap.record('battle',{id:'1:4:player:p:1',actionId:'breach',actionName:'Breach',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallBefore,status:'captured',actor:{x:.2,y:.65},breach:{kind:'wall',target:{x:.3,y:.65,r:.034}}}));
           TombWorldRecap.record('battle',{id:'1:5:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallAfter,status:'captured',actor:{x:.4,y:.65},breach:{kind:'sarcophagus',target:{x:.5,y:.65,r:.045},before:14,after:20}}));
           TombWorldRecap.record('battle',{id:'1:6:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',missionId:'destroy-sarcophagus',turn:1,side:'player'},async()=>({photo:legacyPhoto,beforePhoto:legacyPhoto,status:'captured',actor:legacyActor}));
           await TombWorldRecap.settle();
         }""")
         page.reload()
-        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===7&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r[3].shots[0].damage===6&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r.every(f=>f.photo.size>0)}")
+        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===7&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&!r[3].shots&&!r[3].casualties&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
         assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===6&&a[0].photos===7}")
         page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
