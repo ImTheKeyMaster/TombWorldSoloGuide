@@ -568,6 +568,14 @@ with sync_playwright() as p:
       const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',targetKeys:['p:b'],shotDetails:[{key:'p:b',weapon:'Gauss flayer',damage:6}]})(new AbortController().signal);
       return shot.photo?.size>0&&shot.shots?.length===1&&shot.shots[0].weapon==='Gauss flayer'&&shot.shots[0].damage===6&&Math.abs(shot.shots[0].target.x-acceptedSnapshot['p:b'].x/30)<.015;
     }""")
+    # Capture a registered wall target and retain the before image; a later
+    # unregistered target keeps its mission progress without guessed coordinates.
+    assert page.evaluate("""async()=>{
+      const capture=details=>TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',breachDetails:details})(new AbortController().signal);
+      const wall=await capture({kind:'wall',target:{x:80,y:70}});
+      const sarc=await capture({kind:'sarcophagus',before:6,after:13});
+      return wall.photo?.size>0&&wall.beforePhoto?.size>0&&wall.breach.kind==='wall'&&wall.breach.target.x>0&&wall.breach.target.x<1&&sarc.breach.kind==='sarcophagus'&&sarc.breach.before===6&&sarc.breach.after===13&&sarc.breach.target===null;
+    }""")
     count=page.evaluate("captureCount")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()

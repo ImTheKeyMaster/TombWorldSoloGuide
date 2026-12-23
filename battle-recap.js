@@ -30,6 +30,12 @@
     }
     return [...keys];
   }
+  function attackDamage(attack){
+    for(const value of [attack.damage,attack.damageDealt,attack.attackerDamageDealt]){
+      if(Number.isFinite(value))return Math.max(0,value);
+    }
+    return Number.isFinite(attack.before)&&Number.isFinite(attack.after)?Math.max(0,attack.before-attack.after):null;
+  }
   function shootingDetails(summaries,targetPrefix,fallbackKeys=[]){
     if(!summaries.length)return fallbackKeys.map(key=>({key,damage:null,weapon:''}));
     const shots=new Map();
@@ -37,8 +43,7 @@
       if(attack.skipped||!attack.targetId)continue;
       const side=attack.targetSide||attack.side;
       const key=(side==='player'?'p:':side==='npo'?'n:':targetPrefix)+attack.targetId;
-      const damage=Number.isFinite(attack.damage)?Math.max(0,attack.damage):
-        Number.isFinite(attack.before)&&Number.isFinite(attack.after)?Math.max(0,attack.before-attack.after):null;
+      const damage=attackDamage(attack);
       const weapon=attack.weaponName||attack.profile?.weaponName||attack.profile?.name||'';
       const previous=shots.get(key);
       shots.set(key,{key,damage:previous?(previous.damage!==null&&damage!==null?previous.damage+damage:null):damage,
@@ -46,13 +51,31 @@
     }
     return [...shots.values()];
   }
+  function damageFromText(text){
+    if(/\bskipped\b/i.test(text))return null;
+    const dealt=Array.from(text.matchAll(/\bdealt\s+(\d+)\b/gi));
+    if(dealt.length)return dealt.length===1?Number(dealt[0][1]):null;
+    const values=Array.from(text.matchAll(/\b(\d+)\s+damage\b|\bdamage\s*:\s*(\d+)\b/gi));
+    if(values.length===1&&!/\bsuffered\b/i.test(text))return Number(values[0][1]||values[0][2]);
+    return !values.length&&/\b(?:no damage|missed)\b/i.test(text)?0:null;
+  }
   function recapShots(frame){
-    if(Array.isArray(frame.shots))return frame.shots.filter(shot=>shot.target);
-    // Old archives contain a damage description but not per-target weapon
-    // metadata. A single unambiguous number can be recovered without guessing.
     const targets=(frame.targets||[]).filter(Boolean);
-    const damage=Array.from(String(frame.summary||'').matchAll(/(\d+)\s+damage\b/gi));
-    return targets.map(target=>({target,damage:targets.length===1&&damage.length===1?Number(damage[0][1]):null,weapon:''}));
+    const parts=String(frame.summary||'').split(/\s+\/\s+|,\s+/);
+    // Legacy summaries and target coordinates were recorded in attack order.
+    // Recover each entry only when the lengths match: missing or repeated
+    // target positions must not cause another model to receive its damage.
+    const damages=parts.length===targets.length?parts.map(damageFromText):targets.map(()=>null);
+    if(Array.isArray(frame.shots))return frame.shots.filter(shot=>shot.target).map(shot=>{
+      const at=targets.findIndex(p=>Math.hypot(p.x-shot.target.x,p.y-shot.target.y)<.0001);
+      return {...shot,damage:Number.isFinite(shot.damage)?shot.damage:at>=0?damages[at]:null};
+    });
+    return targets.map((target,i)=>({target,damage:damages[i],weapon:''}));
+  }
+  function recapBreach(frame){
+    if(frame.actionId!=='breach'&&frame.actionId!=='breachSarcophagus'&&frame.actionId!=='breach-sarcophagus')return null;
+    const kind=frame.breach?.kind||(/sarcophagus/i.test(frame.actionName||'')||frame.actionId!=='breach'?'sarcophagus':'wall');
+    return {kind,...frame.breach};
   }
   function firingStyle(weapon){
     const name=String(weapon||'').toLowerCase();
@@ -72,6 +95,7 @@
       const before=frame.beforePhoto||priorPhoto(previous);
       const shots=frame.actionId==='shoot'?recapShots(frame):[];
       const shootingPhoto=before||priorPhoto(frame);
+      const breach=recapBreach(frame);
       if(aligned(frame)&&frame.origin&&frame.actor&&before){
         slides.push({frame,photo:before,phase:'origin',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:before,phase:'route',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
@@ -80,6 +104,12 @@
         // No trustworthy pre-move image: show the real arrival, not a backwards
         // movement arrow over the after image.
         slides.push({frame,phase:'arrival',missingBefore:true,duration:ACTION_SECONDS});
+      }else if(breach&&frame.actor&&shootingPhoto){
+        const breachSlide={frame,photo:shootingPhoto,breach,approximate:!frame.beforePhoto&&shootingPhoto!==frame.photo};
+        slides.push({...breachSlide,phase:'activation',duration:MOVE_STAGE_SECONDS},
+          {...breachSlide,phase:'breach-target',duration:LOCK_SECONDS},
+          {...breachSlide,phase:'breach-impact',duration:MOVE_STAGE_SECONDS},
+          {...breachSlide,photo:aligned(frame)?frame.photo:shootingPhoto,phase:'breach-result',approximate:!aligned(frame),duration:MOVE_STAGE_SECONDS});
       }else if(frame.actor&&shots.length&&shootingPhoto){
         const shotSlide={frame,photo:shootingPhoto,shots,approximate:!frame.beforePhoto&&shootingPhoto!==frame.photo};
         slides.push({...shotSlide,phase:'activation',duration:MOVE_STAGE_SECONDS},
@@ -114,7 +144,7 @@
     return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,firingStyle,paint};
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -310,6 +340,25 @@
         }
         ctx.restore();
       };
+      const damageLabels=[];
+      const floatingLabel=(q,text,color,size,amount)=>{
+        ctx.save();ctx.font='700 '+size+'px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+        const half=ctx.measureText(text).width/2+4;
+        const x=Math.max(area.x+half,Math.min(area.x+area.w-half,q.x));
+        let y=Math.max(area.y+18,q.y-q.r-8-amount*13);
+        const conflicts=yy=>damageLabels.some(p=>Math.abs(p.y-yy)<size+7&&Math.abs(p.x-x)<p.half+half);
+        if(conflicts(y)){
+          const center=y;
+          for(let i=1;i<8;i++){
+            const above=center-i*(size+8),below=center+i*(size+8);
+            if(above>=area.y+18&&!conflicts(above)){y=above;break;}
+            if(below<=area.y+area.h-18&&!conflicts(below)){y=below;break;}
+          }
+        }
+        damageLabels.push({x,y,half});
+        ctx.strokeStyle='#101512';ctx.lineWidth=5;ctx.strokeText(text,x,y);
+        ctx.fillStyle=color;ctx.fillText(text,x,y);ctx.restore();
+      };
       const impact=(shot,amount)=>{
         const q=point(shot.target),known=Number.isFinite(shot.damage);
         const confirmedHit=known?shot.damage>0:(f.casualties||[]).some(p=>Math.hypot(p.x-shot.target.x,p.y-shot.target.y)<.001);
@@ -324,14 +373,42 @@
           }
         }
         ctx.globalAlpha=1;
-        if(known){
-          const text=shot.damage>0?'−'+shot.damage:'NO DAMAGE',y=Math.max(area.y+18,q.y-q.r-8-amount*13);
-          ctx.font='700 '+(shot.damage>0?26:16)+'px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
-          const half=ctx.measureText(text).width/2+4,x=Math.max(area.x+half,Math.min(area.x+area.w-half,q.x));
-          ctx.strokeStyle='#101512';ctx.lineWidth=5;ctx.strokeText(text,x,y);
-          ctx.fillStyle=shot.damage>0?'#ff6969':'#e8f7ef';ctx.fillText(text,x,y);
-        }
+        floatingLabel(q,known?(shot.damage>0?'−'+shot.damage:'NO DAMAGE'):'DAMAGE NOT RECORDED',
+          known&&shot.damage>0?'#ff6969':known?'#e8f7ef':'#ffd37f',known&&shot.damage>0?26:16,amount);
         ctx.restore();
+      };
+      const breachEffect=(breach,phase,amount)=>{
+        // Older archives did not store terrain coordinates. Keep the effect
+        // around the acting miniature and label the missing location rather
+        // than inventing a wall/objective position.
+        const p=breach.target||f.actor,q=point(p),gold='#ffdf72',known=Boolean(breach.target);
+        if(phase==='breach-target'){
+          if(known){line(f.actor,p,gold,false,true);ring(p,gold);}
+          else{ctx.save();ctx.strokeStyle=gold;ctx.lineWidth=4;ctx.setLineDash([6,5]);ctx.beginPath();ctx.arc(q.x,q.y,q.r+9,0,Math.PI*2);ctx.stroke();ctx.restore();}
+          return;
+        }
+        if(phase==='breach-impact'){
+          ctx.save();
+          const r=q.r+5+amount*35;
+          for(const [width,color] of [[9,'#101512'],[4,'#ffae52']]){
+            ctx.strokeStyle=color;ctx.lineWidth=width;ctx.globalAlpha=1-amount*.65;
+            ctx.beginPath();ctx.arc(q.x,q.y,r,0,Math.PI*2);ctx.stroke();
+          }
+          ctx.globalAlpha=1-amount*.75;ctx.lineCap='round';
+          for(let i=0;i<12;i++){
+            const angle=i*Math.PI/6+(i%2)*.18,cos=Math.cos(angle),sin=Math.sin(angle),d=q.r*.5+amount*(25+i%3*8);
+            ctx.strokeStyle=i%2?'#fff0c4':'#ff9f54';ctx.lineWidth=3;
+            ctx.beginPath();ctx.moveTo(q.x+d*cos,q.y+d*sin);ctx.lineTo(q.x+(d+10)*cos,q.y+(d+10)*sin);ctx.stroke();
+          }
+          ctx.restore();
+          return;
+        }
+        const isSarcophagus=breach.kind==='sarcophagus',hasProgress=Number.isFinite(breach.before)&&Number.isFinite(breach.after);
+        const destroyed=isSarcophagus&&hasProgress&&breach.after>=20;
+        if(known)ring(p,'#77f4aa');
+        const message=isSarcophagus?(hasProgress?'+'+Math.max(0,breach.after-breach.before)+' DP · '+breach.after+'/20': 'SARCOPHAGUS BREACHED'):'WALL BREACHED';
+        floatingLabel(q,message,'#77f4aa',20,amount);
+        if(destroyed)floatingLabel({x:q.x,y:q.y+30,r:q.r},'DESTROYED','#ffdf72',18,amount);
       };
       const skull=p=>{
         const q=point(p),r=Math.max(q.r,17);
@@ -364,6 +441,9 @@
             targetLock(shot.target,slide.phase==='target-lock'?progress:1);
           }
           ring(f.actor,actorColor);
+        }else if(['breach-target','breach-impact','breach-result'].includes(slide.phase)){
+          breachEffect(slide.breach,slide.phase,progress);
+          ring(f.actor,actorColor);
         }else if(slide.phase==='incapacitated'){for(const casualty of f.casualties||[])skull(casualty);}
         else if(slide.phase!=='aftermath'&&(f.status!=='unaligned'||slide.photo)&&(!movement(f)||aligned(f))){
           for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
@@ -375,9 +455,9 @@
     }
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
-    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
+    const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
+    const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
     if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
@@ -482,7 +562,7 @@
           nextImage=getImage(plan.slides[index+1]);
         }
         const slide=plan.slides[index];
-        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,index===0?start:0,['target-lock','fire','impact'].includes(slide.phase));
+        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,index===0?start:0,['target-lock','fire','impact','breach-impact','breach-result'].includes(slide.phase));
       }
       verify();
       const drawOutcome=()=>{

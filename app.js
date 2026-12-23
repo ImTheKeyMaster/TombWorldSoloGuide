@@ -7,7 +7,7 @@
   const CAMERA_PREFERENCE_KEY = 'tombWorldSolo.cameraEnabled.v1';
   let cameraEnabled=true;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)!=='false';}catch{/* Default on when storage is unavailable. */}
-  const APP_VERSION = '10.3.5';
+  const APP_VERSION = '10.3.6';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5237,20 +5237,24 @@ document.addEventListener('touchend',function(e){
   function reconTrackingEnabled(){return !isPvpMode()&&experimentalFeaturesEnabled()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
   // Keep the archive independent of game rules, saves and the alignment session.
   // Only actually committed AP costs are recorded, never proposed actions.
-  function recordBattleRecap(side,activation,record,actorId,actorName,movement=false){
+  function recordBattleRecap(side,activation,record,actorId,actorName,movement=false,breachDetails=null){
     if(!reconTrackingEnabled()||!window.TombWorldRecap||!(record.apCost>0))return;
     try{
       const targetPrefix=side==='player'?'n:':'p:';
-      const summaries=record.attackSummaries||[];
-      const targetKeys=[...new Set(summaries.map(a=>a.targetId).filter(Boolean).map(id=>targetPrefix+id))];
+      const summaries=record.attackSummaries?.length?record.attackSummaries:record.attackSummary?[record.attackSummary]:[];
+      let targetKeys=[...new Set(summaries.map(a=>a.targetId).filter(Boolean).map(id=>targetPrefix+id))];
       if(side==='npo'&&!targetKeys.length&&['shoot','fight'].includes(record.id)&&state.npoAttackTargetId)targetKeys.push(targetPrefix+state.npoAttackTargetId);
-      const combatSummary=summaries.map(a=>[a.targetName,Number.isFinite(a.damageDealt)?'Dealt '+a.damageDealt+' · Suffered '+(a.damageSuffered||0):Number.isFinite(a.damage)?a.damage+' damage':''].filter(Boolean).join(' · ')).join(' / ');
+      const shotDetails=record.id==='shoot'?window.TombWorldRecap.shootingDetails(summaries,targetPrefix,targetKeys):null;
+      if(shotDetails)targetKeys=shotDetails.map(shot=>shot.key);
+      const combatSummary=summaries.map(a=>[a.targetName,a.skipped?'Skipped':Number.isFinite(a.damageDealt)?'Dealt '+a.damageDealt+' · Suffered '+(a.damageSuffered||0):Number.isFinite(a.damage)?a.damage+' damage':''].filter(Boolean).join(' · ')).join(' / ');
+      const breach=breachDetails?{kind:breachDetails.kind,before:breachDetails.before,after:breachDetails.after}:null;
       state.recapId||=window.TombWorldRecap.newId();
       window.TombWorldRecap.record(state.recapId,{
         id:[state.turningPoint,state.activationNumber,side,activation.activationId,record.sequence].join(':'),turn:state.turningPoint,side,actorName,missionId:state.missionId,
         actionId:record.id,actionName:record.name,apBefore:record.apBefore,apRemaining:record.apRemaining,
-        summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||''
-      },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement,shotDetails:record.id==='shoot'?window.TombWorldRecap.shootingDetails(summaries,targetPrefix,targetKeys):null,activationStart:!(activation.resolvedActions||[]).some(a=>a.sequence<record.sequence&&a.apCost>0),casualtyKeys:window.TombWorldRecap.casualtyKeys(side,actorId,summaries)}));
+        summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||record.summary||'',
+        ...(breach?{breach}:{})
+      },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement,shotDetails,breachDetails,missionNumber:mission()?.number,activationStart:!(activation.resolvedActions||[]).some(a=>a.sequence<record.sequence&&a.apCost>0),casualtyKeys:window.TombWorldRecap.casualtyKeys(side,actorId,summaries)}));
     }catch(error){console.warn('[Battle recap] Could not queue action:',error);}
   }
   let recapWait=null;
@@ -5961,11 +5965,13 @@ document.addEventListener('touchend',function(e){
     }
     activation.completedActionIds=[...(activation.completedActionIds||[]),pending.actionId];
     activation.resolvedActions=[...(activation.resolvedActions||[]),{sequence:pending.actionSequence,id:pending.actionId,name:stage.humanActionName,summary,apCost:pending.cost,apBefore:before,apRemaining:activation.remainingAp,scoutTerrainDiscount:Boolean(stage.scoutTerrainDiscount),attackSummaries:attacks.map(item=>item.attackType==='melee'?{weaponName:item.weaponName||'',targetId:item.targetId,targetName:item.targetName,before:item.before,after:item.after,damage:item.damage,attackType:item.attackType,damageDealt:item.attackerDamageDealt,damageSuffered:item.defenderDamageDealt,attackerBefore:item.attackerBefore,attackerAfter:item.attackerAfter,defenderBefore:item.defenderBefore,defenderAfter:item.defenderAfter,attackerIncapacitated:item.attackerIncapacitated,defenderIncapacitated:item.defenderIncapacitated,fightTransactionId:item.fightTransactionId}:{weaponName:item.weaponName||'',targetId:item.targetId,targetName:item.targetName,before:item.before,after:item.after,damage:item.damage,attackType:item.attackType})}];
+    const breachDetails=pending.actionId==='breach'?stage.breachSarcophagus?
+      {kind:'sarcophagus',before:stage.missionBreachRecord?.previousTotal,after:stage.missionBreachRecord?.newTotal}:{kind:'wall'}:null;
     if(reconTrackingEnabled()&&['hatch','breach'].includes(pending.actionId)&&!stage.breachSarcophagus){
-      const ids=window.TombWorldReconTracking.recordTerrainAction?.(state,mission()?.number,'p:'+activation.operativeId,Number(playerDefinition(activation.operativeId)?.baseSize),pending.actionId==='hatch'?'hatch':'breach');
+      const ids=window.TombWorldReconTracking.recordTerrainAction?.(state,mission()?.number,'p:'+activation.operativeId,Number(playerDefinition(activation.operativeId)?.baseSize),pending.actionId==='hatch'?'hatch':'breach',door=>{if(breachDetails)breachDetails.target=door;});
       if(ids)state.reconTerrain={missionId:state.missionId,openDoors:ids};
     }
-    recordBattleRecap('player',activation,activation.resolvedActions.at(-1),activation.operativeId,playerName(activation.operativeId),['move','dash','charge','fallBack'].includes(pending.actionId));
+    recordBattleRecap('player',activation,activation.resolvedActions.at(-1),activation.operativeId,playerName(activation.operativeId),['move','dash','charge','fallBack'].includes(pending.actionId),breachDetails);
     const promptForFirstOpen=state.missionId==='scout-sub-crypt'&&['hatch','breach'].includes(pending.actionId)&&unawakenedScoutRooms().length>0;
     activation.pendingAction=null;state.combatState=null;state.missionActionContext=null;
     log(`${playerName(activation.operativeId)} completed ${summary}. ${activation.remainingAp} AP remaining.`);

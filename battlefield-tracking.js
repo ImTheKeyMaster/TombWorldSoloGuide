@@ -2637,7 +2637,7 @@ function trackingUI(){
   function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
-  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null}){
+  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null}){
     const s=session?.token===token?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
@@ -2647,8 +2647,22 @@ function trackingUI(){
       if(!p||!frame||!board)return null;
       return {x:p.x/frame.width,y:p.y/frame.height,r:(models.find(m=>m.key===key)?.base||32)/50.8/board.width};
     };
+    let breach=null;
+    if(breachDetails){
+      let target=breachDetails.target;
+      if(breachDetails.kind==='sarcophagus'&&s?.mapped&&board&&s.mapFit){
+        const layout=maps.geometry(missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
+        const objective=layout?.objectives.find(p=>p.label==='Sarcophagus');
+        if(objective){
+          const terrain=layout.terrain.find(p=>core.dist(p,objective)<.01);
+          target={...objective,r:terrain?.r};
+        }
+      }
+      const registered=target&&frame&&board?{x:target.x/frame.width,y:target.y/frame.height,r:target.r?target.r/frame.width:.034}:null;
+      breach={kind:breachDetails.kind,before:breachDetails.before,after:breachDetails.after,target:registered};
+    }
     const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
-      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon})=>({target:point(positions[key],key),damage,weapon})).filter(shot=>shot.target)}:{})};
+      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon})=>({target:point(positions[key],key),damage,weapon})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
       const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
@@ -2668,7 +2682,7 @@ function trackingUI(){
       }
       // Preserve a registered pre-action photograph for a first-action
       // highlight, shooting animation or casualty even if a target is removed.
-      const beforeAction=frame&&(overlay.casualties.length||overlay.actor&&!movement&&(activationStart||overlay.shots?.length))?await encode(frame,'confirmed',{}):null;
+      const beforeAction=frame&&(overlay.casualties.length||overlay.actor&&!movement&&(activationStart||overlay.shots?.length||breach))?await encode(frame,'confirmed',{}):null;
       const withBefore=points=>beforeAction?.photo?{...overlay,...points,beforePhoto:beforeAction.photo}:points;
       const controller=new AbortController(),abort=()=>controller.abort();
       signal.addEventListener('abort',abort,{once:true});
@@ -2703,13 +2717,14 @@ function trackingUI(){
       }finally{clearTimeout(timeout);signal.removeEventListener('abort',abort);}
     };
   }
-  function recordTerrainAction(token,missionNumber,key,base,kind){
+  function recordTerrainAction(token,missionNumber,key,base,kind,onFeature=null){
     const s=session;
     if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
     const layout=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
     if(!layout)return null;
     const door=core.inferTerrainFeature(s.board,s.positions[key],base,layout.doors,kind);
     if(!door){s.mapped=false;return null;}
+    if(typeof onFeature==='function')onFeature(door);
     s.openDoors=door.open?s.openDoors.filter(id=>id!==door.id):[...s.openDoors,door.id];
     s.walls=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits).walls;
     s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),door.id])];
