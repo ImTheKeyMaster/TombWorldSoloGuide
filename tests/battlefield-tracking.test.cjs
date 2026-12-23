@@ -840,3 +840,27 @@ console.log('Direct shooting, short firing-position check, control-range rulings
   a.notEqual(c.plan({...input,actionOrder:()=>['Dash']})?.id,'shoot');
 }
 console.log('Confirmed firing-position follow-up legality passed');
+
+
+// Legacy Mission 04 registration is based on the pictured fixed walls,
+// and supports rotated, scaled and translated board photos.
+{
+  const w=600,h=440,board={x0:0,y0:0,x1:w,y1:h,width:30,height:22};
+  for(const rotation of [0,1,2,3]){
+    const layout=c.maps.geometry('04',board,rotation,[],{sx:.98,sy:1.08,dx:-.02,dy:.025});
+    const data=new Uint8ClampedArray(w*h*4).fill(200);
+    for(const wall of layout.wallPieces){
+      const {a:from,b:to}=wall;
+      for(let y=Math.max(0,Math.floor(Math.min(from.y,to.y)-4));y<=Math.min(h-1,Math.ceil(Math.max(from.y,to.y)+4));y++)
+        for(let x=Math.max(0,Math.floor(Math.min(from.x,to.x)-4));x<=Math.min(w-1,Math.ceil(Math.max(from.x,to.x)+4));x++){
+          const i=4*(y*w+x);data[i]=data[i+1]=data[i+2]=35;data[i+3]=255;
+        }
+    }
+    const p=layout.objectives.find(p=>p.label==='Sarcophagus'),actor={x:p.x/w-.018,y:p.y/h+.095,r:.022};
+    const recovered=c.maps.recapSarcophagus(data,w,h,actor);
+    a(recovered&&Math.hypot(recovered.x-p.x/w,recovered.y-p.y/h)<.04,'recover objective inside its terrain footprint for rotation '+rotation);
+    const blank=new Uint8ClampedArray(w*h*4).fill(200);
+    a.equal(c.maps.recapSarcophagus(blank,w,h,actor),null,'no terrain fit without wall evidence');
+  }
+}
+console.log('Legacy sarcophagus registration and missing-evidence fallback passed.');

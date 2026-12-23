@@ -40,7 +40,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path in fixtures:
             kind,data=fixtures[self.path];self.send_response(200);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
         if self.path=='/recap-test':
-            data=b'<html><body><button id="start">Create</button><script src="/battle-recap.js"></script></body></html>'
+            data=b'<html><body><button id="start">Create</button><script src="/battlefield-tracking.js"></script><script src="/battle-recap.js"></script></body></html>'
             self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers();self.wfile.write(data);return
         super().do_GET()
 
@@ -63,6 +63,18 @@ try:
             return new Promise(r=>c.toBlob(r,'image/jpeg'));
           };
           const photo=await boardPhoto(.2,.7),arrived=await boardPhoto(.5,.7),nArrived=await boardPhoto(.5,.8),removed=await boardPhoto(null,.8),wallBefore=await boardPhoto(null,.8,true),wallAfter=await boardPhoto(null,.8);
+          // A photograph of the Mission 04 wall network; no terrain overlay
+          // coordinates are stored in this legacy action.
+          ctx.fillStyle='#c8c8c8';ctx.fillRect(0,0,600,440);
+          ctx.strokeStyle='#232323';ctx.lineWidth=8;ctx.lineCap='square';
+          const p=(x,y)=>[600*(.5+((x-45)/990-.5)*.98-.02),440*(.5+((y-45)/840-.5)*1.08+.025)];
+          for(const [x,y,x2,y2] of [[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]]){
+            ctx.beginPath();ctx.moveTo(...p(x,y));ctx.lineTo(...p(x2,y2));ctx.stroke();
+          }
+          const [sx,sy]=p(655,323);ctx.fillStyle='#594640';ctx.fillRect(sx-25,sy-16,50,32);
+          ctx.fillStyle='#bb28cc';ctx.beginPath();ctx.arc(sx-11,sy+42,13,0,Math.PI*2);ctx.fill();
+          const legacyPhoto=await new Promise(r=>c.toBlob(r,'image/jpeg'));
+          const legacyActor={x:(sx-11)/600,y:(sy+42)/440,r:.022};
           await TombWorldRecap.reset();
           TombWorldRecap.record('battle',{id:'setup',actionId:'setup'},async()=>({photo,status:'confirmed'}));
           TombWorldRecap.record('battle',{id:'1:1:player:p:1',actionId:'move',actionName:'Reposition',actorName:'Player',turn:1,apBefore:3,apRemaining:2,side:'player'},async()=>({photo:arrived,status:'confirmed',origin:{x:.2,y:.4},actor:{x:.5,y:.4}}));
@@ -70,12 +82,13 @@ try:
           TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo',summary:'Player · 6 damage'},async()=>({photo:removed,beforePhoto:nArrived,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}],shots:[{target:{x:.5,y:.4},weapon:'Gauss flayer',damage:6}],casualties:[{x:.5,y:.4}]}));
           TombWorldRecap.record('battle',{id:'1:4:player:p:1',actionId:'breach',actionName:'Breach',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallBefore,status:'captured',actor:{x:.2,y:.65},breach:{kind:'wall',target:{x:.3,y:.65,r:.034}}}));
           TombWorldRecap.record('battle',{id:'1:5:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',turn:1,side:'player'},async()=>({photo:wallAfter,beforePhoto:wallAfter,status:'captured',actor:{x:.4,y:.65},breach:{kind:'sarcophagus',target:{x:.5,y:.65,r:.045},before:14,after:20}}));
+          TombWorldRecap.record('battle',{id:'1:6:player:p:1',actionId:'breach',actionName:'Breach Sarcophagus',actorName:'Player',missionId:'destroy-sarcophagus',turn:1,side:'player'},async()=>({photo:legacyPhoto,beforePhoto:legacyPhoto,status:'captured',actor:legacyActor}));
           await TombWorldRecap.settle();
         }""")
         page.reload()
-        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===6&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r[3].shots[0].damage===6&&r[4].breach.target.x===.3&&r[5].breach.after===20&&r.every(f=>f.photo.size>0)}")
+        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===7&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r[3].shots[0].damage===6&&r[4].breach.target.x===.3&&r[5].breach.after===20&&!r[6].breach&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
-        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===5&&a[0].photos===6}")
+        assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===6&&a[0].photos===7}")
         page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
           try{
           window.slideStarts={};let delayed=false;
@@ -93,14 +106,14 @@ try:
           }catch(e){window.exportError=e.message;}
         }}""")
         page.locator('#start').click()
-        page.wait_for_function('window.exportResult||window.exportError',timeout=40000)
+        page.wait_for_function('window.exportResult||window.exportError',timeout=45000)
         result=page.evaluate('window.exportResult||window.exportError')
         assert isinstance(result,dict),result
-        assert result['size']>10000 and result['duration']>=19.25 and result['width']==1200 and result['height']==800,result
+        assert result['size']>10000 and result['duration']>=22 and result['width']==1200 and result['height']==800,result
         starts=page.evaluate('window.slideStarts')
-        assert len(starts)==22,starts
+        assert len(starts)==26,starts
         assert starts['1']>=3.0,starts
-        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75]):
+        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75]):
             assert starts[str(i+1)]-starts[str(i)]>=minimum-.03,starts
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
@@ -143,7 +156,8 @@ try:
                     assert patch_has(lock,570,292,red,12)
                     assert not patch_has(lock,730,322,red,5)
                     assert patch_has(fire,730,322,red,7), 'The firing arrow must be red'
-                    assert patch_has(impact,600,287,lambda r,g,b:r>160 and r>g+55 and r>b+55,13), 'Damage number must appear above the target'
+                    assert patch_has(impact,600,287,white,12), 'White Eliminated text must appear above the final target'
+                    assert not patch_has(impact,600,287,lambda r,g,b:r>160 and r>g+55 and r>b+55,10), 'Do not show red damage on a lethal hit'
                     assert not patch_has(impact,730,322,red,5)
                     assert patch_has(skull,600,316,white,12), 'Skull stage must appear in the encoded video'
                     assert not patch_has(after,600,322,red) and not patch_has(after,600,316,white,12)
@@ -153,6 +167,14 @@ try:
                     assert patch_has(wall_impact,428,430,orange,13), 'Animated blast visible at the wall'
                     assert patch_has(wall_result,428,450,green,9), 'Breached opening marked green'
                     assert patch_has(sarc_result,600,440,green,10), 'Sarcophagus target and completed result are visible'
+                    legacy_lock,legacy_impact,legacy_result=(frame_at(i) for i in (22,23,24))
+                    # Correct recovered terrain centre is around (680,286)
+                    # and the attacker is below it around (665,346).
+                    assert patch_has(legacy_lock,680,242,yellow,12), 'Legacy sarcophagus receives an amber target ring'
+                    assert patch_has(legacy_impact,680,222,orange,15), 'Blast appears on the recovered sarcophagus'
+                    assert not patch_has(legacy_impact,665,395,orange,10), 'No blast centred on the attacker'
+                    assert patch_has(legacy_result,680,242,green,12), 'Legacy sarcophagus result highlights the recovered objective'
+
 
 
         # A new game must delete even an in-flight capture and persisted images.
