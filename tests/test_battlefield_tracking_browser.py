@@ -563,6 +563,11 @@ with sync_playwright() as p:
       const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',movement:true})(new AbortController().signal);
       return shot.status==='confirmed'&&shot.photo.size>0&&shot.beforePhoto?.size>0&&shot.origin.x<shot.actor.x&&Math.abs(shot.actor.x-acceptedSnapshot['n:a'].x/30)<.015&&before===captureCount;
     }""")
+    # Shooting recording preserves the registered target, weapon and damage.
+    assert page.evaluate("""async()=>{
+      const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',targetKeys:['p:b'],shotDetails:[{key:'p:b',weapon:'Gauss flayer',damage:6}]})(new AbortController().signal);
+      return shot.photo?.size>0&&shot.shots?.length===1&&shot.shots[0].weapon==='Gauss flayer'&&shot.shots[0].damage===6&&Math.abs(shot.shots[0].target.x-acceptedSnapshot['p:b'].x/30)<.015;
+    }""")
     count=page.evaluate("captureCount")
     page.evaluate("reconConfig={...reconConfig,actorKey:'n:a',completedActionIds:['reposition'],completedActions:['Reposition'],startingAp:2,models:reconConfig.models.map(m=>m.side==='npo'?{...m,ap:1}:m),actionOrder:()=>['Dash']};TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     page.get_by_text("Move Complete",exact=True).wait_for()

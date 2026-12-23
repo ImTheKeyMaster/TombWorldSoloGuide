@@ -2,7 +2,7 @@
 (function(global){
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
-  const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75;
+  const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75, LOCK_SECONDS=.5;
   const aligned=f=>Boolean(f?.photo&&(!f.status||['confirmed','captured'].includes(f.status)));
   const movement=f=>Boolean(f?.origin&&f.actor)||['move','reposition','dash','charge','fall-back','fallBack'].includes(f?.actionId);
   // Last-known photos are registered, but a stale movement photo cannot establish
@@ -30,6 +30,38 @@
     }
     return [...keys];
   }
+  function shootingDetails(summaries,targetPrefix,fallbackKeys=[]){
+    if(!summaries.length)return fallbackKeys.map(key=>({key,damage:null,weapon:''}));
+    const shots=new Map();
+    for(const attack of summaries){
+      if(attack.skipped||!attack.targetId)continue;
+      const side=attack.targetSide||attack.side;
+      const key=(side==='player'?'p:':side==='npo'?'n:':targetPrefix)+attack.targetId;
+      const damage=Number.isFinite(attack.damage)?Math.max(0,attack.damage):
+        Number.isFinite(attack.before)&&Number.isFinite(attack.after)?Math.max(0,attack.before-attack.after):null;
+      const weapon=attack.weaponName||attack.profile?.weaponName||attack.profile?.name||'';
+      const previous=shots.get(key);
+      shots.set(key,{key,damage:previous?(previous.damage!==null&&damage!==null?previous.damage+damage:null):damage,
+        weapon:previous&&previous.weapon!==weapon?'':weapon});
+    }
+    return [...shots.values()];
+  }
+  function recapShots(frame){
+    if(Array.isArray(frame.shots))return frame.shots.filter(shot=>shot.target);
+    // Old archives contain a damage description but not per-target weapon
+    // metadata. A single unambiguous number can be recovered without guessing.
+    const targets=(frame.targets||[]).filter(Boolean);
+    const damage=Array.from(String(frame.summary||'').matchAll(/(\d+)\s+damage\b/gi));
+    return targets.map(target=>({target,damage:targets.length===1&&damage.length===1?Number(damage[0][1]):null,weapon:''}));
+  }
+  function firingStyle(weapon){
+    const name=String(weapon||'').toLowerCase();
+    if(/gauss|tesla|disintegrat|death ray/.test(name))return {kind:'beam',glow:'#79ff9b'};
+    if(/plasma/.test(name))return {kind:'pulse',glow:'#79e6ff'};
+    if(/flam|incinerat/.test(name))return {kind:'flame',glow:'#ffae52'};
+    if(/laser|lasgun|laspistol|lascannon|melta|ray/.test(name))return {kind:'beam',glow:'#ffae65'};
+    return {kind:'tracer',glow:'#ff6666'};
+  }
   function timeline(frames,introSeconds,endSeconds){
     const setup=frames.find(f=>f.actionId==='setup'),actions=frames.filter(f=>f.actionId!=='setup');
     const slides=[{frame:setup||actions[0]||null,...(!setup&&actions[0]?.beforePhoto?{photo:actions[0].beforePhoto}:{}),duration:2,title:true}];
@@ -38,6 +70,8 @@
       // New recordings retain the exact pre-move photograph. Existing
       // archives can use the immediately preceding aligned photograph.
       const before=frame.beforePhoto||priorPhoto(previous);
+      const shots=frame.actionId==='shoot'?recapShots(frame):[];
+      const shootingPhoto=before||priorPhoto(frame);
       if(aligned(frame)&&frame.origin&&frame.actor&&before){
         slides.push({frame,photo:before,phase:'origin',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
           {frame,photo:before,phase:'route',approximate:!frame.beforePhoto,duration:MOVE_STAGE_SECONDS},
@@ -46,6 +80,16 @@
         // No trustworthy pre-move image: show the real arrival, not a backwards
         // movement arrow over the after image.
         slides.push({frame,phase:'arrival',missingBefore:true,duration:ACTION_SECONDS});
+      }else if(frame.actor&&shots.length&&shootingPhoto){
+        const shotSlide={frame,photo:shootingPhoto,shots,approximate:!frame.beforePhoto&&shootingPhoto!==frame.photo};
+        slides.push({...shotSlide,phase:'activation',duration:MOVE_STAGE_SECONDS},
+          {...shotSlide,phase:'target-lock',duration:LOCK_SECONDS},
+          {...shotSlide,phase:'fire',duration:MOVE_STAGE_SECONDS},
+          {...shotSlide,phase:'impact',duration:MOVE_STAGE_SECONDS});
+        if(frame.casualties?.length){
+          slides.push({frame,photo:shootingPhoto,phase:'incapacitated',duration:MOVE_STAGE_SECONDS});
+          if(aligned(frame)&&frame.photo!==shootingPhoto)slides.push({frame,phase:'aftermath',duration:MOVE_STAGE_SECONDS});
+        }
       }else{
         // A first action may be Shoot, Fight or an interaction rather than
         // movement. Show just the active miniature before any action overlay.
@@ -70,7 +114,7 @@
     return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,paint};
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,firingStyle,paint};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -172,7 +216,7 @@
     let s=String(text||'');while(s.length>1&&ctx.measureText(s).width>w)s=s.slice(0,-2)+'…';
     ctx.fillText(s,x,y);
   }
-  function paint(ctx,slide,im,options){
+  function paint(ctx,slide,im,options,progress=0){
     const W=ctx.canvas.width,H=ctx.canvas.height;
     ctx.fillStyle='#07130e';ctx.fillRect(0,0,W,H);
     const f=slide.frame;
@@ -213,6 +257,82 @@
         const head=emptyDestination?Math.max(8,Math.min(19,Math.hypot(q.x-p.x,q.y-p.y)/2)):19;
         ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-head*Math.cos(angle-.55),q.y-head*Math.sin(angle-.55));ctx.lineTo(q.x-head*Math.cos(angle+.55),q.y-head*Math.sin(angle+.55));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
       };
+      const red='#ff4545';
+      const targetLock=(p,amount)=>{
+        const q=point(p),r=q.r+5+(1-amount)*13,leg=Math.max(6,r*.42);
+        ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
+        for(const [width,color] of [[6,'#101512'],[3,red]]){
+          ctx.lineWidth=width;ctx.strokeStyle=color;ctx.beginPath();
+          for(const x of [-1,1])for(const y of [-1,1]){
+            ctx.moveTo(q.x+x*(r-leg),q.y+y*r);ctx.lineTo(q.x+x*r,q.y+y*r);ctx.lineTo(q.x+x*r,q.y+y*(r-leg));
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      const fire=(actor,shot,amount)=>{
+        const p=point(actor),q=point(shot.target),dx=q.x-p.x,dy=q.y-p.y,distance=Math.hypot(dx,dy);
+        if(distance<2)return;
+        const ux=dx/distance,uy=dy/distance,style=firingStyle(shot.weapon);
+        const start=Math.min(p.r,distance*.25),end=Math.max(start,distance-Math.min(q.r,distance*.25));
+        const at=d=>({x:p.x+ux*d,y:p.y+uy*d});
+        const muzzle=at(start),tip=at(end);
+        ctx.save();ctx.lineCap='round';ctx.strokeStyle=style.glow;
+        // A coloured aura distinguishes energy weapons without changing the
+        // direction or the red firing arrow common to every weapon.
+        if(style.kind==='beam'||style.kind==='pulse'){
+          ctx.globalAlpha=.28+.16*Math.sin(Math.PI*amount);ctx.lineWidth=style.kind==='pulse'?13:10;
+          ctx.beginPath();ctx.moveTo(muzzle.x,muzzle.y);ctx.lineTo(tip.x,tip.y);ctx.stroke();
+        }else if(style.kind==='flame'){
+          ctx.fillStyle=style.glow;ctx.globalAlpha=.20+.15*Math.sin(Math.PI*amount);
+          const spread=Math.min(25,(end-start)*.16);
+          ctx.beginPath();ctx.moveTo(muzzle.x,muzzle.y);ctx.lineTo(tip.x-uy*spread,tip.y+ux*spread);ctx.lineTo(tip.x+uy*spread,tip.y-ux*spread);ctx.closePath();ctx.fill();
+        }
+        ctx.globalAlpha=1;
+        // Fixed red arrowhead at the target end; tracer pulses travel in
+        // exactly the same shooter-to-target direction.
+        line(actor,shot.target,red,false,true);
+        const pulseCount=style.kind==='tracer'?3:1;
+        for(let i=0;i<pulseCount;i++){
+          const t=Math.max(0,Math.min(1,amount*1.35-i*.14));
+          const head=at(start+(end-start)*t),tail=at(Math.max(start,start+(end-start)*t-20));
+          ctx.strokeStyle=style.kind==='tracer'?'#ff9c9c':style.glow;ctx.lineWidth=style.kind==='pulse'?5:3;
+          ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(head.x,head.y);ctx.stroke();
+        }
+        // Brief local muzzle flash, never at the defending miniature.
+        const flash=Math.max(0,1-amount*2.5);
+        if(flash>0){
+          ctx.globalAlpha=.8*flash;ctx.strokeStyle='#fff0c4';ctx.lineWidth=3;
+          for(let i=0;i<6;i++){
+            const angle=i*Math.PI/3,cos=Math.cos(angle),sin=Math.sin(angle);
+            ctx.beginPath();ctx.moveTo(muzzle.x+cos*3,muzzle.y+sin*3);ctx.lineTo(muzzle.x+cos*(8+8*flash),muzzle.y+sin*(8+8*flash));ctx.stroke();
+          }
+        }
+        ctx.restore();
+      };
+      const impact=(shot,amount)=>{
+        const q=point(shot.target),known=Number.isFinite(shot.damage);
+        const confirmedHit=known?shot.damage>0:(f.casualties||[]).some(p=>Math.hypot(p.x-shot.target.x,p.y-shot.target.y)<.001);
+        ctx.save();
+        if(confirmedHit){
+          const r=q.r+amount*24;
+          ctx.globalAlpha=.8*(1-amount);ctx.strokeStyle='#ff9f54';ctx.lineWidth=3;ctx.beginPath();ctx.arc(q.x,q.y,r,0,Math.PI*2);ctx.stroke();
+          ctx.strokeStyle='#ffe3ad';ctx.lineWidth=2;ctx.lineCap='round';
+          for(let i=0;i<8;i++){
+            const angle=i*Math.PI/4,cos=Math.cos(angle),sin=Math.sin(angle),inner=q.r*.6+amount*16,outer=inner+10;
+            ctx.beginPath();ctx.moveTo(q.x+cos*inner,q.y+sin*inner);ctx.lineTo(q.x+cos*outer,q.y+sin*outer);ctx.stroke();
+          }
+        }
+        ctx.globalAlpha=1;
+        if(known){
+          const text=shot.damage>0?'−'+shot.damage:'NO DAMAGE',y=Math.max(area.y+18,q.y-q.r-8-amount*13);
+          ctx.font='700 '+(shot.damage>0?26:16)+'px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+          const half=ctx.measureText(text).width/2+4,x=Math.max(area.x+half,Math.min(area.x+area.w-half,q.x));
+          ctx.strokeStyle='#101512';ctx.lineWidth=5;ctx.strokeText(text,x,y);
+          ctx.fillStyle=shot.damage>0?'#ff6969':'#e8f7ef';ctx.fillText(text,x,y);
+        }
+        ctx.restore();
+      };
       const skull=p=>{
         const q=point(p),r=Math.max(q.r,17);
         // Draw a skull and crossbones directly for consistent canvas/video
@@ -237,7 +357,14 @@
           line(f.origin,f.actor,actorColor,false,true);
           ring(f.origin,actorColor);ring(f.actor,'#ffdf72');
         }else if(slide.phase==='arrival'||slide.phase==='activation')ring(f.actor,actorColor);
-        else if(slide.phase==='incapacitated'){for(const casualty of f.casualties||[])skull(casualty);}
+        else if(['target-lock','fire','impact'].includes(slide.phase)){
+          for(const shot of slide.shots||[]){
+            if(slide.phase==='fire')fire(f.actor,shot,progress);
+            if(slide.phase==='impact')impact(shot,progress);
+            targetLock(shot.target,slide.phase==='target-lock'?progress:1);
+          }
+          ring(f.actor,actorColor);
+        }else if(slide.phase==='incapacitated'){for(const casualty of f.casualties||[])skull(casualty);}
         else if(slide.phase!=='aftermath'&&(f.status!=='unaligned'||slide.photo)&&(!movement(f)||aligned(f))){
           for(const target of f.targets||[]){line(f.actor,target,'#ff8585',true);ring(target,'#ff8585');}
           ring(f.actor,actorColor);
@@ -250,7 +377,7 @@
     label(ctx,slide.title?options.missionName:(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
     label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    const phaseLabel={activation:'ACTIVATION',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
+    const phaseLabel={activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
     if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,'#77f4aa',true);
     if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
   }
@@ -335,17 +462,17 @@
       // each slide, start its own hold clock *after* painting, then advance once.
       // Keep audio running and move the ending narration with the actual video.
       let plannedElapsed=0,total=plan.total;
-      const hold=async(draw,duration,index,notBefore=0)=>{
-        verify();draw();
+      const hold=async(draw,duration,index,notBefore=0,animated=false)=>{
+        verify();draw(0);
         const began=Math.max(notBefore,audio.currentTime),deadline=began+duration;
         total=Math.max(total,began-start+plan.total-plannedElapsed);
         while(audio.currentTime<deadline){
           verify();
           const elapsed=Math.max(0,audio.currentTime-start);
           onProgress({phase:'Creating battle recap video',fraction:Math.min(1,(plannedElapsed+Math.max(0,audio.currentTime-began))/plan.total),elapsed,total,slideIndex:index,slideStart:began-start});
-          await sleep(Math.max(1,Math.min(80,(deadline-audio.currentTime)*1000)));
+          await sleep(Math.max(1,Math.min(animated?42:80,(deadline-audio.currentTime)*1000)));
           verify();
-          if(audio.currentTime<deadline)draw();
+          if(audio.currentTime<deadline)draw(Math.max(0,Math.min(1,(audio.currentTime-began)/duration)));
         }
         plannedElapsed+=duration;
       };
@@ -355,7 +482,7 @@
           nextImage=getImage(plan.slides[index+1]);
         }
         const slide=plan.slides[index];
-        await hold(()=>paint(context,slide,currentImage,options),slide.duration,index,index===0?start:0);
+        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,index===0?start:0,['target-lock','fire','impact'].includes(slide.phase));
       }
       verify();
       const drawOutcome=()=>{
@@ -389,5 +516,5 @@
       await audio.close().catch(()=>{});
     }
   }
-  global.TombWorldRecap={casualtyKeys,record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
+  global.TombWorldRecap={casualtyKeys,shootingDetails,record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};
 })(typeof window==='undefined'?globalThis:window);

@@ -66,11 +66,11 @@ try:
           TombWorldRecap.record('battle',{id:'setup',actionId:'setup'},async()=>({photo,status:'confirmed'}));
           TombWorldRecap.record('battle',{id:'1:1:player:p:1',actionId:'move',actionName:'Reposition',actorName:'Player',turn:1,apBefore:3,apRemaining:2,side:'player'},async()=>({photo:arrived,status:'confirmed',origin:{x:.2,y:.4},actor:{x:.5,y:.4}}));
           TombWorldRecap.record('battle',{id:'1:2:npo:n:1',actionId:'reposition',actionName:'Reposition',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:nArrived,beforePhoto:arrived,status:'confirmed',origin:{x:.7,y:.4},actor:{x:.8,y:.4}}));
-          TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo'},async()=>({photo:removed,beforePhoto:nArrived,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}],casualties:[{x:.5,y:.4}]}));
+          TombWorldRecap.record('battle',{id:'1:3:npo:n:1',actionId:'shoot',actionName:'Shoot',actorName:'Enemy',turn:1,apBefore:2,apRemaining:1,side:'npo',summary:'Player · 6 damage'},async()=>({photo:removed,beforePhoto:nArrived,status:'captured',actor:{x:.8,y:.4},targets:[{x:.5,y:.4}],shots:[{target:{x:.5,y:.4},weapon:'Gauss flayer',damage:6}],casualties:[{x:.5,y:.4}]}));
           await TombWorldRecap.settle();
         }""")
         page.reload()
-        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===4&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r.every(f=>f.photo.size>0)}")
+        assert page.evaluate("async()=>{const r=await TombWorldRecap.load('battle');return r.length===4&&r[0].actionId==='setup'&&r[1].origin.x===.2&&r[3].targets.length===1&&r[3].shots[0].damage===6&&r.every(f=>f.photo.size>0)}")
         assert not page.evaluate("async()=> (await TombWorldRecap.load('other')).length")
         assert page.evaluate("async()=>{const a=await TombWorldRecap.listArchives();return a.length===1&&a[0].id==='battle'&&a[0].actions===3&&a[0].photos===4}")
         page.evaluate("""()=>{document.querySelector('#start').onclick=async()=>{
@@ -95,9 +95,9 @@ try:
         assert isinstance(result,dict),result
         assert result['size']>10000 and result['duration']>=13.75 and result['width']==1200 and result['height']==800,result
         starts=page.evaluate('window.slideStarts')
-        assert len(starts)==12,starts
+        assert len(starts)==14,starts
         assert starts['1']>=3.0,starts
-        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,2,.75,.75]):
+        for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75]):
             assert starts[str(i+1)]-starts[str(i)]>=minimum-.03,starts
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
@@ -122,7 +122,7 @@ try:
                     green=lambda r,g,b:g>180 and g>r+50 and g>b+30
                     purple=lambda r,g,b:r>110 and g<110 and b>130
                     frame_at=lambda i:pixels_at(starts[str(i)]+.33)
-                    before,route,arrival,skull,after=(frame_at(i) for i in (1,2,3,9,10))
+                    before,route,arrival,skull,after=(frame_at(i) for i in (1,2,3,11,12))
                     assert patch_has(before,342,322,red) and patch_has(before,342,301,blue)
                     assert patch_has(route,342,322,red) and not patch_has(route,600,322,red)
                     assert patch_has(route,600,301,yellow) and not patch_has(route,600,322,yellow)
@@ -134,6 +134,14 @@ try:
                     assert patch_has(n_route,772,301,green) and patch_has(n_route,858,301,yellow)
                     assert patch_has(n_arrival,858,322,purple) and patch_has(n_arrival,858,301,green)
                     assert patch_has(n_activation,858,301,green) and not patch_has(n_activation,600,301,green)
+                    lock,fire,impact=(frame_at(i) for i in (8,9,10))
+                    # At target lock the red brackets must be present, but the
+                    # line between shooter and target must still be empty.
+                    assert patch_has(lock,570,292,red,12)
+                    assert not patch_has(lock,730,322,red,5)
+                    assert patch_has(fire,730,322,red,7), 'The firing arrow must be red'
+                    assert patch_has(impact,600,287,lambda r,g,b:r>160 and r>g+55 and r>b+55,13), 'Damage number must appear above the target'
+                    assert not patch_has(impact,730,322,red,5)
                     assert patch_has(skull,600,316,white,12), 'Skull stage must appear in the encoded video'
                     assert not patch_has(after,600,322,red) and not patch_has(after,600,316,white,12)
 

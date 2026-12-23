@@ -44,18 +44,18 @@ assert.deepEqual(casualtyKeys('npo','a',[{targetId:'b',before:8,after:2,attacker
 assert.deepEqual(casualtyKeys('npo','a',[{targetId:'b',defenderIncapacitated:true,attackerIncapacitated:true}]),['p:b','n:a']);
 assert.deepEqual(casualtyKeys('player','a',[{targetId:'b',before:0,after:0},{targetId:'c',skipped:true,defenderIncapacitated:true}]),[]);
 const casualty={actionId:'shoot',photo:'removed.jpg',beforePhoto:'alive.jpg',status:'captured',actor:{x:.2,y:.3},targets:[{x:.4,y:.3}],casualties:[{x:.4,y:.3}]};
-assert.deepEqual(timeline([prior,casualty],.5,.5).slides.slice(1).map(s=>[s.phase,s.photo||s.frame.photo,s.duration]),[['activation','alive.jpg',.75],['combat','alive.jpg',2],['incapacitated','alive.jpg',.75],['aftermath','removed.jpg',.75]]);
-assert.equal(timeline([prior,{...casualty,casualties:[],summary:'11 damage'}],.5,.5).slides.length,3);
+assert.deepEqual(timeline([prior,casualty],.5,.5).slides.slice(1).map(s=>[s.phase,s.photo||s.frame.photo,s.duration]),[['activation','alive.jpg',.75],['target-lock','alive.jpg',.5],['fire','alive.jpg',.75],['impact','alive.jpg',.75],['incapacitated','alive.jpg',.75],['aftermath','removed.jpg',.75]]);
+assert.equal(timeline([prior,{...casualty,casualties:[],summary:'11 damage'}],.5,.5).slides.length,5);
 assert.equal(timeline([prior,{...casualty,status:'unaligned'}],.5,.5).slides.at(-1).phase,'incapacitated');
 
 // Test the actual drawing instructions, including ring positions/colours.
 function trace(slide){
-  const rings=[],segments=[],labels=[];let arc=null,segment=null;
-  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);}},{
+  const rings=[],segments=[],labels=[],polygons=[];let arc=null,segment=null;
+  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);}},{
     get(obj,k){return k in obj?obj[k]:()=>{};}
   });
-  paint(ctx,slide,{width:600,height:440},{missionName:'Test'});
-  return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels};
+  paint(ctx,slide,{width:600,height:440},{missionName:'Test'},.45);
+  return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons};
 }
 const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
 const origin=trace(stages[0]),route=trace(stages[1]),arrival=trace(stages[2]);
@@ -86,3 +86,36 @@ const enemyMove=timeline([prior,{...moved,side:'npo'}],.5,.5).slides.slice(1);
 assert.deepEqual(enemyMove.map(s=>s.phase),['origin','route','arrival']);
 assert.deepEqual(enemyMove.map(s=>trace(s).rings.map(r=>r[3])),[['#77f4aa'],['#77f4aa','#ffdf72'],['#77f4aa']]);
 console.log('Both factions receive a standalone first-action or movement-origin highlight');
+
+
+// Shooting is always a four-stage sequence, even after a prior move or shot.
+const {shootingDetails,recapShots,firingStyle}=require('../battle-recap');
+const shot={...pFirst,summary:'Enemy · 6 damage',beforePhoto:'before-shot.jpg'};
+const shotStages=timeline([prior,moved,shot],.5,.5).slides.slice(-4);
+assert.deepEqual(shotStages.map(s=>[s.phase,s.duration,s.photo]),[
+  ['activation',.75,'before-shot.jpg'],['target-lock',.5,'before-shot.jpg'],
+  ['fire',.75,'before-shot.jpg'],['impact',.75,'before-shot.jpg']]);
+assert.equal(recapShots(shot)[0].damage,6);
+assert.equal(recapShots({...shot,summary:'Enemy · 6 damage / Enemy · 1 damage'})[0].damage,null);
+assert.deepEqual(recapShots({...shot,targets:[{x:.6,y:.2},{x:.7,y:.2}]}).map(s=>s.damage),[null,null]);
+assert.equal(recapShots({...shot,shots:[]}).length,0);
+assert.deepEqual(shootingDetails([{targetId:'b',damage:6,before:4,after:0,weaponName:'Bolt pistol'},{targetId:'c',damage:0,profile:{name:'Plasma pistol'}},{targetId:'d',skipped:true}],'n:'),[
+  {key:'n:b',damage:6,weapon:'Bolt pistol'},{key:'n:c',damage:0,weapon:'Plasma pistol'}]);
+assert.deepEqual(shootingDetails([],'n:',['n:b']),[{key:'n:b',damage:null,weapon:''}]);
+assert.equal(firingStyle('Gauss flayer').kind,'beam');
+assert.equal(firingStyle('Plasma pistol').kind,'pulse');
+assert.equal(firingStyle('Flamer').kind,'flame');
+assert.equal(firingStyle('').kind,'tracer');
+assert.deepEqual(trace(shotStages[0]).rings.map(r=>r[3]),['#86ceff']);
+assert.ok(trace(shotStages[1]).segments.some(s=>s.at(-1)==='#ff4545'));
+assert.ok(trace(shotStages[3]).labels.includes('−6'));
+assert.ok(trace({...shotStages[3],shots:[{target:{x:.6,y:.2},damage:0}]}).labels.includes('NO DAMAGE'));
+for(const [side,actor,target,direction] of [['player',{x:.2,y:.4},{x:.8,y:.4},1],['npo',{x:.8,y:.4},{x:.2,y:.4},-1]]){
+  const rendered=trace({...shotStages[2],frame:{...shot,side,actor},shots:[{target,weapon:'Gauss flayer',damage:6}]});
+  const arrow=rendered.polygons.find(p=>p.at(-1)==='#ff4545');
+  assert.ok(arrow,'red arrowhead must be drawn');
+  assert.ok(direction*(arrow[0]-arrow[2])>0&&direction*(arrow[0]-arrow[4])>0,'arrowhead points at target, not attacker');
+  assert.ok(rendered.segments.some(s=>s.at(-1)==='#ff4545'&&direction*(s[2]-s[0])>0));
+}
+assert.deepEqual(timeline([prior,{...shot,actionId:'fight'}],.5,.5).slides.slice(1).map(s=>s.phase),['activation',undefined]);
+console.log('Four-stage shooting animation, exact damage, red arrow direction and melee isolation passed');

@@ -2637,7 +2637,7 @@ function trackingUI(){
   function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
-  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false}){
+  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null}){
     const s=session?.token===token?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
@@ -2647,7 +2647,8 @@ function trackingUI(){
       if(!p||!frame||!board)return null;
       return {x:p.x/frame.width,y:p.y/frame.height,r:(models.find(m=>m.key===key)?.base||32)/50.8/board.width};
     };
-    const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean)};
+    const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
+      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon})=>({target:point(positions[key],key),damage,weapon})).filter(shot=>shot.target)}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
       const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
@@ -2666,8 +2667,8 @@ function trackingUI(){
         return captured;
       }
       // Preserve a registered pre-action photograph for a first-action
-      // highlight or a casualty even when the fresh photo is taken afterward.
-      const beforeAction=frame&&(overlay.casualties.length||activationStart&&!movement&&overlay.actor)?await encode(frame,'confirmed',{}):null;
+      // highlight, shooting animation or casualty even if a target is removed.
+      const beforeAction=frame&&(overlay.casualties.length||overlay.actor&&!movement&&(activationStart||overlay.shots?.length))?await encode(frame,'confirmed',{}):null;
       const withBefore=points=>beforeAction?.photo?{...overlay,...points,beforePhoto:beforeAction.photo}:points;
       const controller=new AbortController(),abort=()=>controller.abort();
       signal.addEventListener('abort',abort,{once:true});
