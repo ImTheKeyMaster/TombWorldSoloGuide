@@ -1,4 +1,9 @@
-# Tomb World Battle Guide v10.3.5
+# Tomb World Battle Guide v10.3.6
+
+## v10.3.6
+
+- Added staged wall and sarcophagus breach recap effects, including registered terrain targets, sparks, and destruction progress.
+- Recovered reliably matched multi-target damage from prior archives, labeled zero or unavailable damage explicitly, and retained the previously recorded footage.
 
 ## v10.3.5
 

@@ -119,3 +119,34 @@ for(const [side,actor,target,direction] of [['player',{x:.2,y:.4},{x:.8,y:.4},1]
 }
 assert.deepEqual(timeline([prior,{...shot,actionId:'fight'}],.5,.5).slides.slice(1).map(s=>s.phase),['activation',undefined]);
 console.log('Four-stage shooting animation, exact damage, red arrow direction and melee isolation passed');
+
+
+// Older multi-target archives retained the ordered summaries, not individual
+// shot metadata. Recover only matched values, including zero and Dealt syntax.
+const twoTargets=[{x:.6,y:.2},{x:.65,y:.25}];
+assert.deepEqual(recapShots({...shot,targets:twoTargets,summary:'Warrior 1 · 6 damage / Warrior 2 · 0 damage'}).map(s=>s.damage),[6,0]);
+assert.deepEqual(recapShots({...shot,targets:twoTargets,summary:'Warrior 1 · Dealt 5 · Suffered 0 / Warrior 2 · No damage'}).map(s=>s.damage),[5,0]);
+assert.deepEqual(recapShots({...shot,targets:twoTargets,summary:'Warrior 1 4 damage, Warrior 2 2 damage',shots:[{target:twoTargets[0],damage:null},{target:twoTargets[1],damage:8}]}).map(s=>s.damage),[4,8]);
+assert.deepEqual(recapShots({...shot,targets:twoTargets,summary:'Warrior 1 · 4 damage / Warrior 2 · Skipped'}).map(s=>s.damage),[4,null]);
+assert.deepEqual(shootingDetails([{targetId:'b',damageDealt:4},{targetId:'c',before:7,after:7}],'n:').map(s=>s.damage),[4,0]);
+assert.ok(trace({...shotStages[3],shots:[{target:twoTargets[0],damage:null}]}).labels.includes('DAMAGE NOT RECORDED'));
+assert.ok(trace({...shotStages[3],shots:twoTargets.map((target,i)=>({target,damage:i+2}))}).labels.includes('−3'));
+const wall={...shot,actionId:'breach',actionName:'Breach',photo:'opened.jpg',beforePhoto:'closed.jpg',breach:{kind:'wall',target:{x:.4,y:.4}}};
+const wallStages=timeline([prior,wall],.5,.5).slides.slice(1);
+assert.deepEqual(wallStages.map(s=>[s.phase,s.duration,s.photo]),[
+  ['activation',.75,'closed.jpg'],['breach-target',.5,'closed.jpg'],['breach-impact',.75,'closed.jpg'],['breach-result',.75,'opened.jpg']]);
+assert.ok(trace(wallStages[1]).rings.some(r=>r[3]==='#ffdf72'),'wall target marked amber');
+assert.ok(trace(wallStages[2]).rings.some(r=>r[3]==='#ffae52'),'blast shockwave drawn');
+assert.ok(trace(wallStages[3]).labels.includes('WALL BREACHED'));
+assert.ok(trace(wallStages[3]).rings.some(r=>r[3]==='#77f4aa'));
+const sarc={...wall,actionName:'Breach Sarcophagus',breach:{kind:'sarcophagus',before:14,after:20,target:{x:.5,y:.3,r:.05}}};
+const sarcStages=timeline([prior,sarc],.5,.5).slides.slice(1);
+assert.ok(trace(sarcStages[3]).labels.includes('+6 DP · 20/20'));
+assert.ok(trace(sarcStages[3]).labels.includes('DESTROYED'));
+const legacyBreach=timeline([prior,{...wall,breach:undefined,beforePhoto:undefined}],.5,.5).slides.slice(1);
+assert.equal(legacyBreach[1].photo,'prior.jpg');
+assert.equal(legacyBreach[1].breach.target,undefined);
+assert.ok(trace(legacyBreach[1]).labels.some(t=>t.includes('LOCATION NOT RECORDED')));
+assert.equal(timeline([prior,{...wall,status:'unaligned'}],.5,.5).slides.at(-1).photo,'closed.jpg');
+assert.equal(timeline([prior,{...wall,actionId:'molecular-breach'}],.5,.5).slides.at(-1).phase,undefined);
+console.log('Legacy multi-target damage, unknown damage and wall/sarcophagus breach animations passed');
