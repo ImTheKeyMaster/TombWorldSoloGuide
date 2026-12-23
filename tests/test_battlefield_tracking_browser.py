@@ -1013,6 +1013,23 @@ with sync_playwright() as p:
     high.get_by_text('Assess Battlefield',exact=True).click()
     high.get_by_text('Resolve Shoot',exact=True).click()
     assert high.evaluate("accepted.target==='p:b'")
+    # Recap photos preserve the source crop rather than the 1500-pixel
+    # tracking detail or the old 1280-pixel archive cap. Both pre-action
+    # and newly captured photos use 98% JPEG without changing registration.
+    assert high.evaluate("""async()=>{
+        const original=HTMLCanvasElement.prototype.toBlob,qualities=[];
+        HTMLCanvasElement.prototype.toBlob=function(cb,type,quality){
+            if(type==='image/jpeg')qualities.push(quality);
+            return original.call(this,cb,type,quality);
+        };
+        try{
+            const shot=await TombWorldReconTracking.prepareRecapCapture({token:reconConfig.token,actorKey:'n:a',targetKeys:['p:b'],activationStart:true})(new AbortController().signal);
+            const [before,after]=await Promise.all([createImageBitmap(shot.beforePhoto),createImageBitmap(shot.photo)]);
+            const ok=shot.status==='captured'&&before.width>1500&&before.width<=1800&&before.width===after.width&&before.height===after.height&&qualities.length===2&&qualities.every(q=>q===.98);
+            before.close();after.close();return ok;
+        }finally{HTMLCanvasElement.prototype.toBlob=original;}
+    }""")
+
     high.evaluate("TombWorldReconTracking.open(document.querySelector('#host'),reconConfig)")
     high.get_by_text('Resolve Shoot',exact=True).wait_for()
     assert high.evaluate("document.querySelector('canvas').width===1500&&document.querySelector('canvas').height===1100")
