@@ -169,3 +169,50 @@ const recoveredRender=trace(recovered),blast=recoveredRender.rings.find(r=>r[3]=
 assert.ok(blast&&actorRing&&Math.hypot(blast[0]-actorRing[0],blast[1]-actorRing[1])>50,'recovered blast is centered on the objective, not the attacker');
 assert.ok(recoveredRender.labels.some(t=>t.includes('OBJECTIVE POSITION ESTIMATED')));
 console.log('White elimination label, sarcophagus damage wording and correct/missing impact centre passed');
+
+// A legacy shot can have no recorded casualties, even when the target was
+// removed from the immediately following registered photograph.
+(async()=>{
+  const {recoverLegacyEliminations,removalEvidence}=require('../battle-recap');
+  const target={x:.5,y:.42,r:.034};
+  const photo=(background,models=[],exposure=0)=>{
+    const width=600,height=440,data=new Uint8ClampedArray(width*height*4);
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const model=models.find(m=>Math.hypot(x-m.x*width,y-m.y*height)<m.r*width);
+      const shade=(model?.shade??background)+(x%11+y%7-8)+exposure;
+      const i=(y*width+x)*4;
+      data[i]=data[i+1]=data[i+2]=shade;data[i+3]=255;
+    }
+    return {width,height,data};
+  };
+  const alive=photo(170,[{...target,shade:55}]),empty=photo(170),
+    movedModel=photo(170,[{...target,x:target.x+.065,shade:55}]);
+  const legacyShot={actionId:'shoot',side:'player',actorName:'Marksman',actor:{x:.5,y:.84},targets:[target],
+    summary:'Canoptek Tomb Crawler · 11 damage',status:'captured',photo:'after',casualties:[]};
+  const before={actionId:'reposition',status:'confirmed',photo:'before'};
+  const resolve=async(after,changes={},extra=[])=>recoverLegacyEliminations([...extra,before,{...legacyShot,...changes}],async key=>key==='before'?alive:key==='after'?after:null);
+  const recovered=await resolve(empty),original=[before,legacyShot];
+  const slides=timeline(recovered,.5,.5).slides;
+  assert.deepEqual(slides.slice(-6).map(s=>s.phase),['activation','target-lock','fire','impact','incapacitated','aftermath']);
+  assert.ok(trace(slides.find(s=>s.phase==='impact')).labelColors.some(([t,c])=>t==='Eliminated'&&c==='#e8f7ef'));
+  assert.ok(!trace(slides.find(s=>s.phase==='impact')).labels.includes('−11'));
+  assert.equal(slides.at(-1).frame.photo,'after');
+  assert.equal(original[1].casualties.length,0,'recovery must not overwrite source archive');
+  assert.ok(removalEvidence(alive,movedModel,target).shifted);
+  for(const [after,changes] of [[alive,{}],[movedModel,{}],[photo(170,[{...target,shade:55}],12),{}],
+    [empty,{status:'unaligned'}],[empty,{status:'last-known'}],[empty,{summary:'No damage'}],
+    [empty,{shots:[{target,damage:11,eliminated:false}]}]]){
+    const frames=await resolve(after,changes);
+    assert.ok(!frames.at(-1).eliminationInferred,'do not infer a casualty from stationary, moved, stale, no-damage or explicitly surviving targets');
+  }
+  // A light miniature on a dark floor needs a matching earlier background.
+  const light=photo(55,[{...target,shade:180}]),dark=photo(55);
+  const darkArchive=[{...setup,photo:'empty',status:'confirmed'},before,legacyShot];
+  const darkRecovered=await recoverLegacyEliminations(darkArchive,async key=>key==='before'?light:dark);
+  assert.equal(darkRecovered.at(-1).shots[0].eliminated,true);
+  assert.equal((await recoverLegacyEliminations([before,legacyShot],async key=>key==='before'?light:dark)).at(-1).eliminationInferred,undefined);
+  assert.deepEqual(shootingDetails([{targetId:'x',before:12,after:1,damage:11}],'n:'),[{key:'n:x',damage:11,weapon:'',eliminated:false}]);
+  const explicit=timeline([before,{...legacyShot,shots:[{target,damage:11,eliminated:true}]}],.5,.5);
+  assert.ok(explicit.slides.some(s=>s.phase==='incapacitated'),'explicit outcome must restore skull without casualty array');
+  console.log('Legacy photo removal, stationary and nudged targets, exposure, confirmed outcomes and skull stages passed');
+})().catch(error=>{console.error(error);process.exitCode=1;});

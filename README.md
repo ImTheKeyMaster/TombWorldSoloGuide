@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v10.3.7
+# Tomb World Battle Guide v10.3.8
+
+## v10.3.8
+
+- Recover legacy shooting casualties from registered before/after photographs when explicit outcomes are missing. Show white Eliminated, skull and aftermath stages; retain explicit survival/elimination outcomes in future recordings.
 
 ## v10.3.7
 

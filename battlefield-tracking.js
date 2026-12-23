@@ -2729,7 +2729,7 @@ function trackingUI(){
       breach={kind:breachDetails.kind,before:breachDetails.before,after:breachDetails.after,target:registered};
     }
     const overlay={actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
-      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(eliminated?{eliminated:true}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
+      ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(typeof eliminated==='boolean'?{eliminated}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
       const detail=detailFor(source),ratio=Math.min(1,1280/Math.max(detail.width,detail.height));
