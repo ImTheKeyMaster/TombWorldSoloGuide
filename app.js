@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.5';
+  const APP_VERSION = '11.0.6';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -95,6 +95,7 @@ document.addEventListener('touchend',function(e){
   const app = $('#app');
   const appHeader = $('.app-header');
   const gameMenuBtn = $('#gameMenuBtn');
+  const settingsBtn = $('#settingsBtn');
   const narrationSpeakerBtn=$('#narrationSpeakerBtn');
   const supportsInAppVolumeControl=()=>window.TombWorldAudioCapabilities?.supportsInAppVolumeControl()!==false;
   let pendingBoardSetupMissionIntro=null;
@@ -3022,6 +3023,7 @@ document.addEventListener('touchend',function(e){
     lastRenderedStepKey = currentStepKey;
 
     gameMenuBtn.hidden = !['setup','game'].includes(state.screen);
+    settingsBtn.hidden = state.screen!=='home';
     if(state.screen==='home') renderHome();
     else if(state.screen==='help') renderHowItWorks();
     else if(state.screen==='setup') renderSetup();
@@ -12191,9 +12193,10 @@ function showPlayerActivation(){
   }
   function showGameMenu(){
     const inGame=state.screen==='game';
-    showModal('Game Menu',`<p>Open a reference screen without changing the guided play sequence, or begin a completely new game.</p>
+    const homeSettings=state.screen==='home';
+    const content=`${homeSettings?'':'<p>Open a reference screen without changing the guided play sequence, or begin a completely new game.</p>'}
       <div class="game-menu-grid">
-        <button class="btn primary" data-game-view="play">Return to Guided Play</button>
+        ${homeSettings?'':`<button class="btn primary" data-game-view="play">Return to Guided Play</button>
         ${inGame?`${deadlyEncountersActive()?'<button class="btn secondary" id="menuDeadlyEncounters">Deadly Encounters</button>':''}
         <button class="btn secondary" data-game-view="mission">Mission & Map</button>
         <button class="btn secondary" data-game-view="roster">${escapeHtml(opponentSingularLabel())} Roster</button>
@@ -12201,7 +12204,7 @@ function showPlayerActivation(){
         <button class="btn secondary" data-game-view="journal">Battle Journal</button>`:''}
         ${canOpenHelp()?'<button class="btn secondary" id="menuHelp" type="button">Help</button>':''}
         <button class="btn secondary" id="menuAbout" type="button">About</button>
-        <button class="btn secondary" id="menuRecoverRecap" type="button">Recover Last Battle Recap</button>
+        <button class="btn secondary" id="menuRecoverRecap" type="button">Recover Last Battle Recap</button>`}
         <div class="ambient-toggle-row">
           <span id="narrationLabel">Narration</span>
           <button class="ambient-toggle" id="narrationToggle" type="button" role="switch" aria-labelledby="narrationLabel" aria-checked="${TombWorldNarration.isPreferenceEnabled()}">
@@ -12220,7 +12223,7 @@ function showPlayerActivation(){
             <span class="ambient-toggle-state">${TombWorldDiceSfx.isPreferenceEnabled()?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
           </button>
         </div>
-        ${!isPvpMode()?`<div class="ambient-toggle-row">
+        ${homeSettings||!isPvpMode()?`<div class="ambient-toggle-row">
           <span id="cameraEnabledLabel">Battlefield Camera</span>
           <button class="ambient-toggle" id="cameraEnabledToggle" type="button" role="switch" aria-labelledby="cameraEnabledLabel" aria-checked="${cameraEnabled}">
             <span class="ambient-toggle-state">${cameraEnabled?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
@@ -12235,18 +12238,20 @@ function showPlayerActivation(){
           </div>
         </div>`:''}
       </div>
-      <div class="game-menu-session">
+      ${homeSettings?'<button class="btn primary big-action" data-close>Done</button>':`<div class="game-menu-session">
         <button class="btn ghost" id="menuExportSave">Export Save</button>
         <button class="btn ghost" id="menuImportSave">Import Save</button>
         <button class="btn danger" id="menuNewGame">Start New Game</button>
-      </div>`);
+      </div>`}`;
+    if(homeSettings)showModal('Settings',content);
+    else showModal('Game Menu',content);
     $$('[data-game-view]',modal).forEach(button=>button.onclick=()=>{
       if(inGame){state.tab=button.dataset.gameView;save();}
       closeModal();
       render();
     });
     if(inGame&&deadlyEncountersActive())$('#menuDeadlyEncounters').onclick=showDeadlyEncountersPanel;
-    if(canOpenHelp())$('#menuHelp').onclick=openHelpFromGameMenu;
+    if(!homeSettings&&canOpenHelp())$('#menuHelp').onclick=openHelpFromGameMenu;
     $('#narrationToggle').onclick=()=>{
       TombWorldNarration.setPreferenceEnabled(!TombWorldNarration.isPreferenceEnabled());
       syncNarrationControls();
@@ -12274,7 +12279,14 @@ function showPlayerActivation(){
       syncNarrationControls();
     };
     const cameraToggle=$('#cameraEnabledToggle');
-    if(cameraToggle)cameraToggle.onclick=()=>confirmNewGame({nextCameraSetting:!cameraEnabled});
+    if(cameraToggle)cameraToggle.onclick=()=>{
+      if(inGame){confirmNewGame({nextCameraSetting:!cameraEnabled});return;}
+      setCameraEnabled(!cameraEnabled);
+      cameraToggle.setAttribute('aria-checked',String(cameraEnabled));
+      cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
+      const setupCamera=$('#setupCameraEnabled');
+      if(setupCamera)setupCamera.checked=cameraEnabled;
+    };
     const gameVolume=$('#gameVolume');
     if(gameVolume)gameVolume.oninput=event=>{
       const percentage=Number(event.currentTarget.value);
@@ -12291,11 +12303,13 @@ function showPlayerActivation(){
       if(!TombWorldNarration.isMasterEnabled())void setGameAudioEnabled(true);
       else syncNarrationControls();
     };
-    $('#menuAbout').onclick=showAbout;
-    $('#menuRecoverRecap').onclick=showRecoveredBattleRecap;
-    $('#menuExportSave').onclick=exportSave;
-    $('#menuImportSave').onclick=()=>importInput.click();
-    $('#menuNewGame').onclick=confirmNewGame;
+    if(!homeSettings){
+      $('#menuAbout').onclick=showAbout;
+      $('#menuRecoverRecap').onclick=showRecoveredBattleRecap;
+      $('#menuExportSave').onclick=exportSave;
+      $('#menuImportSave').onclick=()=>importInput.click();
+      $('#menuNewGame').onclick=confirmNewGame;
+    }
   }
 
   function showAbout(){
@@ -12429,6 +12443,7 @@ function showPlayerActivation(){
     const versionBadge=$('.version');
     if(versionBadge) versionBadge.textContent=`v${APP_VERSION}`;
     gameMenuBtn.onclick=showGameMenu;
+    settingsBtn.onclick=showGameMenu;
     syncNarrationControls();
     void TombWorldNarration.init();
   }

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.5
+# Tomb World Battle Guide v11.0.6
+
+## v11.0.6
+
+- Add a Settings gear to Enter the Tomb, reusing the Game Menu camera and audio preferences. At home or during setup, changing the camera preference does not start another game or remove recorded recap photos; during gameplay, the confirmation remains required. Volume is shown only on supported platforms.
 
 ## v11.0.5
 
