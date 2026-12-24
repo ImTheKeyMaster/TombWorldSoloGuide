@@ -15,17 +15,18 @@ def source(start, end):
 class NewGameNarrationCleanupTests(unittest.TestCase):
     def test_every_actual_new_game_uses_centralized_cleanup(self):
         start_new_game = source("function startNewGameSetup(){", "function confirmNewGame")
-        confirm_new_game = source("function confirmNewGame(){", "function exportSave")
+        confirm_new_game = source("function confirmNewGame(", "function exportSave")
 
         self.assertEqual(1, start_new_game.count("TombWorldNarration.stop();"))
         self.assertEqual(1, start_new_game.count("clearPendingBoardSetupMissionIntro();"))
         self.assertNotIn("TombWorldNarration.stop", confirm_new_game)
         self.assertIn("$('#newGameBtn').onclick=async()=>", APP)
         self.assertIn("if(archived?.length||archiveApi?.storageLimited())confirmNewGame();else startNewGameSetup();", APP)
-        self.assertIn("$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();}", confirm_new_game)
+        self.assertIn("$('#confirmNewGame').onclick=()=>{", confirm_new_game)
+        self.assertEqual(1, confirm_new_game.count("startNewGameSetup();"))
 
     def test_opening_and_canceling_confirmation_do_not_stop_narration(self):
-        confirm_new_game = source("function confirmNewGame(){", "function exportSave")
+        confirm_new_game = source("function confirmNewGame(", "function exportSave")
         script = f"""
 let modalHtml='';
 let started=0;

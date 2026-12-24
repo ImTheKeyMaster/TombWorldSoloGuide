@@ -37,6 +37,8 @@ hook=r"""
     setCamera:setCameraEnabled,
     toast:showToast,
     newGame:startNewGameSetup,
+    saveGame:save,
+    fullGameState:()=>JSON.stringify(state),
     options:(mode='solo')=>{closeModal();state.gameMode=mode;state.screen='setup';state.setupStep=activeSetupSteps().indexOf('options');render();},
     cameraEnabled:()=>reconTrackingEnabled(),
     prepareMovement:(auto=false)=>{
@@ -244,9 +246,43 @@ try:
         assert page.evaluate("__reconFixture.cameraEnabled()")
         page.locator("#gameMenuBtn").click()
         assert toggle.get_attribute("aria-checked")=="true"
+        # Camera changes must leave the preference, game and recap untouched
+        # until confirmed. Cancel returns to the original switch.
+        page.evaluate("""async()=>{
+          __reconFixture.saveGame();
+          const c=document.createElement('canvas');c.width=30;c.height=22;
+          const photo=await new Promise(r=>c.toBlob(r,'image/jpeg'));
+          TombWorldRecap.record('camera-confirmation',{id:'setup',actionId:'setup'},async()=>({status:'confirmed',photo}));
+          await TombWorldRecap.settle();
+        }""")
+        before=page.evaluate("__reconFixture.fullGameState()")
+        saved=page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")
         toggle.click()
-        assert toggle.get_attribute("aria-checked")=="false"
+        assert page.locator("#modalTitle").inner_text()=="Start New Game?"
+        dialog=page.locator("#modal")
+        assert "Turning the Battlefield Camera off will start a new game." in dialog.inner_text()
+        assert "recap photos will also be deleted" in dialog.inner_text()
+        cancel=dialog.get_by_role("button",name="Cancel",exact=True)
+        confirm=dialog.get_by_role("button",name="Start New Game",exact=True)
+        assert cancel.is_visible() and confirm.is_visible()
+        assert page.evaluate("""()=>{const dialog=document.querySelector('#modal').getBoundingClientRect();return dialog.left>=0&&dialog.right<=innerWidth&&dialog.top>=0&&dialog.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth}""")
+        assert page.evaluate("localStorage.getItem('tombWorldSolo.cameraEnabled.v1')")=="true"
+        cancel.click()
+        assert page.locator("#modalTitle").inner_text()=="Game Menu"
+        assert toggle.get_attribute("aria-checked")=="true"
+        assert page.evaluate("__reconFixture.fullGameState()")==before
+        assert page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")==saved
+        assert page.evaluate("async()=> (await TombWorldRecap.listArchives()).some(a=>a.id==='camera-confirmation'&&a.photos===1)")
+        toggle.click()
         page.keyboard.press("Escape")
+        assert page.locator("#modalTitle").inner_text()=="Game Menu"
+        assert toggle.get_attribute("aria-checked")=="true"
+        toggle.click()
+        confirm.click()
+        assert not dialog.is_visible()
+        assert page.evaluate("localStorage.getItem('tombWorldSolo.cameraEnabled.v1')")=="false"
+        assert page.evaluate("__reconFixture.state()")=={"phase":"setup","turn":0,"players":0,"npos":0}
+        assert page.evaluate("async()=> (await TombWorldRecap.listArchives()).length===0")
         page.reload(wait_until="domcontentloaded")
         page.wait_for_function("window.__reconFixture?.ready()")
         page.evaluate("__reconFixture.prepare()")
@@ -260,9 +296,20 @@ try:
         page.keyboard.press("Escape")
         page.locator("#gameMenuBtn").click()
         assert toggle.get_attribute("aria-checked")=="false"
+        before=page.evaluate("__reconFixture.fullGameState()")
         toggle.click()
-        assert toggle.get_attribute("aria-checked")=="true"
-        page.keyboard.press("Escape")
+        assert "Turning the Battlefield Camera on will start a new game." in dialog.inner_text()
+        cancel.click()
+        assert toggle.get_attribute("aria-checked")=="false"
+        assert page.evaluate("__reconFixture.fullGameState()")==before
+        assert page.evaluate("localStorage.getItem('tombWorldSolo.cameraEnabled.v1')")=="false"
+        toggle.click()
+        confirm.click()
+        assert page.evaluate("localStorage.getItem('tombWorldSolo.cameraEnabled.v1')")=="true"
+        assert page.evaluate("__reconFixture.state()")=={"phase":"setup","turn":0,"players":0,"npos":0}
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("window.__reconFixture?.ready()")
+        page.evaluate("__reconFixture.prepare()")
         # Exercise the real launch, not a mocked showReconTracking.
         assert page.locator("#startTpWithoutRecon").count()==0
         page.locator("#startTp").click()
@@ -285,9 +332,9 @@ try:
         connection.get_by_role("button",name="Game Menu",exact=True).click()
         assert page.locator("#modalTitle").inner_text()=="Game Menu"
         toggle.click()
-        assert not page.evaluate("__reconFixture.cameraEnabled()")
-        assert page.locator("#retryReconSetup").count()==0
-        toggle.click()
+        cancel.click()
+        assert toggle.get_attribute("aria-checked")=="true"
+        assert page.evaluate("__reconFixture.cameraEnabled()")
         page.keyboard.press("Escape")
         assert page.evaluate("__reconFixture.state()")==before
         # The completed deployment batch must open an identification-only scan.

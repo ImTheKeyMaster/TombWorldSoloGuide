@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.4';
+  const APP_VERSION = '11.0.5';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -12274,12 +12274,7 @@ function showPlayerActivation(){
       syncNarrationControls();
     };
     const cameraToggle=$('#cameraEnabledToggle');
-    if(cameraToggle)cameraToggle.onclick=()=>{
-      setCameraEnabled(!cameraEnabled);
-      cameraToggle.setAttribute('aria-checked',String(cameraEnabled));
-      cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
-      render();
-    };
+    if(cameraToggle)cameraToggle.onclick=()=>confirmNewGame({nextCameraSetting:!cameraEnabled});
     const gameVolume=$('#gameVolume');
     if(gameVolume)gameVolume.oninput=event=>{
       const percentage=Number(event.currentTarget.value);
@@ -12355,7 +12350,20 @@ function showPlayerActivation(){
     updateGameBackground();
     render();
   }
-  function confirmNewGame(){showModal('Start New Game?',`<p>This will replace the current mission, roster, Threat, Turning Point, and Journal. Any locally recorded battle recap photos will also be deleted. Download the video first if you want to keep it.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`);$('#confirmNewGame').onclick=()=>{closeModal();startNewGameSetup();};}
+  function confirmNewGame({nextCameraSetting=null}={}){
+    const cameraChange=typeof nextCameraSetting==='boolean';
+    let confirmed=false;
+    const warning=cameraChange?`<p>Turning the Battlefield Camera ${nextCameraSetting?'on':'off'} will start a new game.</p>`:'';
+    showModal('Start New Game?',`${warning}<p>This will replace the current mission, roster, Threat, Turning Point, and Journal. Any locally recorded battle recap photos will also be deleted. Download the video first if you want to keep it.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn danger" id="confirmNewGame">Start New Game</button></div>`,cameraChange?()=>{
+      if(!confirmed)showGameMenu();
+    }:undefined);
+    $('#confirmNewGame').onclick=()=>{
+      confirmed=true;
+      closeModal();
+      if(cameraChange)setCameraEnabled(nextCameraSetting);
+      startNewGameSetup();
+    };
+  }
   function exportSave(){
     if(objectiveEngine){
       const pendingDiceResults=state.missionRuntime?.pendingDiceResults;
