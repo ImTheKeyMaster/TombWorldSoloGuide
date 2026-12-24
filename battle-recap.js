@@ -2,7 +2,7 @@
 (function(global){
   'use strict';
   const DB='tomb-world-battle-recap', STORE='frames', AUDIO='Assets/Audio/Narration/';
-  const ACTION_SECONDS=2, MOVE_STAGE_SECONDS=.75, LOCK_SECONDS=.5;
+  const ACTION_SECONDS=2, INTRO_SECONDS=2, MOVE_STAGE_SECONDS=.75, LOCK_SECONDS=.5;
   const arrivalEvent=f=>['reinforcements','npo-arrivals'].includes(f?.actionId);
   const LAYOUT_WIDTH=1200,LAYOUT_HEIGHT=800,VIDEO_WIDTH=1920,VIDEO_HEIGHT=1280,VIDEO_BITRATE=8000000;
   const aligned=f=>Boolean(f?.photo&&(!f.status||['confirmed','captured'].includes(f.status)));
@@ -224,16 +224,32 @@
       }
       previous=frame;
     }
-    // Narration starts with the opening shot and can continue over the actions.
-    // For unusually short battles hold the opening until both sequences can fit.
+    // Narration starts on the fixed two-second title card, then continues over
+    // deployment and actions. Only the deployment shot may extend if necessary.
     const actionDuration=slides.reduce((sum,s)=>sum+s.duration,0);
-    slides[0].duration+=Math.max(0,introSeconds-actionDuration);
-    let time=0;
+    slides[0].duration+=Math.max(0,introSeconds-INTRO_SECONDS-actionDuration);
+    let time=INTRO_SECONDS;
     for(const slide of slides){slide.start=time;time+=slide.duration;slide.end=time;}
-    return {slides,endStart:time,total:time+Math.max(3,endSeconds+.5)};
+    return {slides,introDuration:INTRO_SECONDS,endStart:time,total:time+Math.max(3,endSeconds+.5)};
+  }
+  // Save the calendar date at capture time so a later export in another time
+  // zone does not move the date to the previous or following day.
+  function localDateKey(date){
+    return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+  }
+  function battleDate(frames){
+    const first=frames.find(f=>f.actionId==='setup')||frames[0];
+    const format={month:'long',day:'numeric',year:'numeric'};
+    if(/^\d{4}-\d{2}-\d{2}$/.test(first?.recordedDate||'')){
+      const date=new Date(first.recordedDate+'T00:00:00Z');
+      if(!Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===first.recordedDate)return date.toLocaleDateString('en-US',{...format,timeZone:'UTC'});
+    }
+    // Legacy archives used an epoch-millisecond timestamp multiplied by 1000.
+    const timestamp=Math.floor(Number(first?.order)/1000),date=new Date(timestamp);
+    return timestamp>=Date.UTC(2000,0,1)&&!Number.isNaN(date.getTime())?date.toLocaleDateString('en-US',format):'Date unavailable';
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint,removalEvidence,recoverLegacyEliminations};
+  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint,paintIntro,battleDate,localDateKey,removalEvidence,recoverLegacyEliminations};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -261,7 +277,8 @@
   function record(battleId,event,capture){
     if(!battleId||!event?.id)return;
     const epoch=generation,signal=abortCapture.signal,key=battleId+':'+event.id;
-    const entry={...event,key,battleId,order:Date.now()*1000+(serial++%1000)};
+    const now=new Date();
+    const entry={...event,key,battleId,order:now.getTime()*1000+(serial++%1000),recordedDate:localDateKey(now)};
     // Capture is started at the commit, not when the recap is played back.
     // Previous requests are serialized to prevent competing camera reads.
     pending++;
@@ -334,6 +351,24 @@
     ctx.fillStyle=color;ctx.textAlign='left';ctx.textBaseline='top';
     let s=String(text||'');while(s.length>1&&ctx.measureText(s).width>w)s=s.slice(0,-2)+'…';
     ctx.fillText(s,x,y);
+  }
+  function paintIntro(ctx,im,missionName,date){
+    const W=LAYOUT_WIDTH,H=LAYOUT_HEIGHT;
+    ctx.save();ctx.scale(ctx.canvas.width/W,ctx.canvas.height/H);
+    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+    ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+    const area=fit(im,0,0,W,H);ctx.drawImage(im,area.x,area.y,area.w,area.h);
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+    ctx.strokeStyle='#000';ctx.fillStyle='#d6ad65';ctx.lineWidth=5;
+    const text=(value,y,size)=>{
+      const line=String(value||'');
+      ctx.font='700 '+size+'px Georgia, "Times New Roman", serif';
+      while(ctx.measureText(line).width>W-100&&size>16)ctx.font='700 '+(--size)+'px Georgia, "Times New Roman", serif';
+      ctx.strokeText(line,W/2,y,W-100);ctx.fillText(line,W/2,y,W-100);
+    };
+    text(missionName,704,32);
+    text(date,746,26);
+    ctx.restore();
   }
   function paint(ctx,slide,im,options,progress=0){
     const W=LAYOUT_WIDTH,H=LAYOUT_HEIGHT;
@@ -577,10 +612,8 @@
     label(ctx,slide.title?'TOMB WORLD · BATTLE RECAP':'TURNING POINT '+(f?.turn||'?'),24,16,W-48,21,'#77f4aa',true);
     label(ctx,slide.title?options.missionName:arrivalEvent(f)?(f.actionName||'Reinforcements Arrived'):(f?.actorName||'')+' · '+(f?.actionName||''),24,H-88,W-48,32,'#f1fff7',true);
     const detail=slide.title?(f?.actionId==='setup'?'Mission deployment':'First recorded battlefield photo'):(f?.summary||'')+(slide.breach&&!slide.breach.target?'  ·  BREACH LOCATION NOT RECORDED':slide.breach?.recovered?'  ·  OBJECTIVE POSITION ESTIMATED':'')+(f?.eliminationInferred&&['impact','incapacitated'].includes(slide.phase)?'  ·  REMOVAL DETECTED IN PHOTO':'')+(Number.isFinite(f?.apBefore)?'  ·  '+f.apBefore+' → '+f.apRemaining+' AP':'');
-    label(ctx,detail,24,H-47,W-48,20,'#b9d0c4');
-    const phaseLabel={reinforcements:f?.actionId==='reinforcements'?'REINFORCEMENTS':'NPO ARRIVALS',activation:'ACTIVATION','target-lock':'TARGET ACQUIRED',fire:'FIRE',impact:'IMPACT','breach-target':'BREACH TARGET','breach-impact':'BREACH','breach-result':'BREACH COMPLETE',origin:'BEFORE MOVE',route:'MOVEMENT',arrival:slide.missingBefore?'ARRIVAL · NO BEFORE PHOTO':'ARRIVAL',incapacitated:'INCAPACITATED',aftermath:'AFTER ACTION'}[slide.phase];
-    if(phaseLabel)label(ctx,phaseLabel+(slide.approximate?' · PRIOR PHOTO':''),Math.round(W*.55),16,W*.45-24,19,slide.phase==='reinforcements'?'#f1fff7':'#77f4aa',true);
-    if(!phaseLabel&&!slide.photo&&(f?.status==='last-known'||f?.status==='unaligned'||f?.status==='unavailable'))label(ctx,f.status==='last-known'?'LAST CONFIRMED PHOTO':f.status==='unaligned'?'UNALIGNED CAMERA PHOTO':'CAMERA PHOTO UNAVAILABLE',Math.round(W*.65),16,W*.35-24,17,'#ffd37f',true);
+    const photoWarning=!slide.photo&&({ 'last-known':'Last confirmed photo',unaligned:'Unaligned camera photo',unavailable:'Camera photo unavailable' }[f?.status]);
+    label(ctx,detail+(photoWarning?' · '+photoWarning:''),24,H-47,W-48,20,'#b9d0c4');
     ctx.restore();
   }
   function recorderOptions(){
@@ -604,8 +637,8 @@
       try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}
       check(signal);
       onProgress({phase:'Preparing photographs and narration',fraction:0});
-      const [frames,manifest,ambient,endImage]=await Promise.all([
-        load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),image('Assets/Images/'+options.outcome+'.png')
+      const [frames,manifest,ambient,endImage,introImage]=await Promise.all([
+        load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),image('Assets/Images/'+options.outcome+'.png'),image('Assets/Images/recap-intro.jpg')
       ]);
       if(!frames.length)throw Error('No recorded battle actions are available.');
       const entries=Object.values(manifest.entries||{});
@@ -657,7 +690,8 @@
         return cachedImage;
       };
       let currentImage=await getImage(plan.slides[0]),nextImage=getImage(plan.slides[1]);
-      paint(context,plan.slides[0],currentImage,options);
+      const date=battleDate(frames),drawIntro=()=>paintIntro(context,introImage,options.missionName,date);
+      drawIntro();
       const dest=audio.createMediaStreamDestination();
       const voice=audio.createGain();voice.gain.value=1;voice.connect(dest);
       const bed=audio.createGain();bed.connect(dest);
@@ -710,13 +744,14 @@
         }
         plannedElapsed+=duration;
       };
+      await hold(drawIntro,plan.introDuration,-1,start);
       for(let index=0;index<plan.slides.length;index++){
         if(index){
           currentImage=await nextImage;verify();
           nextImage=getImage(plan.slides[index+1]);
         }
         const slide=plan.slides[index];
-        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,index===0?start:0,['target-lock','fire','impact','breach-impact','breach-result'].includes(slide.phase));
+        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,0,['target-lock','fire','impact','breach-impact','breach-result'].includes(slide.phase));
       }
       verify();
       const drawOutcome=()=>{
