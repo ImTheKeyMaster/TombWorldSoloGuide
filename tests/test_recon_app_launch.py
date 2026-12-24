@@ -205,7 +205,55 @@ try:
         page.on("pageerror",lambda error:errors.append(str(error)))
         page.goto(f"http://127.0.0.1:{server.server_port}/index.html",wait_until="domcontentloaded")
         page.wait_for_function("window.__reconFixture?.ready()")
+        # The welcome screen exposes device preferences without starting a game.
+        settings=page.get_by_role("button",name="Settings",exact=True)
+        dialog=page.locator("#modal")
+        toggle=page.locator("#cameraEnabledToggle")
+        assert settings.is_visible() and not page.locator("#gameMenuBtn").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        settings.click()
+        assert page.locator("#modalTitle").inner_text()=="Settings"
+        assert dialog.get_by_role("button",name="Done",exact=True).is_visible()
+        assert dialog.get_by_role("button",name="Start New Game",exact=True).count()==0
+        for label in ("Narration","Ambient Noise","Dice Roll","Battlefield Camera"):
+            assert dialog.get_by_role("switch",name=label,exact=True).is_visible()
+        assert page.locator("#gameVolume").is_visible()
+        assert page.evaluate("""()=>{const d=document.querySelector('#modal').getBoundingClientRect();return d.left>=0&&d.right<=innerWidth&&d.top>=0&&d.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth}""")
+        assert toggle.get_attribute("aria-checked")=="false"
+        initial_audio={}
+        for id in ("narrationToggle","ambientNoiseToggle","diceRollToggle"):
+            control=page.locator("#"+id)
+            initial_audio[id]=control.get_attribute("aria-checked")
+            control.click()
+            assert control.get_attribute("aria-checked")!=initial_audio[id]
+        toggle.click()
+        assert page.locator("#modalTitle").inner_text()=="Settings"
+        assert toggle.get_attribute("aria-checked")=="true"
+        assert page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')") is None
+        dialog.get_by_role("button",name="Done",exact=True).click()
+        assert not dialog.is_visible()
+        assert page.get_by_role("heading",name="Enter the Tomb").is_visible()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("window.__reconFixture?.ready()")
+        settings.click()
+        assert toggle.get_attribute("aria-checked")=="true"
+        for id,original in initial_audio.items():
+            control=page.locator("#"+id)
+            assert control.get_attribute("aria-checked")!=original
+            control.click()
+            assert control.get_attribute("aria-checked")==original
+        toggle.click()
+        assert toggle.get_attribute("aria-checked")=="false"
+        page.keyboard.press("Escape")
+        assert not dialog.is_visible()
+        # Apple mobile browsers keep their hardware volume controls.
+        page.evaluate("Object.defineProperty(navigator,'userAgent',{configurable:true,value:'iPhone Mobile Safari'})")
+        settings.click()
+        assert page.locator("#gameVolume").count()==0
+        dialog.get_by_role("button",name="Done",exact=True).click()
+        page.evaluate("delete navigator.userAgent")
         page.evaluate("__reconFixture.prepare()")
+        assert not settings.is_visible() and page.locator("#gameMenuBtn").is_visible()
         bases=page.evaluate("__reconFixture.npoBases()")
         assert all(isinstance(v,(int,float)) and v>0 for v in bases.values()),bases
         for id,size in [('geomancer',50),('canoptek-macrocyte-accelerator',28),('canoptek-macrocyte-reanimator',28)]:
@@ -235,6 +283,17 @@ try:
         assert not page.evaluate("__reconFixture.cameraEnabled()")
         page.evaluate("__reconFixture.options()")
         assert checkbox.is_checked()
+        # Game Menu camera settings during setup also change in place.
+        page.locator("#gameMenuBtn").click()
+        assert not settings.is_visible()
+        before=page.evaluate("__reconFixture.fullGameState()")
+        toggle.click()
+        assert page.locator("#modalTitle").inner_text()=="Game Menu"
+        assert not checkbox.is_checked()
+        toggle.click()
+        assert checkbox.is_checked()
+        assert page.evaluate("__reconFixture.fullGameState()")==before
+        page.keyboard.press("Escape")
         # New games must not reset the independent camera preference.
         page.evaluate("__reconFixture.newGame()")
         page.evaluate("__reconFixture.prepare()")
@@ -564,6 +623,18 @@ try:
         assert '1 recorded action · 2 photographs' in page.locator('#recapStatus').inner_text()
         assert page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")==raw_save
         page.locator('#closeRecapVideo').click()
+        # A camera setting change on the home screen must not erase either
+        # the existing saved game data or its recorded recap.
+        settings.click()
+        assert page.locator("#modalTitle").inner_text()=="Settings"
+        original_camera=toggle.get_attribute("aria-checked")
+        toggle.click()
+        assert toggle.get_attribute("aria-checked")!=original_camera
+        assert page.evaluate("localStorage.getItem('tombWorldBattleGuide.v1')")==raw_save
+        assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
+        toggle.click()
+        assert toggle.get_attribute("aria-checked")==original_camera
+        dialog.get_by_role("button",name="Done",exact=True).click()
         # An old archive with no usable save still allows explicit metadata.
         page.evaluate("localStorage.removeItem('tombWorldBattleGuide.v1')")
         page.reload()

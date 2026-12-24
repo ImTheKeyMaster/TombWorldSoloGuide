@@ -347,6 +347,10 @@ html[data-ui="tomb"] .npo-target-priority-details ol li{margin:3px 0}
 /* v1.3.4: guided-flow navigation */
 .header-actions{display:flex;align-items:center;gap:10px}
 .narration-speaker-btn{display:grid;place-items:center;flex:0 0 auto;width:40px;height:40px;padding:8px;border:1px solid var(--line);border-radius:11px;background:#0a1812;color:var(--green);cursor:pointer}.narration-speaker-btn:hover,.narration-speaker-btn:focus-visible{border-color:var(--green);outline-color:var(--green)}.narration-speaker-btn.is-muted{color:var(--muted)}.narration-speaker-btn svg{width:24px;height:24px}.narration-speaker-btn .narration-icon-enabled{fill:currentColor}.narration-speaker-btn svg path+path{fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}.narration-speaker-btn svg[hidden]{display:none}
+.settings-btn{display:grid;place-items:center;flex:0 0 auto;width:40px;height:40px;padding:8px;border:1px solid var(--line);border-radius:11px;background:#0a1812;color:var(--muted);cursor:pointer;touch-action:manipulation}
+.settings-btn:hover,.settings-btn:focus-visible{border-color:var(--green);color:var(--green);outline-color:var(--green)}
+.settings-btn svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.settings-btn[hidden]{display:none}
 .operative-status-toggle{display:grid;place-items:center;width:38px;height:38px;padding:7px;border:1px solid var(--line);border-radius:11px;background:#0a1812;color:var(--muted);cursor:pointer}
 .operative-status-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8}
 .operative-status-toggle[aria-pressed="false"]{border-color:var(--line);background:transparent;color:var(--line);opacity:1;box-shadow:none}
