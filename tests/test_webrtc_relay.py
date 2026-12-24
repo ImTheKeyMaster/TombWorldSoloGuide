@@ -360,7 +360,7 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
             relay.unseal(cipher, 'OFFER', 'different', peer, box)
         with self.assertRaises(Exception):
             relay.unseal(relay.identity('a'*32)[1], 'OFFER', 'sender', peer, box)
-        for url in ('https://192.168.1.10:8080/', 'http://u:p@192.168.1.10:8080/', 'http://192.168.1.10:80/'):
+        for url in ('https://192.168.1.10:8080/', 'http://u:p@192.168.1.10:8080/', 'http://192.168.1.10:0/'):
             with self.assertRaises(ValueError):
                 relay.target(url)
         for hostname in ('', '-bad', 'bad-', 'bad.name', 'bad name', 'a'*64, None):
@@ -368,6 +368,8 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                 relay.normalize_hostname(hostname)
         self.assertEqual(relay.normalize_hostname(' JR-Mini-PC '), 'JR-Mini-PC')
         self.assertEqual(relay.target('192.168.1.10').query, 'action=snapshot&n=21')
+        self.assertEqual(relay.target('http://192.168.1.10:80/jpeg').port, 80)
+        self.assertEqual(relay.target('http://192.168.1.10:8888/mjpeg').port, 8888)
         with self.assertRaises(ValueError):
             relay.resolve('127.0.0.1')
 

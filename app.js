@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.6';
+  const APP_VERSION = '11.0.7';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {

@@ -1,6 +1,6 @@
 # Windows WebRTC camera relay (experimental)
 
-**Recommended for Windows:** [Tomb World Camera Relay desktop app](desktop/README.md) provides a self-contained installer, tray interface, camera settings, pairing controls and uninstall. The command-window package below remains available for rollback.
+**Recommended for Windows:** [Tomb World Camera Relay desktop app](desktop/README.md) provides a self-contained installer, USB/Windows camera selection, configurable network feeds, camera preview, tray interface, pairing controls and uninstall. The command-window package below remains available for network-camera rollback.
 
 Use the original Tomb World Solo HTTPS PWA and its existing saved games. The PC
 and phone must be on the same trusted home network, and both need internet
@@ -12,7 +12,7 @@ router port forwarding or dedicated computer are needed.
 1. Extract the Windows relay ZIP. Run **INSTALL.cmd**. It installs Python 3.12
    if needed and creates an isolated environment for the relay in
    `%LOCALAPPDATA%\TombWorldWebRTC`. Internet access is needed to install.
-2. Confirm the friendly PC relay name (default **JR-Mini-PC**), then enter your camera's LAN IP (or full HTTP JPEG snapshot URL, port 8080).
+2. Confirm the friendly PC relay name (default **JR-Mini-PC**), then enter your camera's LAN IP (or full private HTTP JPEG snapshot or MJPEG URL with the actual port and path).
    A private-IP default is offered. Optionally enter the camera's MAC address
    as shown by your router; this permits rediscovery after DHCP changes within
    the configured address's /24 network. A resolvable hostname also works.
@@ -73,8 +73,8 @@ through the public broker. The broker is an external dependency with no
 availability guarantee. If it is unavailable, pairing/reconnection cannot
 complete. It may see your public IP and online status, but not the JPEGs.
 
-Each image request retrieves the latest JPEG only from the locally configured
-camera, with no redirects and a size cap. No video decoding, continuous camera
+Each image request retrieves one JPEG only from the locally configured
+network camera, with no redirects and a size cap. The desktop relay can instead capture and encode one Windows USB camera frame. No continuous camera
 polling, local HTTP server or image persistence is performed. Connections idle
 out after 45 seconds; the next Recon capture reconnects automatically; only the lightweight signaling connection remains active.
 Camera IP rediscovery is a best-effort MAC lookup and bounded /24 ping sweep,

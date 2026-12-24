@@ -133,4 +133,4 @@ jobs:
             echo "Release $tag already exists; not replacing a previously released installer."
             exit 0
           fi
-          gh release create "$tag" "$installer" "$installer.sha256" --target "${GITHUB_SHA}" --title "Tomb World Camera Relay $version" --notes "Native Windows x64 tray application, self-contained installer and uninstaller. Preserves existing camera settings and pairing. The PWA and on-demand WebRTC protocol are unchanged. Unsigned installer; verify the SHA-256 checksum."
+          gh release create "$tag" "$installer" "$installer.sha256" --target "${GITHUB_SHA}" --title "Tomb World Camera Relay $version" --notes "Native Windows x64 tray application with USB camera selection, resolution settings, preview, and configurable private-network JPEG/MJPEG feeds. Preserves existing camera settings and pairing. The PWA and on-demand WebRTC protocol are unchanged. Unsigned installer; verify the SHA-256 checksum."

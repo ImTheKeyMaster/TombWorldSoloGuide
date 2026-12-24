@@ -1,18 +1,23 @@
 """Desktop configuration, lifecycle, and idle regression tests (no physical camera)."""
 import asyncio
 import json
+import io
+import email.message
 import queue
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch, MagicMock
+from PIL import Image
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/webrtc-relay/desktop"), str(ROOT / "tools/webrtc-relay")]
 import controller
 import relay
+import usb_camera
 
 CODE = "0123456789abcdef0123456789abcdef"
 
@@ -39,6 +44,69 @@ class DesktopTests(unittest.TestCase):
                 controller.load_config(directory)
             self.assertEqual(path.read_text(), "{badjson")
             self.assertRegex(controller.new_config()["code"], r"^[0-9a-f]{32}$")
+
+    def test_usb_settings_and_selection(self):
+        original = controller.new_config()
+        with tempfile.TemporaryDirectory() as directory:
+            usb = controller.save_config({**original, "source":"usb", "device":"USB Document Camera", "resolution":"1920x1080"}, directory)
+            self.assertEqual(controller.load_config(directory), usb)
+            self.assertEqual(usb["code"], original["code"])
+            self.assertEqual(usb["url"], original["url"])
+            self.assertIsInstance(controller.make_camera(usb), usb_camera.USBCamera)
+            for bad in ({"device":""}, {"resolution":"99x99"}, {"device":"camera:audio=mic"}):
+                with self.assertRaises(ValueError):
+                    controller.save_config({**usb, **bad}, directory)
+                self.assertEqual(controller.load_config(directory), usb)
+            self.assertIsInstance(controller.make_camera({**usb,"source":"network"}), relay.Camera)
+        logs=[(32,'dshow', '"Webcam" (video)\n'), (32,'dshow','"Mic" (audio)\n'),
+              (32,'dshow','DirectShow video devices\n'), (32,'dshow','"Document camera"\n'),
+              (32,'dshow','DirectShow audio devices\n'), (32,'dshow','"Mic 2"\n')]
+        self.assertEqual(usb_camera.parse_devices(logs), ['Webcam', 'Document camera'])
+
+    def test_usb_on_demand_encodes_and_releases_camera(self):
+        import av
+        frame=MagicMock()
+        frame.to_image.return_value=Image.new('RGB', (32,24), 'green')
+        source=MagicMock()
+        source.__enter__.return_value=source
+        source.decode.return_value=iter([frame])
+        camera=usb_camera.USBCamera('My USB camera','1920x1080')
+        with patch.object(av,'open',return_value=source) as open_camera:
+            open_camera.assert_not_called()
+            jpeg=camera.snapshot()
+            with Image.open(io.BytesIO(jpeg)) as image:
+                self.assertEqual(image.size,(32,24))
+                self.assertEqual(image.format,'JPEG')
+            self.assertEqual(open_camera.call_args.args,('video=My USB camera',))
+            self.assertEqual(open_camera.call_args.kwargs['options']['video_size'],'1920x1080')
+            source.__exit__.assert_called_once()
+        with patch.object(av,'open',side_effect=av.FFmpegError(1,'test failure')):
+            with self.assertRaisesRegex(RuntimeError,'Cannot capture'):
+                camera.snapshot()
+        self.assertFalse(usb_camera.CAPTURE_LOCK.locked())
+
+    def test_network_camera_jpeg_and_mjpeg_on_custom_ports(self):
+        class Response(io.BytesIO):
+            def __init__(self,data,content_type):
+                super().__init__(data)
+                self.headers=email.message.Message()
+                self.headers['Content-Type']=content_type
+        jpeg=b'\xff\xd8example-frame\xff\xd9'
+        for port, data, mime in [(80,jpeg,'image/jpeg'), (8888,b'--frame\r\nContent-Type: image/jpeg\r\n\r\n'+jpeg+b'\r\n--frame', 'multipart/x-mixed-replace; boundary=frame')]:
+            camera=relay.Camera(f'http://192.168.1.40:{port}/feed')
+            with patch.object(camera.opener,'open',return_value=Response(data,mime)) as open_feed, patch.object(relay,'resolve',return_value='192.168.1.40') as resolve:
+                self.assertEqual(camera.snapshot(),jpeg)
+                self.assertEqual(open_feed.call_args.args[0].full_url,f'http://192.168.1.40:{port}/feed')
+                resolve.assert_called_once_with('192.168.1.40',port)
+        for data,mime in [(b'not jpeg','text/html'), (b'\xff\xd8broken','multipart/x-mixed-replace')]:
+            camera=relay.Camera('http://192.168.1.40:80/feed')
+            with patch.object(camera.opener,'open',return_value=Response(data,mime)):
+                with self.assertRaises(ValueError):
+                    camera.read('192.168.1.40')
+        # A redirected or public target must never be fetched.
+        with self.assertRaises(ValueError):
+            relay.Camera('http://192.168.1.40/feed').read('8.8.8.8')
+        self.assertEqual(relay.target('192.168.1.40').port,8080)
 
     def test_controller_starts_and_stops_without_polling_camera(self):
         events = queue.Queue()

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.6
+# Tomb World Battle Guide v11.0.7
+
+## v11.0.7
+
+- Support additional camera hardware through Windows Camera Relay 1.1.0: USB/Windows video devices, configurable capture resolution and HTTP JPEG/MJPEG feeds on private networks with custom ports. Add a still preview to the relay camera test; use the Guide’s existing Live Preview for positioning. Existing iZiggi settings and pairing remain valid. Physical compatibility depends on the camera and Windows driver.
 
 ## v11.0.6
 

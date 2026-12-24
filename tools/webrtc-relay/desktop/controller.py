@@ -10,8 +10,9 @@ import threading
 from pathlib import Path
 
 import relay
+import usb_camera
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PRODUCT = "Tomb World Camera Relay"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TombWorldWebRTC"
 
@@ -22,7 +23,13 @@ def validated_config(config):
     result["hostname"] = relay.normalize_hostname(result.get("hostname", relay.DEFAULT_HOSTNAME))
     result["url"] = str(result["url"]).strip()
     result["mac"] = str(result.get("mac", "")).strip()
-    relay.Camera(result["url"], result["mac"])
+    mode = result.get("source", "network")
+    if mode == "usb":
+        result["device"], result["resolution"] = usb_camera.validate(result.get("device", ""), result.get("resolution", "Auto"))
+    elif mode == "network":
+        relay.Camera(result["url"], result["mac"])
+    else:
+        raise ValueError("Unknown camera source.")
     relay.identity(result["code"])
     return result
 
@@ -84,6 +91,12 @@ class InstanceLock:
             self.handle = None
 
 
+def make_camera(config, network_factory=relay.Camera):
+    if config.get("source", "network") == "usb":
+        return usb_camera.USBCamera(config["device"], config["resolution"])
+    return network_factory(config["url"], config["mac"])
+
+
 class RelayController:
     """One asyncio worker; no frame polling, subprocess or timer while paused."""
     def __init__(self, emit, factory=relay.Relay, camera_factory=relay.Camera):
@@ -123,7 +136,7 @@ class RelayController:
             self.emit("stopped", "Paused")
 
     async def _run(self, config):
-        worker = self.factory(config["code"], self.camera_factory(config["url"], config["mac"]),
+        worker = self.factory(config["code"], make_camera(config, self.camera_factory),
                               hostname=config["hostname"])
         loop = asyncio.get_running_loop()
         task = asyncio.create_task(worker.run())
@@ -151,4 +164,4 @@ class RelayController:
 
 def test_camera(config):
     config = validated_config(config)
-    return len(relay.Camera(config["url"], config["mac"]).snapshot())
+    return make_camera(config).snapshot()
