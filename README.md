@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.4
+# Tomb World Battle Guide v11.0.5
+
+## v11.0.5
+
+- Confirm Game Menu Battlefield Camera changes before starting a new game and deleting local recap photos. Cancel retains the current game and camera preference. The setup options checkbox remains adjustable during new-game setup.
 
 ## v11.0.4
 
