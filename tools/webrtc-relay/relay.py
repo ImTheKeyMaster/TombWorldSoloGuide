@@ -88,12 +88,12 @@ def target(value):
     if '://' not in value:
         value = f'http://{value}:8080/?action=snapshot&n=21'
     u = urllib.parse.urlsplit(value)
-    if u.scheme != 'http' or not u.hostname or u.username or u.password or u.fragment or u.port != 8080:
-        raise ValueError('Enter a camera IP/hostname or HTTP snapshot URL on port 8080, without credentials.')
+    if u.scheme != 'http' or not u.hostname or u.username or u.password or u.fragment or ':' in u.hostname or u.port == 0:
+        raise ValueError('Enter a private camera IP/hostname or full HTTP JPEG/MJPEG URL without credentials.')
     return u
 
-def resolve(host):
-    ips = {r[4][0] for r in socket.getaddrinfo(host, 8080, socket.AF_INET, socket.SOCK_STREAM)}
+def resolve(host, port=8080):
+    ips = {r[4][0] for r in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)}
     if len(ips) != 1 or not all(private(ip) for ip in ips):
         raise ValueError('Camera must resolve to one private IPv4 address.')
     return ips.pop()
@@ -114,6 +114,26 @@ def ping(ip):
     except (OSError, subprocess.TimeoutExpired):
         pass
 
+def stream_jpeg(response):
+    """Read one complete JPEG from an HTTP MJPEG response, never buffer video."""
+    deadline = time.monotonic() + 3
+    data = bytearray()
+    start = -1
+    end_scan = 0
+    while len(data) < MAX_FRAME and time.monotonic() < deadline:
+        chunk = response.read1(min(65536, MAX_FRAME - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if start < 0:
+            start = data.find(b'\xff\xd8', end_scan)
+        if start >= 0:
+            end = data.find(b'\xff\xd9', max(start + 2, end_scan))
+            if end >= 0:
+                return bytes(data[start:end + 2])
+        end_scan = max(0, len(data) - 1)
+    raise ValueError('No complete JPEG found in camera stream.')
+
 class Camera:
     def __init__(self, url, mac=''):
         self.url = target(url)
@@ -129,11 +149,15 @@ class Camera:
             raise ValueError('Camera address must be private.')
         u = self.url
         # Pin the resolved address, never follow redirects or accept client-supplied URLs.
-        url = urllib.parse.urlunsplit(('http', f'{ip}:8080', u.path or '/', u.query, ''))
+        url = urllib.parse.urlunsplit(('http', f'{ip}:{u.port or 80}', u.path or '/', u.query, ''))
         with self.opener.open(urllib.request.Request(url, headers={'Cache-Control': 'no-cache'}), timeout=3) as response:
-            if response.headers.get_content_type() != 'image/jpeg':
-                raise ValueError('Camera did not return image/jpeg. Check snapshot URL.')
-            data = response.read(MAX_FRAME + 1)
+            content_type = response.headers.get_content_type()
+            if content_type in ('image/jpeg', 'image/jpg'):
+                data = response.read(MAX_FRAME + 1)
+            elif content_type == 'multipart/x-mixed-replace':
+                data = stream_jpeg(response)
+            else:
+                raise ValueError('Camera did not return JPEG or MJPEG. Check feed URL.')
         if len(data) > MAX_FRAME or not data.startswith(b'\xff\xd8') or not data.endswith(b'\xff\xd9'):
             raise ValueError('Incomplete or oversized camera JPEG.')
         if self.mac and sys.platform == 'win32' and neighbors().get(ip) != self.mac:
@@ -143,7 +167,7 @@ class Camera:
 
     def snapshot(self):
         try:
-            configured = resolve(self.url.hostname)
+            configured = resolve(self.url.hostname, self.url.port or 80)
         except (OSError, ValueError):
             configured = None
         seen = set()

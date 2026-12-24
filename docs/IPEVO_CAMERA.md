@@ -1,4 +1,4 @@
-# Experimental overhead camera
+# Overhead camera setup
 
 The wireless iZiggi-HD exposes Live-View through its web interface, normally
 `http://10.10.10.1` when connected to its own Wi-Fi. The CDVW-011P snapshot URL was confirmed on physical hardware in Safari:
@@ -6,6 +6,8 @@ The wireless iZiggi-HD exposes Live-View through its web interface, normally
 refreshing it in Safari retrieves a fresh snapshot.
 
 ## Windows WebRTC relay (recommended for the hosted iPhone PWA)
+
+The Windows relay supports the iZiggi and other private HTTP JPEG/MJPEG network cameras, plus DirectShow-compatible Windows USB webcams and document cameras through the desktop installer. See the [desktop camera selection instructions](../tools/webrtc-relay/desktop/README.md).
 
 The Windows relay retrieves a JPEG only when requested and delivers it through
 an encrypted WebRTC data channel to the original hosted PWA. Setup only needs

@@ -6,6 +6,7 @@ import base64
 import collections
 import ctypes
 import hashlib
+import io
 import json
 import os
 import queue
@@ -22,6 +23,7 @@ from pathlib import Path
 from PIL import Image, ImageTk
 import pystray
 import relay
+import usb_camera
 from controller import (DATA_DIR, PRODUCT, VERSION, InstanceLock, RelayController,
                         load_config, new_config, save_config, validated_config, test_camera)
 
@@ -116,6 +118,7 @@ class RelayWindow:
         self.exiting = False
         self.uninstall_after = None
         self.test_active = False
+        self.scan_active = False
         self.firewall_active = False
         self.frames = 0
         self.visible = True
@@ -130,8 +133,8 @@ class RelayWindow:
         self.draft = self.config or new_config()
         self.root.title(PRODUCT)
         self.root.configure(bg=BG)
-        self.root.minsize(590, 650)
-        self.root.geometry("660x700")
+        self.root.minsize(590, 680)
+        self.root.geometry("660x760")
         self.root.protocol("WM_DELETE_WINDOW", self.hide if tray else self.quit)
         self.root.iconbitmap(str(ASSETS / "relay.ico"))
         self.icon_image = ImageTk.PhotoImage(Image.open(ASSETS / "relay.png").resize((54,54)))
@@ -156,7 +159,7 @@ class RelayWindow:
                 self.start()
         else:
             self.set_status("Setup required")
-            self.status_detail.set("Enter your camera address, then save settings.")
+            self.status_detail.set("Select a camera source, then save settings.")
         if minimized and self.config and not self.load_error and tray:
             self.hide()
 
@@ -194,7 +197,7 @@ class RelayWindow:
         title_box = ttk.Frame(header)
         title_box.pack(side="left",fill="x",expand=True)
         ttk.Label(title_box,text="Tomb World Camera Relay",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(title_box,text="Wireless battlefield camera",style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(title_box,text="Battlefield camera connection",style="Muted.TLabel").pack(anchor="w")
         ttk.Label(header,text=f"v{VERSION}",style="Muted.TLabel").pack(side="right",anchor="n",pady=5)
 
         status = ttk.Frame(root,style="Panel.TFrame",padding=(14,12))
@@ -217,9 +220,32 @@ class RelayWindow:
         self.url=tk.StringVar(value=self.draft["url"])
         self.mac=tk.StringVar(value=self.draft["mac"])
         self.code=tk.StringVar(value=self.draft["code"])
-        for i,(label,var) in enumerate((("Relay name",self.hostname),("Camera address",self.url),("Camera MAC (optional)",self.mac)),1):
-            ttk.Label(config,text=label,style="Panel.TLabel").grid(row=i,column=0,sticky="w",padx=(0,10),pady=3)
-            ttk.Entry(config,textvariable=var).grid(row=i,column=1,columnspan=2,sticky="ew",pady=3)
+        self.source=tk.StringVar(value="USB / Windows camera" if self.draft.get("source")=="usb" else "Network camera")
+        self.device=tk.StringVar(value=self.draft.get("device", ""))
+        self.resolution=tk.StringVar(value=self.draft.get("resolution", "1920x1080"))
+        ttk.Label(config,text="Relay name",style="Panel.TLabel").grid(row=1,column=0,sticky="w",padx=(0,10),pady=3)
+        ttk.Entry(config,textvariable=self.hostname).grid(row=1,column=1,columnspan=2,sticky="ew",pady=3)
+        ttk.Label(config,text="Camera source",style="Panel.TLabel").grid(row=2,column=0,sticky="w",padx=(0,10),pady=3)
+        source_picker=ttk.Combobox(config,textvariable=self.source,state="readonly",values=("Network camera", "USB / Windows camera"))
+        source_picker.grid(row=2,column=1,columnspan=2,sticky="ew",pady=3)
+        source_picker.bind("<<ComboboxSelected>>", lambda event: self.update_source())
+        self.network_fields=ttk.Frame(config,style="Panel.TFrame")
+        self.network_fields.grid(row=3,column=0,columnspan=3,sticky="ew")
+        self.network_fields.columnconfigure(1,weight=1)
+        for i,(label,var) in enumerate((("Camera address / URL",self.url),("Camera MAC (optional)",self.mac))):
+            ttk.Label(self.network_fields,text=label,style="Panel.TLabel").grid(row=i,column=0,sticky="w",padx=(0,10),pady=3)
+            ttk.Entry(self.network_fields,textvariable=var).grid(row=i,column=1,sticky="ew",pady=3)
+        self.usb_fields=ttk.Frame(config,style="Panel.TFrame")
+        self.usb_fields.grid(row=3,column=0,columnspan=3,sticky="ew")
+        self.usb_fields.columnconfigure(1,weight=1)
+        ttk.Label(self.usb_fields,text="Windows camera",style="Panel.TLabel").grid(row=0,column=0,sticky="w",padx=(0,10),pady=3)
+        self.device_picker=ttk.Combobox(self.usb_fields,textvariable=self.device)
+        self.device_picker.grid(row=0,column=1,sticky="ew",pady=3)
+        self.scan_button=ttk.Button(self.usb_fields,text="Find Cameras",command=self.scan_cameras)
+        self.scan_button.grid(row=0,column=2,padx=(6,0))
+        ttk.Label(self.usb_fields,text="Resolution",style="Panel.TLabel").grid(row=1,column=0,sticky="w",padx=(0,10),pady=3)
+        ttk.Combobox(self.usb_fields,textvariable=self.resolution,state="readonly",values=usb_camera.RESOLUTIONS).grid(row=1,column=1,columnspan=2,sticky="ew",pady=3)
+        self.update_source()
         ttk.Label(config,text="Pairing code",style="Panel.TLabel").grid(row=4,column=0,sticky="w",padx=(0,10),pady=(7,3))
         self.code_entry=ttk.Entry(config,textvariable=self.code,show="•",state="readonly")
         self.code_entry.grid(row=4,column=1,sticky="ew",pady=(7,3))
@@ -360,8 +386,20 @@ class RelayWindow:
                 elif kind=="test-result":
                     self.test_active=False
                     self.test_button.configure(state="normal")
-                    self.add_log(value)
-                    self.status_detail.set(value)
+                    message, jpeg = value
+                    self.add_log(message)
+                    self.status_detail.set(message)
+                    if jpeg and not self.exiting and self.visible:
+                        self.show_preview(jpeg)
+                elif kind=="devices":
+                    self.scan_active=False
+                    self.scan_button.configure(state="normal")
+                    devices, error = value
+                    self.device_picker.configure(values=devices)
+                    if devices and not self.device.get():
+                        self.device.set(devices[0])
+                    message = f"Found {len(devices)} Windows video cameras." if devices else "No Windows video cameras found. Connect a camera and try again."
+                    self.status_detail.set(error or message)
                 elif kind=="firewall-result":
                     self.firewall_active=False
                     self.add_log(value)
@@ -382,8 +420,48 @@ class RelayWindow:
         else:
             self.finish_quit()
 
+    def update_source(self):
+        usb = self.source.get() == "USB / Windows camera"
+        if usb:
+            self.network_fields.grid_remove()
+            self.usb_fields.grid()
+        else:
+            self.usb_fields.grid_remove()
+            self.network_fields.grid()
+
+    def scan_cameras(self):
+        if self.scan_active or self.load_error or self.exiting:
+            return
+        self.scan_active=True
+        self.scan_button.configure(state="disabled")
+        self.status_detail.set("Finding Windows video cameras…")
+        def run():
+            try:
+                self.emit("devices", (usb_camera.list_devices(), None))
+            except Exception as exc:
+                self.emit("devices", ([], str(exc)))
+        threading.Thread(target=run,name="camera-discovery",daemon=True).start()
+
     def fields(self):
-        return {**self.draft,"hostname":self.hostname.get(),"url":self.url.get(),"mac":self.mac.get()}
+        return {**self.draft,"hostname":self.hostname.get(),"url":self.url.get(),"mac":self.mac.get(),
+                "source":"usb" if self.source.get()=="USB / Windows camera" else "network",
+                "device":self.device.get(), "resolution":self.resolution.get()}
+
+    def show_preview(self, jpeg):
+        with Image.open(io.BytesIO(jpeg)) as image:
+            size = image.size
+            image.thumbnail((780, 550))
+            picture = ImageTk.PhotoImage(image.copy())
+        if getattr(self, "preview", None) and self.preview.winfo_exists():
+            self.preview.destroy()
+        self.preview = tk.Toplevel(self.root)
+        self.preview.title(f"Camera preview · {size[0]} × {size[1]}")
+        self.preview.configure(bg=BG)
+        label = ttk.Label(self.preview, image=picture)
+        label.image = picture
+        label.pack(padx=12,pady=12)
+        ttk.Button(self.preview,text="Refresh Preview",command=self.test).pack(side="left",padx=12,pady=(0,12))
+        ttk.Button(self.preview,text="Close",command=self.preview.destroy).pack(side="right",padx=12,pady=(0,12))
 
     def reveal(self):
         showing=not bool(self.code_entry.cget("show"))
@@ -491,9 +569,13 @@ class RelayWindow:
         self.status_detail.set("Testing camera snapshot…")
         def run():
             try:
-                self.emit("test-result",f"Camera test passed · {test_camera(config):,} JPEG bytes")
+                jpeg = test_camera(config)
+                with Image.open(io.BytesIO(jpeg)) as image:
+                    image.load()
+                    width, height = image.size
+                self.emit("test-result",(f"Camera test passed · {width} × {height}", jpeg))
             except Exception as exc:
-                self.emit("test-result",f"Camera test failed: {exc}")
+                self.emit("test-result",(f"Camera test failed: {exc}", None))
         threading.Thread(target=run,name="camera-test",daemon=True).start()
 
     def change_startup(self):
@@ -563,6 +645,8 @@ def create_mutex():
 def smoke_test(output):
     """Exercise the frozen GUI and config migration without a real camera or broker."""
     import tempfile
+    import av
+    assert "dshow" in av.formats_available, "Frozen installer lacks Windows camera capture support"
     with tempfile.TemporaryDirectory() as folder:
         folder=Path(folder)
         old={"url":"192.168.10.20","mac":"00:11:22:33:44:55","code":"0123456789abcdef0123456789abcdef"}
@@ -580,6 +664,19 @@ def smoke_test(output):
         saved=load_config(folder)
         assert saved["url"]=="192.168.10.21" and saved["code"]==old["code"]
         assert win.log_box.winfo_height()>0
+        # USB configuration must round-trip without opening hardware or changing the pairing.
+        win.source.set("USB / Windows camera")
+        win.update_source()
+        win.device.set("Test webcam")
+        win.resolution.set("1920x1080")
+        win.save()
+        saved=load_config(folder)
+        assert saved["source"]=="usb" and saved["device"]=="Test webcam" and saved["code"]==old["code"]
+        win.source.set("Network camera")
+        win.update_source()
+        win.save()
+        assert load_config(folder)["url"]=="192.168.10.21"
+        root.update_idletasks()
         win.quit()
     Path(output).write_text(json.dumps({"version":VERSION,"gui":"passed","migration":"passed"}),encoding="utf-8")
 
