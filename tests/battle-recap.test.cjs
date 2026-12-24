@@ -1,18 +1,35 @@
 const assert=require('node:assert/strict');
-const {timeline,sortFrames,ACTION_SECONDS}=require('../battle-recap');
+const {timeline,sortFrames,ACTION_SECONDS,battleDate,localDateKey,paintIntro}=require('../battle-recap');
 const setup={actionId:'setup',key:'initial',order:0};
 const actions=Array.from({length:180},(_,i)=>({actionId:i%2?'shoot':'move',key:'action-'+i,order:i+1}));
 const long=timeline([setup,...actions],24,19);
 assert.equal(long.slides.length,181);
 assert.ok(long.slides.slice(1).every(s=>s.duration===ACTION_SECONDS),'every AP action gets two seconds');
-assert.equal(long.endStart,362);
-assert.equal(long.total,381.5);
+assert.equal(long.endStart,364);
+assert.equal(long.total,383.5);
 assert.equal(long.slides[0].frame,setup);
 assert.equal(long.slides[180].frame,actions[179]);
 const short=timeline([setup,actions[0]],24,19);
 assert.equal(short.endStart,24,'never truncate intro narration');
 assert.equal(short.slides[1].duration,2);
 assert.equal(short.total,43.5);
+assert.equal(long.introDuration,2);
+assert.equal(short.introDuration,2,'intro card must never be lengthened to fit narration');
+assert.equal(short.slides[0].start,2);
+assert.equal(short.slides[0].duration,20,'hold deployment to fit the remaining narration');
+assert.equal(battleDate([{actionId:'setup',recordedDate:'2026-12-24',order:1},{recordedDate:'2026-12-25'}]),'December 24, 2026');
+assert.equal(battleDate([{order:new Date(2026,11,24,12).getTime()*1000}]),'December 24, 2026');
+assert.equal(battleDate([{recordedDate:'2026-02-30',order:1}]),'Date unavailable');
+assert.equal(localDateKey(new Date(2026,11,24,23,59)),'2026-12-24');
+const introCalls=[];
+const introArt={width:1536,height:1024};
+const introCtx=new Proxy({canvas:{width:1920,height:1280},measureText(t){return {width:t.length*12};},strokeText(t,x,y){introCalls.push(['stroke',t,x,y,this.strokeStyle,this.lineWidth]);},fillText(t,x,y){introCalls.push(['fill',t,x,y,this.fillStyle]);}},{
+  get(obj,k){return k in obj?obj[k]:(...args)=>introCalls.push([k,...args]);}
+});
+paintIntro(introCtx,introArt,'Destroy Sarcophagus','December 24, 2026');
+assert.deepEqual(introCalls.find(c=>c[0]==='drawImage'),['drawImage',introArt,0,0,1200,800]);
+assert.deepEqual(introCalls.filter(c=>c[0]==='stroke'),[['stroke','Destroy Sarcophagus',600,704,'#000',5],['stroke','December 24, 2026',600,746,'#000',5]]);
+assert.deepEqual(introCalls.filter(c=>c[0]==='fill'),[['fill','Destroy Sarcophagus',600,704,'#d6ad65'],['fill','December 24, 2026',600,746,'#d6ad65']]);
 assert.deepEqual(sortFrames([actions[1],setup,actions[0]]),[setup,actions[0],actions[1]]);
 console.log('Battle recap timeline tests passed');
 
@@ -24,8 +41,8 @@ assert.deepEqual(legacy.slides.slice(1).map(s=>[s.phase,s.duration,s.photo,s.app
 ]);
 const exact=timeline([prior,{...moved,beforePhoto:'exact.jpg'}],.5,.5);
 assert.deepEqual(exact.slides.slice(1).map(s=>s.photo),['exact.jpg','exact.jpg','after.jpg']);
-assert.equal(exact.endStart,4.25);
-assert.equal(exact.total,7.25);
+assert.equal(exact.endStart,6.25);
+assert.equal(exact.total,9.25);
 assert.equal(timeline([{...prior,status:'unaligned'},moved],.5,.5).slides.length,2,'do not use unaligned prior frame');
 assert.equal(timeline([prior,{...moved,status:'last-known'}],.5,.5).slides.length,2,'do not present stale movement as confirmed');
 console.log('Exact and legacy three-stage movement timeline passed');
@@ -58,6 +75,8 @@ function trace(slide){
   return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons,labelColors};
 }
 const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
+assert.ok(stages.every(stage=>trace(stage).labels.every(t=>!/(PRIOR PHOTO|BEFORE MOVE|^MOVEMENT$|^ARRIVAL$)/.test(t))),'no upper-right phase labels');
+assert.ok(trace(stages[1]).labels.some(t=>t.startsWith('TURNING POINT')));
 // The HD renderer draws the original logical layout at a 1.6x transform,
 // so the photo, destination rings and captions preserve relative positions.
 const hdCalls=[];

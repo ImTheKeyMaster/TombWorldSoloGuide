@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.3
+# Tomb World Battle Guide v11.0.4
+
+## v11.0.4
+
+- Open each battle recap with a fixed two-second full-screen title card, with the mission name and original battle date in gold, black-outlined text. Narration starts with the card and continues over deployment and actions. Preserve the recorded local calendar date; recover dates from existing archive timestamps. Remove upper-right phase and camera status labels while retaining turning point, action captions, and battlefield overlays. Precache the new artwork for offline recaps.
 
 ## v11.0.3
 

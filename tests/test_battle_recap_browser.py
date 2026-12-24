@@ -97,11 +97,17 @@ try:
           document.querySelector('#start').onclick=async()=>{
           try{
           window.slideStarts={};let delayed=false;
+          window.introText=[];
+          const stroke=CanvasRenderingContext2D.prototype.strokeText;
+          CanvasRenderingContext2D.prototype.strokeText=function(t,x,y,...args){
+            if(x===600&&(y===704||y===746))window.introText.push({t,x,y,color:this.strokeStyle,width:this.lineWidth});
+            return stroke.call(this,t,x,y,...args);
+          };
           const result=await TombWorldRecap.createVideo('battle',{missionId:'fake',missionName:'Test Mission',outcome:'victory'},{onProgress:info=>{
             if(info.slideIndex!==undefined)window.slideStarts[info.slideIndex]??=info.slideStart;
             // Simulate an overloaded phone at the end of the setup slide.
             // The old absolute-clock loop skipped the next origin entirely.
-            if(info.slideIndex===0&&info.elapsed>1.6&&!delayed){
+            if(info.slideIndex===0&&info.elapsed-info.slideStart>1.6&&!delayed){
               delayed=true;const until=performance.now()+1500;while(performance.now()<until){}
             }
           }});
@@ -117,8 +123,13 @@ try:
         assert result['size']>10000 and result['duration']>=22 and result['width']==1920 and result['height']==1280,result
         assert page.evaluate('window.recapBitrate')==8_000_000
         starts=page.evaluate('window.slideStarts')
-        assert len(starts)==27,starts
-        assert starts['1']>=3.0,starts
+        assert len(starts)==28,starts
+        assert 1.97<=starts['0']-starts['-1']<=2.2,starts
+        assert starts['1']-starts['0']>=3.0,starts
+        date=page.evaluate("async()=>{const first=(await TombWorldRecap.load('battle'))[0];return new Date(first.recordedDate+'T00:00:00Z').toLocaleDateString('en-US',{dateStyle:'long',timeZone:'UTC'})}")
+        intro_text=page.evaluate('window.introText')
+        assert any(entry['t']=='Test Mission' and entry['y']==704 and entry['color']=='#000000' and entry['width']==5 for entry in intro_text),intro_text
+        assert any(entry['t']==date and entry['y']==746 for entry in intro_text),intro_text
         for i,minimum in enumerate([2,.75,.75,.75,.75,.75,.75,.75,.5,.75,.75,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,.75,.5,.75,.75,2]):
             assert starts[str(i+1)]-starts[str(i)]>=minimum-.03,starts
         # Inspect the encoded container when ffprobe is available (CI). This
@@ -149,9 +160,20 @@ try:
                     green=lambda r,g,b:g>180 and g>r+50 and g>b+30
                     purple=lambda r,g,b:r>110 and g<110 and b>130
                     frame_at=lambda i:pixels_at(starts[str(i)]+.33)
+                    title,preset=frame_at(-1),frame_at(0)
+                    # The title is the selected full-screen artwork, not a
+                    # labelled photograph. Check encoded pixels in its corner
+                    # and compare the open area of the deployment header.
+                    reference=subprocess.check_output(['ffmpeg','-v','error','-i',str(ROOT/'Assets/Images/recap-intro.jpg'),'-vf','scale=1920:1280','-frames:v','1','-f','rawvideo','-pix_fmt','rgb24','-threads','1','-'])
+                    width=result['width']
+                    for x,y in [(100,110),(600,170),(1100,300)]:
+                        offset=(round(y*1.6)*width+round(x*1.6))*3
+                        assert max(abs(a-b) for a,b in zip(title[offset:offset+3],reference[offset:offset+3]))<50
+                    assert not patch_has(preset,850,24,green,15)
                     before,route,arrival,skull,after=(frame_at(i) for i in (1,2,3,11,12))
                     assert patch_has(before,342,322,red) and patch_has(before,342,301,blue)
                     assert patch_has(route,342,322,red) and not patch_has(route,600,322,red)
+                    assert not any(patch_has(route,x,24,green,8) for x in range(660,1180,10)), 'No upper-right movement/prior photo label'
                     assert patch_has(route,600,301,yellow) and not patch_has(route,600,322,yellow)
                     assert patch_has(arrival,600,322,red) and patch_has(arrival,600,301,blue)
                     assert not patch_has(arrival,342,322,red) and not patch_has(arrival,342,301,yellow)
