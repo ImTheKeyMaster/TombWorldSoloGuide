@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.7';
+  const APP_VERSION = '11.0.8';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1160,7 +1160,7 @@ document.addEventListener('touchend',function(e){
   const initialState = () => ({
     version:APP_VERSION, saveVersion:currentSaveVersion(), gameMode:null, screen:'home', tab:'play', setupStep:0, missionId:null,
     backgroundSelection:null, recapId:null,
-    setupChecks:{}, restlessTombEnabled:false, deadlyEncountersEnabled:false, deadlyEncountersState:DeadlyEncounters.emptyState(), tombWorldVariant:'standard', roster:[], playerTeamId:'', playerTeamFile:'', playerRoster:[], playerDisplayNumbers:{}, playerRosterInitializedForTeamId:'', playerCount:0, playerReady:0, playerDeployed:false, turningPoint:0,
+    setupChecks:{}, restlessTombEnabled:false, difficulty:'normal', deadlyEncountersEnabled:false, deadlyEncountersState:DeadlyEncounters.emptyState(), tombWorldVariant:'standard', roster:[], playerTeamId:'', playerTeamFile:'', playerRoster:[], playerDisplayNumbers:{}, playerRosterInitializedForTeamId:'', playerCount:0, playerReady:0, playerDeployed:false, turningPoint:0,
     threat:0, initiative:'player', phase:'setup', nextSide:'player', tracker:0, activationFinishedForTurningPoint:{player:false,npo:false},
     activeNpoId:null, journal:[], lastActivation:null, newIds:[], completed:false,
     strategyStage:null, strategyData:null, strategyPipeline:null, missionReadyContext:{turningPoint:null,sarcophagusControllers:0}, activationNumber:0,totalActivationsThisTP:0, playerActivated:0, npoActivated:0,
@@ -1339,6 +1339,7 @@ document.addEventListener('touchend',function(e){
     if(!['play','mission','roster','player-roster','journal','help'].includes(merged.tab))merged.tab='play';
     merged.turningPoint=boundedInteger(raw.turningPoint,0,999);
     merged.threat=boundedInteger(raw.threat,0,15);
+    merged.difficulty=['hard','extreme'].includes(raw.difficulty)?raw.difficulty:'normal';
     merged.restlessTombEnabled=raw.restlessTombEnabled===true;
     merged.deadlyEncountersEnabled=raw.deadlyEncountersEnabled===true;
     merged.deadlyEncountersState=DeadlyEncounters.normalizeState(raw.deadlyEncountersState);
@@ -2347,16 +2348,51 @@ document.addEventListener('touchend',function(e){
     log(`Crownworld: ${npoName(crawler)} was replaced by Royal Warden and Lychguard (${weaponId==='warscythe'?'Warscythe':'Hyperphase sword'}). Set up the Lychguard within the Royal Warden's Control Range.`);
     return {replaced:true,npos:[warden,lychguard]};
   }
+  function difficultyEnabled(){return experimentalFeaturesEnabled()&&!isPvpMode();}
+  function battleDifficulty(){
+    return state.difficulty&&state.difficulty!=='normal'&&difficultyEnabled()?state.difficulty:'normal';
+  }
+  function difficultySummary(){
+    if(!difficultyEnabled())return '';
+    const level=battleDifficulty();
+    return `<p><strong>Difficulty</strong> · ${level[0].toUpperCase()+level.slice(1)}</p>`;
+  }
+  function difficultySelector(){
+    if(!difficultyEnabled())return '';
+    const level=battleDifficulty();
+    const description={
+      normal:'Roll 2D6 for each NPO type. Use the usual mission counts.',
+      hard:'Roll 3D6 for each NPO type and use the highest pair that fits your available models.',
+      extreme:'Hard rolls, plus one extra NPO at deployment and per reinforcement wave (maximum 10). Empty starts stay empty. Draw one extra event each turning point.'
+    };
+    return `<fieldset class="variant-selector field"><legend>Difficulty</legend>
+      <select id="battleDifficulty" aria-label="Battle difficulty" aria-describedby="difficultyHelp">
+        ${Object.keys(description).map(id=>`<option value="${id}" ${level===id?'selected':''}>${id[0].toUpperCase()+id.slice(1)}</option>`).join('')}
+      </select><p id="difficultyHelp">${description[level]}</p></fieldset>`;
+  }
   function rollNpo(){
     const rolls=[roll(6),roll(6)],total=rolls[0]+rolls[1],result=generationResult(total);
     return {...result,rolls,total,weaponId:generatedWeaponId(result)};
+  }
+  function rollAvailableNpo(canUse){
+    if(battleDifficulty()==='normal'){
+      const result=rollNpo();
+      return canUse(generationResult(result.total))?result:null;
+    }
+    // Prefer higher table totals, skipping pairs that require unavailable miniatures.
+    const dice=[roll(6),roll(6),roll(6)].sort((a,b)=>b-a);
+    for(const [i,j] of [[0,1],[0,2],[1,2]]){
+      const rolls=[dice[i],dice[j]],total=rolls[0]+rolls[1],result=generationResult(total);
+      if(canUse(result))return {...result,rolls,total,weaponId:generatedWeaponId(result)};
+    }
+    return null;
   }
   function availableGenerationResult(){
     const inventory=npoInventory(), available=npoGenerationTable.filter(row=>inventory[row.type]?.remaining>0&&!(row.weaponIds.length===1&&row.weaponIds[0]===ISOLATOR_LOADOUT&&state.roster.some(npo=>npo.type===TOMB_CRAWLER_TYPE&&npo.weaponId===ISOLATOR_LOADOUT)));
     if(!available.length)return null;
     for(let attempts=0;attempts<24;attempts++){
-      const result=rollNpo();
-      if(available.includes(npoGenerationTable.find(row=>row.min===result.min&&row.max===result.max)))return result;
+      const result=rollAvailableNpo(row=>available.includes(row));
+      if(result)return result;
     }
     const result=available[roll(available.length)-1];
     return {...result,rolls:[],total:null,weaponId:generatedWeaponId(result)};
@@ -2798,7 +2834,8 @@ document.addEventListener('touchend',function(e){
     const threat=context.threat??state.threat;
     const restlessTombEnabled=context.restlessTombEnabled??state.restlessTombEnabled;
     const normalCount=normalStrategyEventCount({turningPoint,grade:data.grade,suggestedInitiative:data.suggestedInitiative,threat});
-    return restlessTombEnabled&&turningPoint>=2?Math.max(normalCount,1):normalCount;
+    const count=restlessTombEnabled&&turningPoint>=2?Math.max(normalCount,1):normalCount;
+    return count+(battleDifficulty()==='extreme'?1:0);
   }
   function gradeGameplayDescription(grade,context={}){
     const config=gradeConfig(grade);
@@ -2813,16 +2850,21 @@ document.addEventListener('touchend',function(e){
       normalStrategyEventCount({turningPoint,grade:config.grade,suggestedInitiative:'npo',threat:config.minThreat}),
       normalStrategyEventCount({turningPoint,grade:config.grade,suggestedInitiative:'player',threat:config.maxThreat})
     );
+    const extra=battleDifficulty()==='extreme'?1:0;
+    const wave=config.reinforcements+extra;
     const reinforcementEffect={
       id:'npo-reinforcements',
       subject:'NPO reinforcements',
       automation:config.reinforcements?'guided':'informational',
       text:config.reinforcements
-        ? `The Guide will prompt you to place ${config.reinforcements} NPO reinforcement${config.reinforcements===1?'':'s'} during each Strategy Phase after Turning Point 1.`
+        ? `The Guide will prompt you to place ${wave} NPO reinforcement${wave===1?'':'s'} during each Strategy Phase after Turning Point 1.`
         : 'No NPO reinforcements will be added through the normal Grade rules.'
     };
     let eventText;
-    if(effectiveEvents===0)eventText='Grade 1 will not trigger any Tomb World events. Other enabled rules may still trigger them.';
+    if(extra)eventText=standardEvents<elevatedEvents
+      ? 'Resolve 2 events each turning point, or 3 with NPO initiative or maximum threat. This includes the extra Extreme event.'
+      : `Resolve ${effectiveEvents} event${effectiveEvents===1?'':'s'} each turning point after the first, including the extra Extreme event.`;
+    else if(effectiveEvents===0)eventText='Grade 1 will not trigger any Tomb World events. Other enabled rules may still trigger them.';
     else if(restlessTombEnabled&&effectiveEvents>normalEvents)eventText=`The Guide will prompt you to resolve at least ${effectiveEvents} Tomb World event${effectiveEvents===1?'':'s'} during each Strategy Phase after Turning Point 1 because Restless Tomb is enabled.`;
     else if(elevatedEvents>standardEvents)eventText=`The Guide will prompt you to resolve ${standardEvents} Tomb World event${standardEvents===1?'':'s'} during each Strategy Phase after Turning Point 1, or ${elevatedEvents} when NPOs have initiative or Threat reaches ${config.maxThreat}.`;
     else eventText=`The Guide will prompt you to resolve ${effectiveEvents} Tomb World event${effectiveEvents===1?'':'s'} during each Strategy Phase after Turning Point 1.`;
@@ -2870,8 +2912,10 @@ document.addEventListener('touchend',function(e){
 
   function startingNpoRoll(){
     const formula=missionSetup(), dice=formula==='2D3+3'?[rollD3(),rollD3()]:formula==='D3+6'?[rollD3()]:[];
-    const missionRoll=formula==='2D3+3'?dice[0]+dice[1]+3:formula==='D3+6'?dice[0]+6:0;
-    const calculation=formula==='2D3+3'?`${dice[0]} + ${dice[1]} + 3 = ${missionRoll}`:formula==='D3+6'?`${dice[0]} + 6 = ${missionRoll}`:'0';
+    const baseRoll=formula==='2D3+3'?dice[0]+dice[1]+3:formula==='D3+6'?dice[0]+6:0;
+    const bonus=baseRoll>0&&battleDifficulty()==='extreme'?1:0;
+    const missionRoll=baseRoll+bonus;
+    const calculation=bonus?`${baseRoll} + 1 (Extreme) = ${missionRoll}`:formula==='2D3+3'?`${dice[0]} + ${dice[1]} + 3 = ${missionRoll}`:formula==='D3+6'?`${dice[0]} + 6 = ${missionRoll}`:'0';
     return {dice,missionRoll,deploymentCount:Math.min(missionRoll,MAX_NPOS),availableNpos:MAX_NPOS,calculation,deployedNpoIds:[],reserveNpoIds:[],animationShown:false,navigationComplete:false};
   }
 
@@ -3429,7 +3473,7 @@ document.addEventListener('touchend',function(e){
       const cameraOption=isPvpMode()?'':`<label class="check-row camera-option"><input id="setupCameraEnabled" type="checkbox" ${cameraEnabled?'checked':''}><span><strong>Use Battlefield Camera</strong><small>Overhead camera tracking and automatic battle recap recording. Your preference is saved on this device.</small></span></label>`;
       const optionalRuleCount=Number(state.restlessTombEnabled)+Number(!isPvpMode()&&state.deadlyEncountersEnabled);
       const selectedCount=optionalRuleCount?`<span class="optional-rules-count">${optionalRuleCount} selected</span>`:'';
-      return `<h3>Choose optional game content</h3><p>Choose one variant for this battle. The starting Necron roster is generated after this step.</p><fieldset class="variant-selector"><legend>Tomb World Variant</legend><div class="variant-card-grid">${variantOptions}</div></fieldset><details class="other-optional-rules" ${optionalRulesExpanded?'open':''}><summary><span>Other Optional Rules${selectedCount}</span><span class="optional-rules-chevron" aria-hidden="true"></span></summary><div class="checklist optional-rules"><label class="check-row restless-tomb-option"><input id="restlessTombEnabled" type="checkbox" aria-label="Enable Restless Tomb official expansion" ${state.restlessTombEnabled?'checked':''}><span><strong>Restless Tomb</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Beginning with Turning Point 2, resolve at least one Tomb World event during each Strategy Phase, regardless of Threat Grade. Turning Point 1 is unaffected, and standard event rules may require additional events at higher Threat. This optional official expansion increases activity and difficulty.</small></span></label>${deadlyOption}</div></details>${cameraOption}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Continue</button></div>`;
+      return `<h3>Choose optional game content</h3><p>Choose one variant for this battle. The starting Necron roster is generated after this step.</p>${difficultySelector()}<fieldset class="variant-selector"><legend>Tomb World Variant</legend><div class="variant-card-grid">${variantOptions}</div></fieldset><details class="other-optional-rules" ${optionalRulesExpanded?'open':''}><summary><span>Other Optional Rules${selectedCount}</span><span class="optional-rules-chevron" aria-hidden="true"></span></summary><div class="checklist optional-rules"><label class="check-row restless-tomb-option"><input id="restlessTombEnabled" type="checkbox" aria-label="Enable Restless Tomb official expansion" ${state.restlessTombEnabled?'checked':''}><span><strong>Restless Tomb</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Beginning with Turning Point 2, resolve at least one Tomb World event during each Strategy Phase, regardless of Threat Grade. Turning Point 1 is unaffected, and standard event rules may require additional events at higher Threat. This optional official expansion increases activity and difficulty.</small></span></label>${deadlyOption}</div></details>${cameraOption}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Continue</button></div>`;
     }
     if(stepId==='deploy'){
       const generation=state.startingNpoGeneration;
@@ -3464,7 +3508,7 @@ document.addEventListener('touchend',function(e){
     const selectedVariant=currentTombWorldVariant();
     const variantBriefing=selectedVariant.briefing===selectedVariant.name?'':`<p>${escapeHtml(selectedVariant.briefing)}</p>`;
     const variantSource=selectedVariant.id==='standard'?'<small>Tomb World Variant</small>':'<small>Tomb World Variant<br>Tombs Beyond Counting · Official Expansion<br>White Dwarf 517</small>';
-    return `<h3>Mission Briefing</h3><div class="mission-briefing"><div class="mission-briefing-section mission-heading"><span>Mission</span><strong>${escapeHtml(m.number)} · ${escapeHtml(m.name)}</strong></div><div class="mission-briefing-section"><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(m.objective))}</p></div><div class="mission-briefing-section"><h4>Special Rules</h4>${rules||`<p>${escapeHtml(presentSideTerminology(missionSpecial()))}</p>`}</div><div class="mission-briefing-section optional-rules-summary"><h4>Optional Rules &amp; Expansions</h4><section class="mission-rule" aria-labelledby="briefing-variant-title"><strong id="briefing-variant-title">${escapeHtml(selectedVariant.name)}</strong>${variantSource}${variantBriefing}</section><section class="mission-rule" aria-labelledby="briefing-restless-tomb-title"><strong id="briefing-restless-tomb-title">Restless Tomb</strong><small>Official Expansion - White Dwarf 521</small><p>${state.restlessTombEnabled?'On':'Off'}</p></section>${deadlyBriefing}<small class="optional-rules-instruction">Go Back to Optional Rules &amp; Expansions to change these settings before beginning the battle.</small></div></div><div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="beginGame">Begin Turning Point 1</button></div>`;
+    return `<h3>Mission Briefing</h3><div class="mission-briefing"><div class="mission-briefing-section mission-heading"><span>Mission</span><strong>${escapeHtml(m.number)} · ${escapeHtml(m.name)}</strong></div><div class="mission-briefing-section"><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(m.objective))}</p></div><div class="mission-briefing-section"><h4>Special Rules</h4>${rules||`<p>${escapeHtml(presentSideTerminology(missionSpecial()))}</p>`}</div><div class="mission-briefing-section optional-rules-summary"><h4>Optional Rules &amp; Expansions</h4>${difficultySummary()}<section class="mission-rule" aria-labelledby="briefing-variant-title"><strong id="briefing-variant-title">${escapeHtml(selectedVariant.name)}</strong>${variantSource}${variantBriefing}</section><section class="mission-rule" aria-labelledby="briefing-restless-tomb-title"><strong id="briefing-restless-tomb-title">Restless Tomb</strong><small>Official Expansion - White Dwarf 521</small><p>${state.restlessTombEnabled?'On':'Off'}</p></section>${deadlyBriefing}<small class="optional-rules-instruction">Go Back to Optional Rules &amp; Expansions to change these settings before beginning the battle.</small></div></div><div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="beginGame">Begin Turning Point 1</button></div>`;
   }
 
   function advanceSetupStep(stepId){
@@ -3552,6 +3596,13 @@ document.addEventListener('touchend',function(e){
     $('#playerDeployed')?.addEventListener('change',e=>{state.playerDeployed=e.target.checked;save();render();});
     $('#setupCameraEnabled')?.addEventListener('change',e=>setCameraEnabled(e.target.checked));
     $('.other-optional-rules')?.addEventListener('toggle',e=>{optionalRulesExpanded=e.target.open;});
+    $('#battleDifficulty')?.addEventListener('change',e=>{
+      if(!difficultyEnabled()||state.difficulty===e.target.value)return;
+      state.difficulty=e.target.value;
+      invalidateStartingNpoSetup();
+      state.variantState={crownworldFirstCrawlerConsumed:false,replacementTransactions:{}};
+      save();render();
+    });
     $('#restlessTombEnabled')?.addEventListener('change',e=>{state.restlessTombEnabled=e.target.checked;save();render();});
     $('#deadlyEncountersEnabled')?.addEventListener('change',e=>{if(isPvpMode())return;state.deadlyEncountersEnabled=e.target.checked;save();render();});
     $$('input[name="tombWorldVariant"]').forEach(input=>input.addEventListener('change',e=>{if(e.target.checked&&setTombWorldVariant(e.target.value)){save();render();}}));
@@ -4119,6 +4170,7 @@ document.addEventListener('touchend',function(e){
   function strategyEventRequirementLabel(data,presentation){
     if(!presentation.required)return '';
     const eventWord=presentation.required===1?'event':'events';
+    if(data.extremeEvent)return `${presentation.required} ${eventWord} required, including one extra for Extreme difficulty.`;
     const standardRequired=Number(data.normalEventCount)>0||presentation.events.some(event=>event.requiredBy==='standard');
     const source=standardRequired?'the standard Tomb World rules':'Restless Tomb';
     return `${presentation.required} ${eventWord} required by ${source}.`;
@@ -4764,11 +4816,15 @@ document.addEventListener('touchend',function(e){
     d.eventIndex=0;
     d.normalEventCount=normalStrategyEventCount({turningPoint:state.turningPoint,grade:d.grade,suggestedInitiative:d.suggestedInitiative,threat:state.threat});
     d.requiredEventCount=strategyEventCount(d);
+    d.extremeEvent=battleDifficulty()==='extreme';
     d.eventRequirementTurningPoint=state.turningPoint;
     d.eventSlotsDrawn=0;
     for(let i=0;i<d.requiredEventCount;i++){
       const event=drawEvent();
-      if(event){event.requiredBy=i>=d.normalEventCount?'restless-tomb':'standard';d.eventSlotsDrawn++;}
+      if(event){
+        event.requiredBy=d.extremeEvent&&i===d.requiredEventCount-1?'extreme':i>=d.normalEventCount?'restless-tomb':'standard';
+        d.eventSlotsDrawn++;
+      }
     }
     d.event=d.events[0]||null;
     save();
@@ -4972,7 +5028,7 @@ document.addEventListener('touchend',function(e){
     d.eventAction={eventId:event.instanceId,result};
     d.eventIndex=(d.eventIndex||0)+1;
     d.eventPending=false;
-    const source=event.requiredBy==='restless-tomb'?'Restless Tomb minimum':'standard rules';
+    const source=event.requiredBy==='extreme'?'Extreme difficulty':event.requiredBy==='restless-tomb'?'Restless Tomb minimum':'standard rules';
     log(`Turning Point ${state.turningPoint} · ${event.title} (${source}): ${result}`);
     save();
     await beginCurrentEvent();
@@ -5050,7 +5106,7 @@ document.addEventListener('touchend',function(e){
     state.reinforcementState={turningPoint:state.turningPoint,status:'idle',operativeIds:[],blockedOperativeIds:[],blocked:0,blockedByCapacity:0,blockedByInventory:0};
     d.grade=threatGrade();
     if(reinforcementTriggered(d)||retryBlockedInventory&&state.turningPoint>1&&Number(d.grade)>0){
-      const requested=gradeConfig(d.grade).reinforcements,slots=Math.max(0,MAX_NPOS-activeNpos().length),actual=Math.min(requested,slots);
+      const requested=gradeConfig(d.grade).reinforcements+(battleDifficulty()==='extreme'?1:0),slots=Math.max(0,MAX_NPOS-activeNpos().length),actual=Math.min(requested,slots);
       blocked=requested-actual;
       state.reinforcementState.blockedByCapacity=blocked;
       for(let i=0;i<actual;i++){
@@ -5234,7 +5290,7 @@ document.addEventListener('touchend',function(e){
     const availableReserves=reserveNpos().filter(npo=>!alreadySelected.has(npo.id));
     const inventory=npoInventory(state.roster,{reuseEliminated:experimentalNpoMiniatureReuseEnabled()});
     const canAllocate=result=>availableReserves.some(npo=>npo.type===result.type)||inventory[result.type]?.remaining>0;
-    for(let attempts=0;attempts<24;attempts++){const result=rollNpo();if(canAllocate(result))return result;}
+    for(let attempts=0;attempts<24;attempts++){const result=rollAvailableNpo(canAllocate);if(result)return result;}
     const legal=npoGenerationTable.filter(canAllocate);
     if(!legal.length){console.warn('[NPO inventory] No legal physical model remains for reinforcement.');return null;}
     const result=legal[roll(legal.length)-1];return {...result,weaponId:generatedWeaponId(result)};
@@ -11516,7 +11572,7 @@ function showPlayerActivation(){
     app.innerHTML=`<div class="panel-title"><div><p class="eyebrow">MISSION</p><h2>${m.number} · ${m.name}</h2><p>${escapeHtml(presentSideTerminology(m.brief))}</p></div></div>
       <section class="card"><h3>Objective</h3><p>${escapeHtml(presentSideTerminology(m.objective))}</p><div class="stat-grid"><div class="stat"><small>Starting ${escapeHtml(opponentPluralLabel())}</small><strong>${missionSetup(m)}</strong></div><div class="stat"><small>TP1 Initiative</small><strong>${escapeHtml(missionFirstInitiative(m)==='npo'?opponentPluralLabel():playerSideLabel())}</strong></div><div class="stat"><small>Objective</small><strong>${escapeHtml(presentSideTerminology(m.missionEngine?.progressLabel||missionTracker(m)))}</strong></div></div><p><strong>${escapeHtml(opponentSingularLabel())} deployment:</strong> ${escapeHtml(presentSideTerminology(m.startingNpos?.deployment||'Use the mission rules.'))}</p></section>
       ${boardSvg(m.id)}
-      <section class="card"><h3>Battle settings</h3><p><strong>Restless Tomb:</strong> ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p><strong>Deadly Encounters:</strong> ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section>
+      <section class="card"><h3>Battle settings</h3>${difficultySummary()}<p><strong>Restless Tomb:</strong> ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p><strong>Deadly Encounters:</strong> ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section>
       <section class="card"><h3>Mission rules</h3><div class="mission-rules">${rules}</div></section>
       <section class="card"><h3>Victory</h3><p><strong>Win:</strong> ${escapeHtml(presentSideTerminology(m.victory?.win||'See mission rules.'))}</p><p><strong>Lose:</strong> ${escapeHtml(presentSideTerminology(m.victory?.lose||'See mission rules.'))}</p></section>${missionProgressHtml()}`;
   }
@@ -11821,7 +11877,7 @@ function showPlayerActivation(){
 
   function missionDetailsContentFallback(){
     const selected=mission();
-    return `<div class="mission-details"><h3>${escapeHtml(selected?.name||'Selected Mission')}</h3><section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(selected?.objective||'Review the mission rules and track progress on the tabletop.'))}</p></section><section><h4>Battle settings</h4><p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section><p class="muted">Automated mission progress is not available for this mission.</p></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
+    return `<div class="mission-details"><h3>${escapeHtml(selected?.name||'Selected Mission')}</h3><section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(selected?.objective||'Review the mission rules and track progress on the tabletop.'))}</p></section><section><h4>Battle settings</h4>${difficultySummary()}<p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section><p class="muted">Automated mission progress is not available for this mission.</p></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
   }
 
   function missionDetailsContent(){
@@ -11837,10 +11893,10 @@ function showPlayerActivation(){
       const activity=history.length?`<ul class="mission-history">${history.map(entry=>`<li><span>${escapeHtml(missionHistoryText(entry))}</span>${entry.turningPoint?`<small>Turning Point ${entry.turningPoint}</small>`:''}</li>`).join('')}</ul>`:'<p class="muted mission-history-empty">No mission activity yet.</p>';
       return `<div class="mission-details"><h3>${escapeHtml(model.name)}</h3>${objective.completed?'<p class="mission-complete-status">✓ Mission Objective Achieved</p>':`<section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(model.objectiveSummary))}</p></section>`}${missionProgressRenderers.escape(missionEngine(),state.missionState||freshMissionState())}<section><h4>Recent Activity</h4>${activity}</section></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
     }
-    if(!objective)return `<div class="mission-details"><h3>${escapeHtml(model.name)}</h3><section><h4>Battle settings</h4><p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section><section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(model.objectiveSummary))}</p></section><section><h4>Recent Activity</h4>${history.length?`<ul class="mission-history">${history.map(entry=>`<li><span>${escapeHtml(presentSideTerminology(missionHistoryText(entry)))}</span></li>`).join('')}</ul>`:'<p class="muted mission-history-empty">No mission activity yet.</p>'}</section></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
+    if(!objective)return `<div class="mission-details"><h3>${escapeHtml(model.name)}</h3><section><h4>Battle settings</h4>${difficultySummary()}<p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section><section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(model.objectiveSummary))}</p></section><section><h4>Recent Activity</h4>${history.length?`<ul class="mission-history">${history.map(entry=>`<li><span>${escapeHtml(presentSideTerminology(missionHistoryText(entry)))}</span></li>`).join('')}</ul>`:'<p class="muted mission-history-empty">No mission activity yet.</p>'}</section></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
     const completedDuring=objective.completedTurningPoint?`<section><h4>Completed during</h4><p>Turning Point ${objective.completedTurningPoint}</p></section>`:'';
     const activity=history.length?`<ul class="mission-history">${history.map(entry=>`<li><span>${escapeHtml(presentSideTerminology(missionHistoryText(entry)))}</span>${entry.turningPoint?`<small>Turning Point ${entry.turningPoint}</small>`:''}</li>`).join('')}</ul>`:'<p class="muted mission-history-empty">No mission activity yet.</p>';
-    return `<div class="mission-details"><h3>${escapeHtml(model.name)}</h3><section><h4>Battle settings</h4><p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section>${objective.completed?'<p class="mission-complete-status">✓ Objective Complete</p>':`<section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(model.objectiveSummary))}</p></section>`}${completedDuring}<section><h4>${objective.completed?'Final Progress':'Progress'}</h4><p class="mission-progress">${objective.value} / ${objective.target}</p></section><section><h4>Recent Activity</h4>${activity}</section></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
+    return `<div class="mission-details"><h3>${escapeHtml(model.name)}</h3><section><h4>Battle settings</h4>${difficultySummary()}<p>Restless Tomb: ${state.restlessTombEnabled?'On':'Off'} (Official Expansion - White Dwarf 521)</p>${isPvpMode()?'':`<p>Deadly Encounters: ${deadlyEncountersStatusLabel()} (Official Expansion - White Dwarf 521)</p>`}</section>${objective.completed?'<p class="mission-complete-status">✓ Objective Complete</p>':`<section><h4>Objective</h4><p>${escapeHtml(presentSideTerminology(model.objectiveSummary))}</p></section>`}${completedDuring}<section><h4>${objective.completed?'Final Progress':'Progress'}</h4><p class="mission-progress">${objective.value} / ${objective.target}</p></section><section><h4>Recent Activity</h4>${activity}</section></div><div class="wizard-actions"><button class="btn primary" data-close>Close</button></div>`;
   }
 
   function showMissionDetails(){
@@ -12460,7 +12516,15 @@ function showPlayerActivation(){
     }catch{
       // Preview mode still works for this session if preferences cannot be saved.
     }
-    if(state.screen==='setup'&&currentSetupStepId()==='deploy')render();
+    if(state.screen==='setup'&&!enabled&&state.difficulty!=='normal'){
+      state.difficulty='normal';
+      // Returning to Normal requires a fresh deployment before starting the battle.
+      if(currentSetupStepId()==='ready')state.setupStep=activeSetupSteps().indexOf('deploy');
+      invalidateStartingNpoSetup();
+      state.variantState={crownworldFirstCrawlerConsumed:false,replacementTransactions:{}};
+      save();
+    }
+    if(state.screen==='setup'&&['options','deploy','ready'].includes(currentSetupStepId()))render();
     else if(state.screen==='game'&&state.phase==='firefight'&&!modal.open)render();
   }
   function showExperimentalUiPanel(){

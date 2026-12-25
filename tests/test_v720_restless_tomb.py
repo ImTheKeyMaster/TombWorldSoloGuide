@@ -69,6 +69,7 @@ class RestlessTombEventCountTests(unittest.TestCase):
         ).group(0)
         script = f"""
 const assert=require('assert');
+const battleDifficulty=()=>'normal';
 let state={{turningPoint:1,threat:0,restlessTombEnabled:false,strategyData:null}};
 {source}
 const count=(turningPoint,threat,grade,suggestedInitiative,enabled)=>{{
@@ -97,7 +98,7 @@ assert.equal(count(7,0,0,'player',true),1);
         self.assertIn('const event=drawEvent()', stage)
         self.assertNotIn('setThreat(', stage)
         self.assertNotIn('eventDefinitions', stage)
-        self.assertIn("event.requiredBy=i>=d.normalEventCount?'restless-tomb':'standard'", stage)
+        self.assertIn("event.requiredBy=d.extremeEvent&&i===d.requiredEventCount-1?'extreme':i>=d.normalEventCount?'restless-tomb':'standard'", stage)
         self.assertIn("const index=roll(state.eventState.available.length)-1", APP)
         self.assertIn('const definition=eventDefinitions[card.definitionId]', APP)
 
@@ -144,7 +145,7 @@ assert.deepEqual(p.migrateSave(saved).strategyData,saved.strategyData);
         self.assertIn("npo.dormant=false;npo.ready=true", set_threat)
         event_count = APP.split('function strategyEventCount', 1)[1].split('function threatLabel', 1)[0]
         self.assertNotIn('setThreat', event_count)
-        self.assertEqual(APP.count('function processReinforcementStage()'), 1)
+        self.assertEqual(APP.count('function processReinforcementStage({retryBlockedInventory=false}={})'), 1)
         self.assertEqual(APP.count('function rollInitiative()'), 1)
         self.assertEqual(APP.count('function processEventStage()'), 1)
 

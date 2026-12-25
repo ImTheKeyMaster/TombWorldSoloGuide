@@ -760,3 +760,8 @@ try:
 finally:
     server.shutdown()
 print("Actual app Recon setup and Strategy retry passed.")
+
+# Run the solo difficulty checks in the same browser regression job.
+if __name__ == '__main__':
+    from test_experimental_difficulty import test_difficulty
+    test_difficulty()

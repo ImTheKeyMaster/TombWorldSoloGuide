@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.7
+# Tomb World Battle Guide v11.0.8
+
+## v11.0.8
+
+- Experimental solo battles now offer Normal, Hard and Extreme in setup. Hard uses the highest available pair of three dice for NPO type. Extreme adds one model to non-empty starting deployments and each reinforcement wave, plus one event each turning point after applying any Restless Tomb minimum. The ten-model cap and miniature limits still apply. These presets combine the difficulty options on page 3 of Joint Ops: Tomb World. No datacards change.
 
 ## v11.0.7
 
