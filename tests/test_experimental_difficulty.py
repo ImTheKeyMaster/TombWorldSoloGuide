@@ -1,0 +1,104 @@
+"""Run with Playwright against the actual solo setup and generation code."""
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOK = """
+window.difficultyTest = {
+  ready:()=>missions?.length && playerManifest?.teams?.length,
+  options:async(mode='solo')=>{
+    state=initialState();
+    Object.assign(state,{gameMode:mode,screen:'setup',missionId:'destroy-sarcophagus',playerTeamId:'deathwatch'});
+    await loadPlayerTeamData('deathwatch');
+    state.setupStep=activeSetupSteps().indexOf('options');
+    render();
+  },
+  toggle:setExperimentalFeatures,
+  check:()=>{
+    const original=Math.random;
+    try {
+      const dice=[.18,.7,.9,0];
+      Math.random=()=>dice.shift()??0;
+      const result=rollAvailableNpo(()=>true);
+      const generation=startingNpoRoll();
+      state.turningPoint=1;
+      const first=strategyEventCount({grade:0});
+      state.turningPoint=2;
+      state.restlessTombEnabled=true;
+      const second=strategyEventCount({grade:1});
+      const high=strategyEventCount({grade:3,suggestedInitiative:'npo'});
+      return [result.total,generation.missionRoll,first,second,high];
+    } finally {Math.random=original;}
+  },
+  fallback:()=>{
+    const original=Math.random;
+    try{
+      const dice=[.18,.7,.9,0];
+      Math.random=()=>dice.shift()??0;
+      return rollAvailableNpo(row=>row.max<=10).total;
+    }finally{Math.random=original;}
+  },
+  wave:(count,grade)=>{
+    state.roster=[];
+    const generation=startingNpoRoll();
+    generation.missionRoll=count;
+    if(!generateRoster(generation))throw Error('Invalid roster');
+    state.startingNpoGeneration=generation;
+    state.turningPoint=2;
+    state.threat=grade===1?2:12;
+    state.strategyData={grade};
+    state.strategyPipeline={current:'reinforcement',completed:[]};
+    processReinforcementStage();
+    return [activeNpos().length,state.strategyData.actualReinforcements];
+  },
+  level:()=>normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY))).difficulty,
+  roster:()=>state.roster.length
+};
+"""
+
+def test_difficulty():
+    source=(ROOT/'app.js').read_text().rstrip()
+    assert source.endswith('})();')
+    patched=source[:-5]+HOOK+'})();'
+    with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT))) as server, sync_playwright() as p:
+        Thread(target=server.serve_forever,daemon=True).start()
+        browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        page=browser.new_page(viewport={'width':390,'height':844},service_workers='block')
+        errors=[]
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        page.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' and not msg.text.startswith('Failed to load resource') else None)
+        page.route('**/app.js?*',lambda r:r.fulfill(content_type='application/javascript',body=patched))
+        page.route('**/analytics.js?*',lambda r:r.fulfill(content_type='application/javascript',body=''))
+        page.goto(f'http://127.0.0.1:{server.server_port}/index.html')
+        page.wait_for_function('window.difficultyTest?.ready()')
+        page.evaluate('difficultyTest.options()')
+        control=page.locator('#battleDifficulty')
+        assert not control.count()
+        page.evaluate('difficultyTest.toggle(true)')
+        assert control.input_value()=='normal'
+        for level,expected in [('normal',[7,7,0,1,2]),('hard',[11,7,0,1,2]),('extreme',[11,8,1,2,3])]:
+            control.select_option(level)
+            assert page.evaluate('difficultyTest.check()')==expected
+            assert page.evaluate('document.documentElement.scrollWidth<=390')
+            if level!='normal':
+                assert page.evaluate('difficultyTest.level()')==level
+        assert page.evaluate('difficultyTest.fallback()')==8
+        assert page.evaluate('difficultyTest.wave(3,1)')==[3,2]
+        assert page.evaluate('difficultyTest.wave(9,3)')==[9,1]
+        control.select_option('hard')
+        assert page.evaluate('difficultyTest.roster()')==0
+        page.evaluate('difficultyTest.toggle(false)')
+        assert not control.count()
+        page.evaluate("difficultyTest.options('pvp')")
+        page.evaluate('difficultyTest.toggle(true)')
+        assert not control.count()
+        assert not errors,errors
+        browser.close()
+        server.shutdown()
+
+if __name__=='__main__':
+    test_difficulty()
