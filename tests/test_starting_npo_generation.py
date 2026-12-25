@@ -42,7 +42,7 @@ class StartingNpoGenerationTests(unittest.TestCase):
     def test_redundant_generation_step_is_removed_from_setup_progress(self):
         steps = self.source("function activeSetupSteps()", "function currentSetupStepId()")
         self.assertNotIn("'npoRoster'", steps)
-        self.assertIn("'playerRoster','deploy','ready'", steps)
+        self.assertIn("'playerRoster','options','deploy','ready'", steps)
         render = self.source("function renderSetup()", "function missionSetupChecks")
         self.assertIn("if(stepId==='deploy')ensureStartingNpoGeneration()", render)
 
@@ -55,7 +55,7 @@ class StartingNpoGenerationTests(unittest.TestCase):
         presentation = self.deployment_source()
         self.assertIn("Deploy the ${generation.deployedNpoIds.length} selected starting ${opponentPluralLabel()}.", presentation)
         self.assertNotIn("available NPOs", presentation)
-        self.assertIn("${generation.missionRoll} Starting NPOs", presentation)
+        self.assertIn("${generation.missionRoll} Starting ${escapeHtml(opponentPluralLabel())}", presentation)
         self.assertIn('class="deployment-roster"', presentation)
         self.assertIn("Deploy ${escapeHtml(playerTeamData?.teamName", presentation)
         self.assertNotIn("Necron Kill Team deployed", presentation)
@@ -80,7 +80,7 @@ class StartingNpoGenerationTests(unittest.TestCase):
     def test_zero_starting_roster_has_explanation_without_npo_confirmation(self):
         presentation = self.deployment_source()
         self.assertIn('<strong>None</strong>', presentation)
-        self.assertIn('This mission begins with no NPOs deployed.', presentation)
+        self.assertIn('This mission begins with no ${escapeHtml(opponentPluralLabel())} deployed.', presentation)
         self.assertIn('Enemy operatives will enter play later according to the mission rules.', presentation)
         self.assertIn("const deploymentRow=hasStartingNpos&&deploymentCheck", presentation)
         self.assertIn("requiredPlacementChecks.every(check=>state.setupChecks[check.id])", presentation)
@@ -146,7 +146,7 @@ class StartingNpoGenerationTests(unittest.TestCase):
         self.assertGreaterEqual(self.app.count("activeNpos().filter"), 5)
 
     def test_reinforcements_reuse_reserve_without_duplication(self):
-        reinforcement = self.source("function processReinforcementStage()", "function reinforcementTriggered")
+        reinforcement = self.source("function processReinforcementStage({retryBlockedInventory=false}={})", "function reinforcementTriggered")
         self.assertIn("reserveNpos().find", reinforcement)
         self.assertIn("if(n)", reinforcement)
         self.assertIn("else{", reinforcement)

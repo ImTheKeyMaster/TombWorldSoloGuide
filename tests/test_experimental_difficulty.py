@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """
 window.difficultyTest = {
-  ready:()=>missions?.length && playerManifest?.teams?.length,
+  ready:()=>window.fixtureLoaded && missions?.length && playerManifest?.teams?.length,
   options:async(mode='solo')=>{
     state=initialState();
     Object.assign(state,{gameMode:mode,screen:'setup',missionId:'destroy-sarcophagus',playerTeamId:'deathwatch'});
@@ -63,7 +63,7 @@ window.difficultyTest = {
 def test_difficulty():
     source=(ROOT/'app.js').read_text().rstrip()
     assert source.endswith('})();')
-    patched=source[:-5]+HOOK+'})();'
+    patched=source[:-5].rstrip().removesuffix(';')+'.finally(()=>window.fixtureLoaded=true);'+HOOK+'})();'
     with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT))) as server, sync_playwright() as p:
         Thread(target=server.serve_forever,daemon=True).start()
         browser=p.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -87,6 +87,10 @@ def test_difficulty():
             if level!='normal':
                 assert page.evaluate('difficultyTest.level()')==level
         assert page.evaluate('difficultyTest.fallback()')==8
+        page.locator('#setupNext').click()
+        assert page.evaluate('difficultyTest.roster()')==10
+        page.locator('#setupBack').click()
+        assert control.input_value()=='extreme'
         assert page.evaluate('difficultyTest.wave(3,1)')==[3,2]
         assert page.evaluate('difficultyTest.wave(9,3)')==[9,1]
         control.select_option('hard')

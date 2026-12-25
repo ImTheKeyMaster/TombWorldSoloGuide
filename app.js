@@ -2835,7 +2835,7 @@ document.addEventListener('touchend',function(e){
     const restlessTombEnabled=context.restlessTombEnabled??state.restlessTombEnabled;
     const normalCount=normalStrategyEventCount({turningPoint,grade:data.grade,suggestedInitiative:data.suggestedInitiative,threat});
     const count=restlessTombEnabled&&turningPoint>=2?Math.max(normalCount,1):normalCount;
-    return count+(state.difficulty==='extreme'&&battleDifficulty()==='extreme'?1:0);
+    return count+(battleDifficulty()==='extreme'?1:0);
   }
   function gradeGameplayDescription(grade,context={}){
     const config=gradeConfig(grade);
@@ -12518,6 +12518,8 @@ function showPlayerActivation(){
     }
     if(state.screen==='setup'&&!enabled&&state.difficulty!=='normal'){
       state.difficulty='normal';
+      // Returning to Normal requires a fresh deployment before starting the battle.
+      if(currentSetupStepId()==='ready')state.setupStep=activeSetupSteps().indexOf('deploy');
       invalidateStartingNpoSetup();
       state.variantState={crownworldFirstCrawlerConsumed:false,replacementTransactions:{}};
       save();
