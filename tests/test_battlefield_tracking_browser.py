@@ -1273,5 +1273,50 @@ with sync_playwright() as p:
     stability.wait_for_timeout(1100)
     assert stability.evaluate('samples')==stopped
     assert not errors,errors
+
+    # Use a synthetic camera to place a starting model and a new wave at the drawn targets.
+    page=browser.new_page(viewport={"width":390,"height":844},has_touch=True)
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    page.set_content('<html data-experimental="off" data-camera="on"><body><div id="host"></div></body></html>')
+    for f in ["styles.css","battlefield-recon.css","battlefield-tracking.css"]:page.add_style_tag(path=str(ROOT/f))
+    page.add_script_tag(path=str(ROOT/"camera-feed.js"))
+    page.add_script_tag(path=str(ROOT/"battlefield-tracking.js"))
+    # Simulate the same-origin camera bridge. No upload input is used.
+    page.evaluate("""window.reconConfig={defaultPerspective:0,token:{},turn:1,scanKey:'1',activated:[],ready:['n:a'],models:[{key:'n:a',side:'npo',name:'Warrior',base:32,ready:true,move:6,ap:2,canShoot:true,range:12,focus:'shoot',wounds:9},{key:'p:b',side:'player',name:'Gunner',base:32,order:'Engage',wounds:5}],valid:()=>true,actionOrder:()=>['Shoot','Reposition'],manual:()=>{window.manual=true},accept:(p,snapshot)=>{window.accepted=p;window.acceptedSnapshot=snapshot}}""")
+    page.set_default_timeout(8000)
+    page.evaluate("""()=>{
+      document.documentElement.dataset.experimental='on';
+      const old=CanvasRenderingContext2D.prototype.strokeText;
+      CanvasRenderingContext2D.prototype.strokeText=function(t,x,y){if(this.strokeStyle==='#06100c')window.target=[x,y];old.call(this,t,x,y)};
+      window.photo=document.createElement('canvas');photo.width=600;photo.height=440;
+      const ctx=photo.getContext('2d');ctx.fillStyle='#303030';ctx.fillRect(0,0,600,440);
+      window.TombWorldCamera.frame=async()=>{const c=photo.cloneNode();c.getContext('2d').drawImage(photo,0,0);return c};
+      reconConfig.models.length=1;
+      TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,missionNumber:4,setup:true,guidePlacement:true,complete:()=>window.done=true});
+    }""")
+    def click(name):
+        page.get_by_text(name,exact=True).first.click()
+
+    click('Confirm Board Area')
+    click('Lock Connected Walls')
+    click('Confirm Mission Layout')
+    page.evaluate("""()=>{const c=photo.getContext('2d');c.fillStyle='#cc7777';c.beginPath();c.arc(36+.88*target[0],26.4+.88*target[1],10,0,7);c.fill()}""")
+    page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
+    click('Confirm Operative Positions')
+    assert page.evaluate('window.done') and not errors
+    assert page.evaluate('document.documentElement.scrollWidth<=390')
+    page.evaluate('''()=>{
+      window.done=false;
+      document.querySelector('#host').replaceChildren();
+      const key='n:wave';
+      TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,missionNumber:4,measure:true,identifyAll:true,guidePlacement:true,openDoors:[1],token:{},
+        models:[{...reconConfig.models[0],key}],guidedWave:[key],reinforcementKeys:[key],complete:()=>window.done=true});
+    }''')
+    click('Confirm Board Area')
+    click('Lock Connected Walls')
+    click('Confirm Mission Layout')
+    page.evaluate('''()=>{const c=photo.getContext('2d');c.fillStyle='#55bbff';c.beginPath();c.arc(36+.88*target[0],26.4+.88*target[1],10,0,7);c.fill()}''')
+    click('Confirm Operative Positions')
+    assert page.evaluate('window.done') and not errors
     browser.close()
 print("Tactical scan browser workflow passed.")

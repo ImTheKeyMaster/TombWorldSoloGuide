@@ -278,3 +278,19 @@ console.log('White elimination label, sarcophagus damage wording and correct/mis
   assert.ok(explicit.slides.some(s=>s.phase==='incapacitated'),'explicit outcome must restore skull without casualty array');
   console.log('Legacy photo removal, stationary and nudged targets, exposure, confirmed outcomes and skull stages passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+{
+  const {effectsFor}=require('../battle-recap');
+  const effects=(phase,actionId,props={})=>effectsFor({phase,frame:{actionId},...props}).map(c=>c.name);
+  for(const [weapon,sound] of [['Bolt pistol','Bolter-Single'],['Bolt rifle','Bolter-Burst'],['Plasma gun','plasma'],['Gauss flayer','gauss']]){
+    assert.deepEqual(effects('fire','shoot',{shots:[{weapon}]}),[sound]);
+  }
+  assert.deepEqual(effects('impact','shoot',{shots:[{damage:0}]}),[]);
+  assert.deepEqual(effects('impact','shoot',{shots:[{damage:4}]}),['hit']);
+  assert.deepEqual(effects('activation','fight'),[]);
+  assert.deepEqual(effects('combat','fight',{frame:{actionId:'fight',exchanges:['block','strike']}}),['Blade-Parry','Armor-Clash']);
+  assert.deepEqual(effects('route','move'),['steps']);
+  assert.deepEqual(effects('reinforcements','reinforcements'),['spawn']);
+  assert.deepEqual(effects('breach-impact','breach'),['stone']);
+  assert.deepEqual(effects('incapacitated','fight'),['fall']);
+}
