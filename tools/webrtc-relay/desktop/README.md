@@ -1,10 +1,10 @@
-# Tomb World Camera Relay 1.1.0 (Windows x64)
+# Tomb World Camera Relay 1.1.1 (Windows x64)
 
-A native, lightweight Windows companion to the Tomb World Solo PWA. It uses the same on-demand WebRTC engine as the previous command-window relay. Version 1.1.0 is the desktop app version, independent of the PWA version.
+A native, lightweight Windows companion to the Tomb World Solo PWA. It uses the same on-demand WebRTC engine as the previous command-window relay. Version 1.1.1 is the desktop app version, independent of the PWA version.
 
 ## Install / upgrade
 
-1. Download the published **TombWorldCameraRelay-Setup-1.1.0.exe** from the repository's [Releases](https://github.com/ImTheKeyMaster/TombWorldSoloGuide/releases).
+1. Download the published **TombWorldCameraRelay-Setup-1.1.1.exe** from the repository's [Releases](https://github.com/ImTheKeyMaster/TombWorldSoloGuide/releases).
 2. Close the old relay command window (or choose Quit from the new app's tray menu before updating). Run the installer. Windows may display an unsigned-publisher warning; the app is not code-signed. Only install a build from the repository you trust.
 3. Choose whether to start minimized at sign-in. An existing legacy Startup shortcut is detected and the option is selected for you. The installer removes the three legacy desktop shortcuts and Startup shortcut, not the legacy Python installation or its settings.
 4. Open **Tomb World Camera Relay** from Start. Existing camera configuration, name and pairing code are read directly from your existing user-local settings. A new installation prompts for a camera source before starting the relay. Save the camera settings once, and let the app connect.
@@ -19,6 +19,7 @@ The installer is self-contained, requires no separate Python installation or pac
 - **Camera source: Network camera**: keep the existing iZiggi IP/hostname or enter a full HTTP JPEG snapshot or MJPEG stream URL, including its port and path (for example `http://192.168.1.42:8000/snapshot.jpg`). A bare IP/hostname retains the iZiggi port 8080 preset. No credentials, public IPs, redirects, RTSP or HTTPS feeds are accepted by the relay. Use a trusted private LAN.
 - **Camera source: USB / Windows camera**: connect a USB webcam or document camera with a Windows DirectShow-compatible driver. Select **Find Cameras**, choose the overhead camera, then select the desired resolution (1080p recommended; 4K if supported; Auto uses the driver default). Camera names can also be entered manually. If a selected resolution is unsupported or another app is using the camera, close that app and try Auto. Enable Windows camera access for desktop apps if necessary. No microphone is opened. Physical camera support depends on the device/driver; verify before play.
 - **Save Settings**: update relay name and camera source/settings; a running relay restarts to apply changes. Both network and USB settings are retained when switching, as is the pairing code.
+- **Camera MAC**: For a saved numeric network address, a successful MAC-verified rediscovery during gameplay or Test Camera updates the IP in the camera field, saved settings and Recent activity. The port, path, query and pairing stay intact. Testing a newly entered MAC for that same saved address also keeps it on rediscovery. For a different camera, choose Save Settings first. Hostnames and USB sources are left alone.
 - **Test Camera**: independently request one snapshot from the displayed settings, show its actual resolution and preview. Use Refresh Preview for another snapshot. For continuous positioning, use the Guide's Live Preview before board calibration. No image is saved.
 - **Pairing code**: masked by default; Show, Copy, or Reset after confirmation. Resetting the code requires pairing again in the PWA. Closing the window masks the code again.
 - **Recent activity**: bounded in-memory log (150 lines) and session image count. No secret or camera image is stored in the activity log.

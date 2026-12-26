@@ -108,6 +108,71 @@ class DesktopTests(unittest.TestCase):
             relay.Camera('http://192.168.1.40/feed').read('8.8.8.8')
         self.assertEqual(relay.target('192.168.1.40').port,8080)
 
+    def test_mac_rediscovery_test_and_gameplay(self):
+        old, new = '192.168.1.10', '192.168.1.36'
+        mac = '00:11:22:33:44:55'
+        raw = mac.replace(':', '')
+        for testing, url in [(True, f'http://{old}:8080/?action=snapshot&n=21'),
+                             (False, old), (False, f'http://{old}/feed?ref={old}')]:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as folder:
+                saved = controller.save_config(dict(url=url, mac='' if testing else mac,
+                                                     code=CODE, future=True), folder)
+                fields = dict(saved, mac=mac, hostname='Unsaved-PC')
+                events = []
+                def emit(kind, value):
+                    events.append((kind, value))
+                def response(*args, **kwargs):
+                    stream = io.BytesIO(b'\xff\xd8frame\xff\xd9')
+                    stream.headers = email.message.Message()
+                    stream.headers['Content-Type'] = 'image/jpeg'
+                    return stream
+                with patch.object(sys, 'platform', 'win32'), patch.object(relay, 'ping'), \
+                     patch.object(relay, 'neighbors', return_value={new:raw}), \
+                     patch.object(relay, 'resolve', side_effect=lambda host, port: host), \
+                     patch('urllib.request.build_opener', return_value=MagicMock(open=response)):
+                    if testing:
+                        controller.test_camera(fields, emit)
+                    else:
+                        camera = controller.make_camera(saved, emit=emit)
+                        camera.snapshot()
+                        camera.snapshot()
+                        self.assertEqual(camera.url.hostname, new)
+                updated = url.replace(old, new, 1)
+                self.assertEqual(events, [('rediscovered', (url, updated, raw))])
+                result, display, log = controller.apply_discovery(
+                    saved, fields, events[0][1], folder, testing=testing)
+                self.assertTrue(display)
+                self.assertIn(f'{old} to {new}', log)
+                self.assertEqual(result, dict(saved, mac=mac, url=updated))
+                self.assertEqual(controller.load_config(folder), result)
+                self.assertEqual(controller.apply_discovery(result, dict(result, url=updated),
+                                 events[0][1], folder), (result, False, None))
+
+    def test_discovery_rejects_mismatch_and_preserves_edits(self):
+        events = []
+        old, new = '192.168.1.10', '192.168.1.36'
+        mac = '001122334455'
+        with tempfile.TemporaryDirectory() as folder:
+            saved = controller.save_config(dict(url=old, mac=mac, code=CODE), folder)
+            camera = controller.make_camera(saved, emit=lambda *args: events.append(args))
+            with patch.object(sys, 'platform', 'win32'), patch.object(relay, 'neighbors', return_value={}), \
+                 patch.object(camera.opener, 'open') as op:
+                op.return_value.__enter__.return_value.headers.get_content_type.return_value = 'image/jpeg'
+                op.return_value.__enter__.return_value.read.return_value = b'\xff\xd8frame\xff\xd9'
+                with self.assertRaisesRegex(ValueError, 'MAC'):
+                    camera.read(new)
+            self.assertEqual(events, [])
+            change = (old, new, mac)
+            fields = dict(saved, url='192.168.1.44')
+            self.assertEqual(controller.apply_discovery(saved, fields, change, folder, testing=True),
+                             (saved, False, None))
+            self.assertEqual(controller.load_config(folder), saved)
+            result, display, _ = controller.apply_discovery(saved, fields, change, folder)
+            self.assertFalse(display)
+            self.assertEqual(result['url'], new)
+            with self.assertRaises(ValueError):
+                controller.apply_discovery(saved, saved, change, folder)
+
     def test_controller_starts_and_stops_without_polling_camera(self):
         events = queue.Queue()
         started, closed = threading.Event(), threading.Event()
