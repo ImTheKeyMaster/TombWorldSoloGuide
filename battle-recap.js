@@ -167,6 +167,50 @@
     if(/laser|lasgun|laspistol|lascannon|melta|ray/.test(name))return {kind:'beam',glow:'#ffae65'};
     return {kind:'tracer',glow:'#ff6666'};
   }
+  function effectsFor({frame,phase,title,shots,duration}){
+    if(title||!frame)return [];
+    const cue=(name,at=0,level=.42)=>({name,at,level});
+    if(phase==='reinforcements')return [cue('spawn')];
+    if(phase==='incapacitated')return [cue('fall')];
+    if(phase==='breach-impact')return [cue('stone')];
+    if(phase==='route'||phase==='arrival'&&duration===ACTION_SECONDS||!phase&&movement(frame))return [cue('steps',0,.32)];
+    if(phase==='impact')return shots.some(s=>s.damage>0)?[cue('hit',0,.25)]:[];
+    if(phase==='fire'||!phase&&frame.actionId==='shoot'){
+      const weapon=shots?.[0]?.weapon||frame.shots?.[0]?.weapon||frame.actionName||'';
+      const kind=firingStyle(weapon).kind;
+      const name=kind==='beam'?'gauss':kind==='pulse'?'plasma':/pistol/i.test(weapon)?'Bolter-Single':'Bolter-Burst';
+      return [cue(name)];
+    }
+    if((!phase||phase==='combat')&&frame.actionId==='fight'){
+      const moves=frame.exchanges?.length?frame.exchanges:['strike'];
+      return moves.map((move,i)=>cue(move==='block'?'Blade-Parry':'Armor-Clash',i*1.55/moves.length,.48));
+    }
+    return [];
+  }
+  async function prepareEffects(audio,slides,signal){
+    const cues=slides.map(effectsFor),buffers=new Map();
+    await Promise.all([...new Set(cues.flat().map(c=>c.name))].map(async name=>{
+      try{
+        const bytes=await get('Assets/Audio/Recap/'+name+'.mp3',signal,'audio');
+        buffers.set(name,await audio.decodeAudioData(bytes));
+      }catch(error){
+        check(signal);
+        console.warn('Recap effect unavailable',name,error);
+      }
+    }));
+    return (index,when,output,voiceEnd)=>{
+      for(const {name,at,level} of cues[index]||[]){
+        const buffer=buffers.get(name);
+        if(!buffer)continue;
+        const source=audio.createBufferSource(),gain=audio.createGain();
+        source.buffer=buffer;
+        source.playbackRate.value=.97+.06*Math.random();
+        gain.gain.value=level*(.9+.15*Math.random())*(when+at<voiceEnd ? .32 : 1);
+        source.connect(gain);gain.connect(output);
+        source.start(when+at);
+      }
+    };
+  }
   function timeline(frames,introSeconds,endSeconds){
     const setup=frames.find(f=>f.actionId==='setup'),actions=frames.filter(f=>f.actionId!=='setup');
     const slides=[{frame:setup||actions[0]||null,...(!setup&&actions[0]?.beforePhoto?{photo:actions[0].beforePhoto}:{}),duration:2,title:true}];
@@ -249,7 +293,7 @@
     return timestamp>=Date.UTC(2000,0,1)&&!Number.isNaN(date.getTime())?date.toLocaleDateString('en-US',format):'Date unavailable';
   }
   const sortFrames=frames=>frames.sort((a,b)=>a.order-b.order||a.key.localeCompare(b.key));
-  if(typeof module!=='undefined'&&module.exports)module.exports={timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint,paintIntro,battleDate,localDateKey,removalEvidence,recoverLegacyEliminations};
+  if(typeof module!=='undefined'&&module.exports)module.exports={effectsFor,timeline,sortFrames,ACTION_SECONDS,casualtyKeys,shootingDetails,recapShots,recapBreach,firingStyle,paint,paintIntro,battleDate,localDateKey,removalEvidence,recoverLegacyEliminations};
   if(!global.document)return;
   let dbPromise,queue=Promise.resolve(),generation=0,serial=0,pending=0,abortCapture=new AbortController(),dbError=false;
   const memory=new Map(),urls=new Set();
@@ -667,6 +711,7 @@
       const resolvedFrames=await recoverLegacyEliminations(frames,readPhoto);
       pixels.clear();check(signal);
       const plan=timeline(resolvedFrames,introBuffer.duration,endBuffer.duration),context=canvas.getContext('2d');
+      const playEffects=await prepareEffects(audio,plan.slides,signal);
       // Recover legacy sarcophagus targets once per action, before recording
       // starts. All four slides share the same breach object; the archive
       // itself is left untouched and can be rendered again on a newer release.
@@ -734,6 +779,7 @@
         verify();draw(0);
         const began=Math.max(notBefore,audio.currentTime),deadline=began+duration;
         total=Math.max(total,began-start+plan.total-plannedElapsed);
+        playEffects(index,began,dest,start+introBuffer.duration);
         while(audio.currentTime<deadline){
           verify();
           const elapsed=Math.max(0,audio.currentTime-start);

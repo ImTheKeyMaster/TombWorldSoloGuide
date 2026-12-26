@@ -135,7 +135,7 @@ try:
         # Inspect the encoded container when ffprobe is available (CI). This
         # catches accidental silent exports even if the video itself plays.
         if shutil.which('ffprobe'):
-            encoded=page.evaluate("""()=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(window.exportBlob);})""")
+            encoded=page.evaluate("""()=>new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',').at(-1));reader.onerror=reject;reader.readAsDataURL(window.exportBlob);})""")
             with tempfile.NamedTemporaryFile(suffix='.mp4' if 'mp4' in result['type'] else '.webm') as video:
                 video.write(base64.b64decode(encoded));video.flush()
                 probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',video.name]))
@@ -208,9 +208,9 @@ try:
                     assert patch_has(legacy_impact,680,222,orange,15), 'Blast appears on the recovered sarcophagus'
                     assert not patch_has(legacy_impact,665,395,orange,10), 'No blast centred on the attacker'
                     assert patch_has(legacy_result,680,242,green,12), 'Legacy sarcophagus result highlights the recovered objective'
-                    wave=frame_at(25)
-                    assert patch_has(wave,342,301,green,7) and patch_has(wave,858,301,green,7), 'All reinforcement positions receive green rings'
-                    assert patch_has(wave,858,293,white,12), 'White group label is visible on the arrival photo'
+                    arrival_frame=frame_at(25)
+                    assert patch_has(arrival_frame,342,301,green,7) and patch_has(arrival_frame,858,301,green,7), 'All reinforcement positions receive green rings'
+                    assert patch_has(arrival_frame,858,293,white,12), 'White group label is visible on the arrival photo'
 
 
 

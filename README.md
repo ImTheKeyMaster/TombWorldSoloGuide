@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.0.8
+# Tomb World Battle Guide v11.1.0
+
+## v11.1.0
+
+Experimental camera placement guides for starting NPOs and reinforcement waves. Recap exports now mix action sounds under narration.
 
 ## v11.0.8
 

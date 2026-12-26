@@ -864,3 +864,26 @@ console.log('Confirmed firing-position follow-up legality passed');
   }
 }
 console.log('Legacy sarcophagus registration and missing-evidence fallback passed.');
+
+{
+  const b={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+  const roster=Array.from({length:9},(_,i)=>({key:'n:'+i,side:'npo',base:i%2?32:40}));
+  for(const rotation of [0,1,2,3])for(const mission of [1,2,3,4,5,6]){
+    const layout=c.maps.geometry(mission,b,rotation);
+    const targets=Object.values(c.maps.placementTargets(mission,b,layout,roster,{}));
+    a.equal(targets.length,mission===5?0:9,'mission '+mission+' rotation '+rotation);
+    if(mission===4)a.equal(targets.filter(t=>!t.room).length,4);
+    if(mission===3)for(const i of [0,1,2])a.equal(targets.filter(t=>t.room===i).length,3);
+    targets.forEach((p,i)=>{
+      a.ok(p.x>=p.r&&p.y>=p.r&&p.x+p.r<=600&&p.y+p.r<=440);
+      for(const q of targets.slice(i+1))a.ok(c.dist(p,q)>=p.r+q.r);
+    });
+  }
+  const wave=['n:1'];
+  const reinforcement=open=>c.maps.placementTargets(4,b,c.maps.geometry(4,b,0,open),roster,{},wave,()=>0);
+  a.deepEqual(reinforcement([]),{});
+  a.deepEqual(reinforcement([0]),{},'breach is not an open hatch');
+  const target=reinforcement([1])['n:1'];
+  a.equal(target.door,1);
+  a.ok(c.segmentDistance(target,...c.maps.geometry(4,b,0,[1]).doors[1].access)<target.r+20);
+}

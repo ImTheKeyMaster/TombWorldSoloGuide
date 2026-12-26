@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.0.8';
+  const APP_VERSION = '11.1.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -3485,7 +3485,7 @@ document.addEventListener('touchend',function(e){
       const placementChecks=missionSetupChecks('deploy');
       const deploymentCheck=placementChecks.find(check=>check.id==='starting-npos');
       const otherPlacementChecks=placementChecks.filter(check=>check.id!=='starting-npos');
-      const deploymentInstruction=`Deploy the ${generation.deployedNpoIds.length} selected starting ${opponentPluralLabel()}.`;
+      const deploymentInstruction=experimentalFeaturesEnabled()&&reconTrackingEnabled()?`Set aside the ${generation.deployedNpoIds.length} starting ${opponentPluralLabel()} for camera placement after terrain alignment.`:`Deploy the ${generation.deployedNpoIds.length} selected starting ${opponentPluralLabel()}.`;
       const deployedNpoRoster=inlineOperativeList(sortedNposForDisplay(generation.deployedNpoIds.map(id=>state.roster.find(npo=>npo.id===id)).filter(Boolean)).map(npo=>escapeHtml(npoName(npo))));
       const playerRoster=inlineOperativeList((state.playerRoster||[]).map(id=>escapeHtml(playerName(id))));
       const playerRosterHtml=playerRoster?`<span class="deployment-roster">${playerRoster}</span>`:'';
@@ -3500,7 +3500,7 @@ document.addEventListener('touchend',function(e){
       const allPlacementChecked=requiredPlacementChecks.every(check=>state.setupChecks[check.id]);
       const {minRoster,maxRoster}=playerRosterLimits();
       const playerValid=playerRosterValidation().valid;
-      return `<h3>Deploy Kill Teams</h3><p>The Guide automatically generated the starting ${escapeHtml(opponentSingularLabel())} roster. Place that roster and the selected ${escapeHtml(playerSideLabel())} roster, then confirm every mission deployment requirement.</p>${missionRoll}${rerollControl}${hasStartingNpos?`<div class="setup-bulk-row"><button class="btn secondary" id="checkAllDeployment" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'disabled':''}>Check All</button></div>`:''}<div class="checklist deployment-checklist">${deploymentRow}${setupChecklistHtml(otherPlacementChecks)}<label class="check-row deployment-check"><input id="playerDeployed" type="checkbox" ${state.playerDeployed?'checked':''} ${playerValid?'':'disabled'}><span><strong>Deploy ${escapeHtml(playerTeamData?.teamName||playerTeamEntry()?.name||(isPvpMode()?'Kill Team':'Player'))} Kill Team</strong>${playerRosterHtml}<small>All selected ${escapeHtml(playerSideLabel())} operatives are on the battlefield.</small></span></label></div>${factionGuidanceHtml()}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'':'disabled'}>Deployment Complete</button></div>`;
+      return `<h3>Deploy Kill Teams</h3><p>The Guide automatically generated the starting ${escapeHtml(opponentSingularLabel())} roster. ${experimentalFeaturesEnabled()&&reconTrackingEnabled()&&hasStartingNpos?'Deploy your operatives first. Leave the NPOs off the board until the camera shows their positions.':`Place that roster and the selected ${escapeHtml(playerSideLabel())} roster, then confirm every mission deployment requirement.`}</p>${missionRoll}${rerollControl}${hasStartingNpos?`<div class="setup-bulk-row"><button class="btn secondary" id="checkAllDeployment" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'disabled':''}>Check All</button></div>`:''}<div class="checklist deployment-checklist">${deploymentRow}${setupChecklistHtml(otherPlacementChecks)}<label class="check-row deployment-check"><input id="playerDeployed" type="checkbox" ${state.playerDeployed?'checked':''} ${playerValid?'':'disabled'}><span><strong>Deploy ${escapeHtml(playerTeamData?.teamName||playerTeamEntry()?.name||(isPvpMode()?'Kill Team':'Player'))} Kill Team</strong>${playerRosterHtml}<small>All selected ${escapeHtml(playerSideLabel())} operatives are on the battlefield.</small></span></label></div>${factionGuidanceHtml()}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'':'disabled'}>Deployment Complete</button></div>`;
     }
     const m=mission();
     const rules=(m.rules||[]).map(rule=>`<div class="mission-rule"><strong>${escapeHtml(presentSideTerminology(rule.name||'Special Rule'))}</strong>${rule.timing?`<small>${escapeHtml(presentSideTerminology(rule.timing))}</small>`:''}<p>${escapeHtml(presentSideTerminology(rule.summary||''))}</p></div>`).join('');
@@ -4317,7 +4317,9 @@ document.addEventListener('touchend',function(e){
     const unresolved=!canLeaveStrategyEvents();
     const blocked=!canCompleteStrategyPhase();
     const warning=unresolved?'<div class="summary-box strategy-warning"><strong>Event resolution is incomplete.</strong><p>Return to Tomb World Events and finish the required event transaction.</p></div>':'';
-    const placementChecklist=deployingNpos.length?`<div class="checklist">${placements}</div>`:'';
+    const canGuide=experimentalFeaturesEnabled()&&reconTrackingEnabled()&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
+    const guideButton=canGuide?'<button type="button" id="guideWave" class="btn primary">Guide Reinforcement Placement</button>':'';
+    const placementChecklist=deployingNpos.length?`${guideButton}<div class="checklist">${placements}</div>`:'';
     const reinforcementContent=`${placementChecklist}${reinforcementCard}`;
     const reason=state.reinforcementState.status==='placement'?'Confirm every reinforcement placement before completing the Strategy Phase.':missionStrategyPending()?'Resolve the mandatory mission Strategy Phase rule before completing the Strategy Phase.':unresolved?'Resolve the required Tomb World event or redraw before completing the Strategy Phase.':'';
     return `${strategyProgressHtml('review')}<h2 id="strategy-step-heading">Deploy Reinforcements and Review</h2>${warning}${reinforcementContent}${battlefield}${strategyNavigationHtml({backId:'backStrategyEvents',backLabel:'Back to Tomb World Events',continueId:'continueStrategy',continueLabel:'Strategy Phase Complete',disabled:blocked,disabledReason:reason})}`;
@@ -4551,6 +4553,7 @@ document.addEventListener('touchend',function(e){
     $('#dismissGradeMilestone')?.addEventListener('click',()=>{state.gradeMilestone=null;save();render();});
     $$('[data-player-operative]').forEach(button=>button.addEventListener('click',()=>showPlayerOperativeStatus(button.dataset.playerOperative)));
     $('#startTp')?.addEventListener('click',()=>void startTurningPoint());
+    $('#guideWave')?.addEventListener('click',guideReinforcementWave);
     $$('[data-reinforcement-placement]').forEach(input=>input.addEventListener('change',()=>{if(!input.checked&&reconReinforcementReview?.token===state)reconReinforcementReview.reviewed.delete('n:'+input.dataset.reinforcementPlacement);confirmReinforcementPlacement(input.dataset.reinforcementPlacement,input.checked);}));
     $('#retryBlockedReinforcements')?.addEventListener('click',event=>{
       if(!canRetryBlockedReinforcements())return;
@@ -5147,6 +5150,9 @@ document.addEventListener('touchend',function(e){
   }
 
   function confirmReinforcementPlacement(id,confirmed){
+    applyReinforcementPlacement(id,confirmed);
+  }
+  function applyReinforcementPlacement(id,confirmed,batch=false){
     let npo=state.roster.find(item=>item.id===id&&state.reinforcementState.operativeIds.includes(item.id));
     if(!npo?.reinforcement)return;
     if(confirmed&&isHumanNpoReplacementPending(npo)){
@@ -5173,7 +5179,7 @@ document.addEventListener('touchend',function(e){
     npo.ready=npo.deployed&&!npo.dormant;
     const complete=state.reinforcementState.operativeIds.every(operativeId=>state.roster.find(item=>item.id===operativeId)?.reinforcement?.placementConfirmed);
     state.reinforcementState.status=complete?'complete':'placement';
-    save();render();
+    if(!batch){save();render();}
   }
 
   async function rollInitiative(){
@@ -5325,6 +5331,7 @@ document.addEventListener('touchend',function(e){
       state.recapId||=window.TombWorldRecap.newId();
       window.TombWorldRecap.record(state.recapId,{
         id:[state.turningPoint,state.activationNumber,side,activation.activationId,record.sequence].join(':'),turn:state.turningPoint,side,actorName,missionId:state.missionId,
+        ...(record.id==='fight'?{exchanges:summaries.flatMap(a=>(a.fightHistory||[]).map(h=>h.type).filter(type=>['strike','block'].includes(type)))}:{}),
         actionId:record.id,actionName:record.name,apBefore:record.apBefore,apRemaining:record.apRemaining,
         summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||record.summary||'',
         ...(breach?{breach}:{})
@@ -5492,6 +5499,24 @@ document.addEventListener('touchend',function(e){
     try{if(showReconTracking(actor))return true;}catch(error){recordReconLaunchError(error);if(modal.open)closeModal();}
     reconUseManual();return false;
   }
+  function guideReinforcementWave(){
+    const token=state,turn=state.turningPoint;
+    const incoming=state.roster.filter(n=>state.reinforcementState.operativeIds.includes(n.id)&&!n.reinforcement?.placementConfirmed);
+    if(!incoming.length||modal.open)return;
+    const keys=incoming.map(n=>'n:'+n.id);
+    const valid=()=>state===token&&state.turningPoint===turn&&state.reinforcementState.status==='placement'&&incoming.every(n=>state.roster.includes(n)&&!n.reinforcement?.placementConfirmed);
+    const complete=()=>{
+      if(!valid())return;
+      closeModal();
+      reconReinforcementReview={token,turn,reviewed:new Set(keys),active:true};
+      for(const n of incoming)applyReinforcementPlacement(n.id,true,true);
+      save();
+      reconReinforcementReview.active=false;
+      recordRecapArrivals(keys,true);
+      render();
+    };
+    showReconTracking(null,false,false,{valid,identifyAll:true,incoming,guidedWave:keys,reinforcementKeys:keys,changedKeys:keys,complete,manual:()=>closeModal(),closed:()=>{}});
+  }
   function scanReinforcementPositions(){
     if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='strategy'||state.strategyStage!=='summary'||strategyViewStep()!=='review'||state.reinforcementState.status!=='complete'||state.reinforcementState.turningPoint!==state.turningPoint)return false;
     const token=state,turn=state.turningPoint;
@@ -5560,7 +5585,7 @@ document.addEventListener('touchend',function(e){
     if(!canBuildPlayerRoster())throw Error('Operative definitions are not loaded yet.');
     reconCombatMeasurement=null;
     const token=state,turn=state.turningPoint,activationNumber=state.activationNumber,phase=state.phase,activation=state.lastActivation,scanKey=`${turn}:${state.activationNumber}:${actor?.id||''}:${actor?activation?.decisionPass||0:0}`;
-    const np=activeNpos().map(n=>{
+    const np=[...activeNpos(),...(measurement?.incoming||[])].map(n=>{
       const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
       const portrait=experimentalNecronPortraitImage(n);
@@ -5577,7 +5602,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:experimentalFeaturesEnabled()&&(setup||Boolean(measurement?.guidedWave)),guidedWave:measurement?.guidedWave,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{

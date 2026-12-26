@@ -1394,7 +1394,69 @@ function mapCore(){
     const [sy,y]=axis(bounds.t,bounds.b,fit.sy,fit.dy,dy/H,handle.includes('n'));
     return {sx,sy,dx:x,dy:y};
   }
-  return {geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  // Work in the same fitted, rotated coordinate system as the mission walls.
+  function placementTargets(number,board,layout,models,positions,wave=null,random=Math.random){
+    const mission=Number(number),targets={},occupied=[],players=[];
+    if(!layout||!mission||(!wave&&mission===5))return targets;
+    const px=(board.x1-board.x0)/board.width;
+    const incoming=models.filter(m=>wave?wave.includes(m.key):m.side==='npo');
+    for(const m of models){
+      const p=positions[m.key];
+      if(!p||incoming.includes(m))continue;
+      const base={...p,r:m.base/50.8*px};
+      occupied.push(base);
+      if(m.side==='player')players.push(base);
+    }
+    const {fit,rotation,walls,terrain}=layout;
+    const access=layout.doors.filter(d=>d.kind==='hatch'&&d.open);
+    const horizontal=[1,2,6].includes(mission);
+    function zone(p,r){
+      let u=((p.x-board.x0)/(board.x1-board.x0)-.5-fit.dx)/fit.sx+.5;
+      let v=((p.y-board.y0)/(board.y1-board.y0)-.5-fit.dy)/fit.sy+.5;
+      for(let i=0;i<rotation;i++)[u,v]=[v,1-u];
+      const x=45+990*u,y=45+840*v;
+      const rx=990*r/(rotation%2?(board.y1-board.y0)*fit.sy:(board.x1-board.x0)*fit.sx);
+      const ry=840*r/(rotation%2?(board.x1-board.x0)*fit.sx:(board.y1-board.y0)*fit.sy);
+      if(horizontal?x-rx<178:y+ry>725)return -1;
+      if(mission===3&&!wave)return y-ry<185||x<336&&y+ry>591||x>738&&y+ry>455?-1:x<336?0:x<738?1:2;
+      if(mission===4)return y<185||x<470&&y<455?1:y>455?(x<202?3:2):x<740?0:4;
+      return 0;
+    }
+    const {segmentDistance:distance,segmentGap}=trackingCore();
+    const drop=horizontal?{x:110,y:465}:{x:540,y:805};
+    let u=(drop.x-45)/990,v=(drop.y-45)/840;
+    for(let i=0;i<rotation;i++)[u,v]=[1-v,u];
+    const source={x:board.x0+(board.x1-board.x0)*(.5+(u-.5)*fit.sx+fit.dx),y:board.y0+(board.y1-board.y0)*(.5+(v-.5)*fit.sy+fit.dy)};
+    const counts=[0,0,0,0,0],half=Math.floor(incoming.length/2);
+    for(const [i,m] of incoming.entries()){
+      const r=m.base/50.8*px,door=wave&&access[Math.floor(random()*access.length)];
+      if(wave&&!door)break;
+      let best=null,score=-Infinity;
+      const step=door?px/8:px/3;
+      const start=(axis,min)=>Math.max(min+r+2,door?door[axis]-3*px:0);
+      for(let x=start('x',board.x0);x<board.x1-r-2&&(!door||x<=door.x+3*px);x+=step){
+        for(let y=start('y',board.y0);y<board.y1-r-2&&(!door||y<=door.y+3*px);y+=step){
+          const p={x,y,r},room=zone(p,r);
+          if(room<0)continue;
+          if(!wave&&mission===4&&(room===0)!==(i<half))continue;
+          if(door&&distance(p,...door.access)>r+.9*px)continue;
+          if(occupied.some(q=>Math.hypot(x-q.x,y-q.y)<r+q.r+2))continue;
+          if(walls.some(([a,b])=>distance(p,a,b)<r+3)||terrain.some(t=>t.kind!=='teleport'&&Math.hypot(x-t.x,y-t.y)<r+t.r))continue;
+          if(wave&&players.some(q=>Math.hypot(x-q.x,y-q.y)<r+q.r+px))continue;
+          const enemy=Math.min(...(players.length?players:[source]).map(q=>Math.hypot(x-q.x,y-q.y)));
+          const spread=Math.min(12*px,...occupied.map(q=>Math.hypot(x-q.x,y-q.y)));
+          const cover=walls.some(([a,b])=>distance(p,a,b)<=r+px&&segmentGap(p,source,a,b)===0)
+            ||terrain.some(t=>t.kind!=='teleport'&&Math.hypot(x-t.x,y-t.y)<=r+t.r+px&&distance(t,p,source)<t.r);
+          if(!wave&&mission!==4&&!cover)continue;
+          const value=wave?-enemy+(cover?px:0):spread-enemy*.1-counts[room]*40*px;
+          if(value>score){score=value;best={...p,room,door:door?.id};}
+        }
+      }
+      if(best){targets[m.key]=best;occupied.push(best);if(!wave)counts[best.room]++;}
+    }
+    return targets;
+  }
+  return {placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -1843,6 +1905,7 @@ function trackingUI(){
       layoutEdited=true;refreshMap();
     }
     function reviewTerrain(){
+      stopGuide();
       pendingPlacement=null;plan=null;nextPlan=null;terrainLocked=true;stage='terrain';update();
     }
     function movableAt(p){
@@ -1923,6 +1986,97 @@ function trackingUI(){
       loupe.dataset.centerX=String(center.x);loupe.dataset.centerY=String(center.y);
       loupe.hidden=false;
     }
+    let guide=null,guideTimer=null,guideUnavailable=false;
+    const guidedKeys=config.guidedWave||null;
+    function beginGuide(){
+      if(!config.guidePlacement||!mapLayout||guide||(!config.setup&&!guidedKeys))return;
+      const targets=maps.placementTargets(config.missionNumber,board,mapLayout,models,positions,guidedKeys);
+      if(!Object.keys(targets).length){
+        guideUnavailable=true;
+        return;
+      }
+      guide={targets,baseline:frame,review:false};
+      selected=Object.keys(targets)[0];
+      guideTimer=setTimeout(scanGuide,1200);
+    }
+    function stopGuide(){
+      clearTimeout(guideTimer);
+      guide=null;guideUnavailable=false;
+    }
+    function guideStatus(key){
+      const p=positions[key],target=guide.targets[key];
+      return !p?'pending':core.dist(p,target)<=target.r*.55?'matched':'offset';
+    }
+    function paintGuide(){
+      const ctx=canvas.getContext('2d');
+      ctx.save();
+      ctx.setTransform(canvas.width/frame.width,0,0,canvas.height/frame.height,0,0);
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 15px system-ui';
+      function circle(p,r,color,label,dashed){
+        ctx.setLineDash(dashed?[6,4]:[]);
+        ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);
+        ctx.lineWidth=5;ctx.strokeStyle='#06100c';ctx.stroke();
+        ctx.lineWidth=2.5;ctx.strokeStyle=color;ctx.stroke();
+        ctx.setLineDash([]);ctx.strokeStyle='#06100c';ctx.lineWidth=4;
+        ctx.strokeText(label,p.x,p.y);ctx.fillStyle=color;ctx.fillText(label,p.x,p.y);
+      }
+      models.forEach((m,i)=>{
+        const target=guide.targets[m.key];if(!target)return;
+        const status=guideStatus(m.key);
+        if(status!=='matched')circle(target,target.r,'#ffdc58',String(i+1),true);
+        if(status!=='pending')circle(positions[m.key],target.r,status==='matched'?'#76f5a8':'#ff7676',String(i+1),false);
+      });
+      ctx.restore();
+    }
+    async function scanGuide(){
+      clearTimeout(guideTimer);
+      const run=guide;
+      if(!run||!live()||stage!=='identify'||run.busy||run.review)return;
+      run.busy=true;
+      const request=new AbortController(),timeout=setTimeout(()=>request.abort(),12000);
+      try{
+        const photo=await cameraFrame(request.signal);
+        if(!live()||guide!==run||stage!=='identify'||run.review)return;
+        if(Math.abs(photo.width/photo.height-capture.rawAspect)>.025)throw Error('Camera framing changed');
+        const detail=registeredRecapPhoto(photo,capture,frame);
+        const {width:w,height:h}=frame,out=resized(detail,w,h);
+        const pixels=c=>c.getContext('2d').getImageData(0,0,w,h).data;
+        const data=pixels(out),before=pixels(run.baseline);
+        const stable=run.previous&&core.stableImage(run.previous,data,w,h);
+        run.previous=data;
+        if(!stable||dragging)return;
+        const found={};
+        for(const [key,target] of Object.entries(run.targets)){
+          const {x,y,r}=target;
+          let count=0,sx=0,sy=0;
+          for(let j=Math.max(0,Math.floor(y-r*1.8));j<Math.min(h,y+r*1.8);j++){
+            for(let i=Math.max(0,Math.floor(x-r*1.8));i<Math.min(w,x+r*1.8);i++){
+              const k=(j*w+i)*4;
+              if(Math.hypot(i-x,j-y)>1.8*r||Math.abs(data[k]-before[k])+Math.abs(data[k+1]-before[k+1])+Math.abs(data[k+2]-before[k+2])<85)continue;
+              count++;sx+=i;sy+=j;
+            }
+          }
+          if(count<.45*r*r||count>5*r*r)continue;
+          const point={x:sx/count,y:sy/count};
+          const hit=snapping.identify(data,w,h,point,r,()=>false)?.hit||point;
+          if(!core.inside(hit,board)||core.dist(hit,target)>1.8*r||Object.values(found).some(q=>core.dist(hit,q)<r+q.r-1))continue;
+          if(Object.entries(positions).some(([id,q])=>!run.targets[id]&&core.dist(hit,q)<r+q.r-1))continue;
+          found[key]={x:hit.x,y:hit.y,r,template:core.patch(data,w,h,hit,r)};
+        }
+        for(const key in run.targets)delete positions[key];
+        Object.assign(positions,found);
+        frame=out;if(detail.width>w)detailFrames.set(out,detail);
+        recapSources.set(out,{source:photo,cal:capture});
+        run.review=run.review||Object.keys(run.targets).every(key=>guideStatus(key)==='matched');
+        if(run.review)selected=models.find(m=>!positions[m.key])?.key||selected;
+        update();
+      }catch(error){
+        if(live()&&guide===run){run.review=true;update();tell('Camera scan failed. Retry or correct positions manually.');}
+      }finally{
+        clearTimeout(timeout);run.busy=false;
+        if(live()&&guide===run&&!run.review&&stage==='identify')guideTimer=setTimeout(scanGuide,1100);
+      }
+    }
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
@@ -1937,6 +2091,7 @@ function trackingUI(){
           ctx.lineWidth=3;ctx.strokeStyle='#ffd077';ctx.stroke();ctx.restore();
         }
       }
+      if(stage==='identify'&&guide)paintGuide();
       if(stage==='identify'&&pendingPlacement){
         const ctx=canvas.getContext('2d'),p=pendingPlacement.hit;
         ctx.save();ctx.setLineDash([4,3]);ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.beginPath();ctx.arc(p.x,p.y,p.r+1,0,Math.PI*2);ctx.stroke();ctx.strokeStyle='#f0c66a';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
@@ -1981,7 +2136,7 @@ function trackingUI(){
     }
     function update(){
       hideLoupe();
-      setRefreshAction(canPosition()?'Live Preview':'Refresh Camera');
+      setRefreshAction(!guide&&canPosition()?'Live Preview':'Refresh Camera');
       const layoutChanged=setPlanLayout(['move-review','control-review','correct-shot'].includes(stage)||stage==='plan'&&Boolean(plan));
       if(planLayout){if(stage==='plan'&&plan)photoFrame.before(recommendation);else photoFrame.after(recommendation);}
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
@@ -2043,6 +2198,24 @@ function trackingUI(){
         const current=models.find(m=>m.key===selected);
         showIdentity(current,missing);
         tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':s.frame?'Only uncertain or new miniatures need correction. Tap or slide to select this miniature.':'Tap or slide to select this miniature.');
+        if(guideUnavailable){
+          tell('No safe camera targets. Check open hatchways or place manually using the mission rules.');
+          controls.append(button('Review Terrain',reviewTerrain,'ghost'));
+        }
+        if(guide){
+          const keys=Object.keys(guide.targets);
+          const matched=keys.filter(key=>guideStatus(key)==='matched').length;
+          const offset=keys.filter(key=>guideStatus(key)==='offset').length;
+          const note=!guide.review?'Scanning automatically. Keep hands clear.':missing.length?'Tap or slide to identify '+current.name+'.':'Review the positions. Tap or slide to correct a miniature.';
+          tell(matched+'/'+keys.length+' on target · '+offset+' off target. Place NPOs in numbered yellow rings. '+note);
+          if(!guide.review){
+            controls.append(button('Review Placement',()=>{guide.review=true;clearTimeout(guideTimer);update();},'primary'));
+          }else{
+            controls.append(button('Rescan Placement',()=>{guide.review=false;guide.previous=null;update();void scanGuide();},'ghost'));
+          }
+          controls.append(button('Use Manual Positions',()=>{stopGuide();update();},'ghost'));
+          if(!guide.review||(offset&&!pendingPlacement)){repaint();reportResolution();return;}
+        }
         if(pendingPlacement?.key===selected){
           tell(pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
           controls.append(button('Confirm Miniature Position',()=>{
@@ -2051,7 +2224,7 @@ function trackingUI(){
           },'primary'));
           if(pendingPlacement.reason==='terrain'&&mapLayout)controls.append(button('Adjust Terrain',reviewTerrain,'ghost'));
         }
-        if(!missing.length&&!pendingPlacement)controls.append(button('Confirm Operative Positions',()=>{if(mapped||postMoveComparison||(config.measure&&!movingKey()&&!fullIdentification))assess();else{stage='terrain';update();}},'primary'));
+        if(!missing.length&&!pendingPlacement&&(!guide||Object.keys(guide.targets).every(k=>guideStatus(k)==='matched')))controls.append(button('Confirm Operative Positions',()=>{if(mapped||postMoveComparison||(config.measure&&!movingKey()&&!fullIdentification))assess();else{stage='terrain';update();}},'primary'));
       }else if(stage==='terrain'){
         if(mapLayout){
           if(!terrainLocked){
@@ -2075,7 +2248,7 @@ function trackingUI(){
           const check=document.createElement('label');check.className='rt-check';const input=document.createElement('input');input.type='checkbox';input.checked=mapped;input.onchange=()=>{mapped=input.checked;};check.append(input,document.createTextNode(' All blocking terrain is marked; verify physical board and open hatchways.'));controls.append(check);
         }
         const missing=models.some(m=>!positions[m.key]);
-        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':config.measure?'Confirm Positions':'Assess Battlefield',()=>{if(!live())return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';update();return;}assess();},'primary'));
+        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':config.measure?'Confirm Positions':'Assess Battlefield',()=>{if(!live())return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';beginGuide();update();return;}assess();},'primary'));
         if(mapLayout)controls.append(button('Unlock Connected Walls',()=>{terrainLocked=false;dragging=null;update();},'ghost'));
       }else if(stage==='wall'){tell(wallStart?'Tap the other end of this wall.':'Tap the first end of the wall.');controls.append(button('Cancel Wall',()=>{wallStart=null;stage='terrain';update();},'ghost'));}
       else if(stage==='objective'){tell('Tap the centre of an objective.');controls.append(button('Cancel Objective',()=>{stage='terrain';update();},'ghost'));}
@@ -2200,6 +2373,7 @@ function trackingUI(){
       update();
     }
     function resetCalibration(attemptAutomatic=false){
+      stopGuide();
       if(!raw)return;
       hideLoupe();
       postMoveComparison=null;moveReviewed=false;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
@@ -2271,6 +2445,10 @@ function trackingUI(){
             mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           }
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
+          if(guidedKeys&&mapLayout){
+            guidedKeys.forEach(key=>delete positions[key]);
+            stage='terrain';terrainLocked=true;update();return true;
+          }
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
           cameraState.textContent='Camera connected · '+matched.length+'/'+models.length+' tracked · '+moves+' moved'+(missing.length?' · Correct uncertain models':'')+(!autoRectified?' · Manual crop':'');
@@ -2537,6 +2715,7 @@ function trackingUI(){
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
     refresh.onclick=()=>{
+      if(guide&&stage==='identify'){guide.review=false;guide.previous=null;update();void scanGuide();return;}
       if(positioning){
         positioning.capture=true;refresh.disabled=true;
         cameraState.textContent='Preparing stable capture…';
@@ -2647,6 +2826,7 @@ function trackingUI(){
       if(movingKey()&&models.every(m=>positions[m.key]))assess();else update();
     }
     function identifyAt(p){
+      if(guide&&!guide.review)return;
       const m=models.find(m=>m.key===selected);if(!m)return;
       const r=Math.max(5,Math.round((m.base||32)/50.8*(board.x1-board.x0)/board.width));
       const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
