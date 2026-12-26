@@ -25,7 +25,7 @@ import pystray
 import relay
 import usb_camera
 from controller import (DATA_DIR, PRODUCT, VERSION, InstanceLock, RelayController,
-                        load_config, new_config, save_config, validated_config, test_camera)
+                        load_config, new_config, save_config, validated_config, test_camera, apply_discovery)
 
 ASSETS = Path(__file__).resolve().parent
 EXE = Path(sys.executable).resolve()
@@ -383,6 +383,8 @@ class RelayWindow:
                     self.add_log(value)
                 elif kind=="stopped":
                     self.root.after(25,self.after_stop)
+                elif kind in ("rediscovered", "test-rediscovered"):
+                    self.remember_camera(value, testing=kind=="test-rediscovered")
                 elif kind=="test-result":
                     self.test_active=False
                     self.test_button.configure(state="normal")
@@ -556,6 +558,26 @@ class RelayWindow:
             self.set_status("Paused")
             self.status_detail.set("Relay paused · no camera requests")
 
+    def remember_camera(self, change, testing):
+        try:
+            saved, display, message = apply_discovery(
+                self.config, self.fields(), change, self.directory, testing=testing)
+        except (OSError, ValueError, KeyError, TypeError):
+            self.add_log("Camera found but could not save its new IP. Check the settings file.")
+            return
+        if display:
+            self.url.set(change[1])
+        if message:
+            self.add_log(message)
+        if saved is not self.config:
+            self.config = saved
+            self.draft = dict(saved)
+            # A test uses a temporary camera. Reload the running worker only
+            # for that case, never interrupt a gameplay snapshot.
+            if testing and self.controller.running and self.status != "Stopping…" and not self.exiting:
+                self.restarting = True
+                self.pause()
+
     def test(self):
         if self.test_active or self.load_error or self.exiting:
             return
@@ -569,10 +591,13 @@ class RelayWindow:
         self.status_detail.set("Testing camera snapshot…")
         def run():
             try:
-                jpeg = test_camera(config)
+                discoveries = []
+                jpeg = test_camera(config, lambda kind, value: discoveries.append(value))
                 with Image.open(io.BytesIO(jpeg)) as image:
                     image.load()
                     width, height = image.size
+                for change in discoveries:
+                    self.emit("test-rediscovered", change)
                 self.emit("test-result",(f"Camera test passed · {width} × {height}", jpeg))
             except Exception as exc:
                 self.emit("test-result",(f"Camera test failed: {exc}", None))

@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -12,7 +14,7 @@ from pathlib import Path
 import relay
 import usb_camera
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 PRODUCT = "Tomb World Camera Relay"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TombWorldWebRTC"
 
@@ -91,15 +93,62 @@ class InstanceLock:
             self.handle = None
 
 
-def make_camera(config, network_factory=relay.Camera):
+class DesktopCamera(relay.Camera):
+    """Notify the desktop only after the engine verifies the JPEG and Windows MAC."""
+    def __init__(self, url, mac, emit):
+        super().__init__(url, mac)
+        self.emit = emit
+        self.address = url
+
+    def read(self, ip):
+        data = super().read(ip)
+        if (self.mac and sys.platform == "win32" and re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", self.url.hostname)
+                and ip != self.url.hostname):
+            old = self.address
+            # Keep the original port (including implicit HTTP port), path and query.
+            self.address = old.replace(self.url.hostname, ip, 1)
+            self.url = relay.target(self.address)
+            self.emit("rediscovered", (old, self.address, self.mac))
+        return data
+
+
+def apply_discovery(saved, fields, change, directory, *, testing=False):
+    """Run on the UI thread. Never commit other edits or replace a different camera."""
+    old, new, mac = change
+
+    def matches(config, allow_empty=False):
+        if not config or config.get("source", "network") != "network" or config["url"].strip() != old:
+            return False
+        actual = re.sub(r"[^a-fA-F0-9]", "", config["mac"]).lower()
+        return actual == mac or (allow_empty and not config["mac"].strip())
+
+    display = matches(fields)
+    if testing and not display:
+        return saved, False, None
+    if not matches(saved, allow_empty=testing):
+        return saved, display, "Camera found. Select Save Settings to keep this address." if display else None
+    if load_config(directory) != saved:
+        raise ValueError("Settings changed on disk")
+    updated = dict(saved, url=new)
+    if not saved["mac"]:
+        updated["mac"] = fields["mac"].strip()
+    saved = save_config(updated, directory)
+    message = (f"Camera rediscovered by MAC address. IP updated from "
+               f"{relay.target(old).hostname} to {relay.target(new).hostname}.")
+    return saved, display, message
+
+
+def make_camera(config, network_factory=None, emit=None):
     if config.get("source", "network") == "usb":
         return usb_camera.USBCamera(config["device"], config["resolution"])
-    return network_factory(config["url"], config["mac"])
+    if network_factory is None and emit is not None:
+        return DesktopCamera(config["url"], config["mac"], emit)
+    return (network_factory or relay.Camera)(config["url"], config["mac"])
 
 
 class RelayController:
     """One asyncio worker; no frame polling, subprocess or timer while paused."""
-    def __init__(self, emit, factory=relay.Relay, camera_factory=relay.Camera):
+    def __init__(self, emit, factory=relay.Relay, camera_factory=None):
         self.emit = emit
         self.factory = factory
         self.camera_factory = camera_factory
@@ -136,7 +185,7 @@ class RelayController:
             self.emit("stopped", "Paused")
 
     async def _run(self, config):
-        worker = self.factory(config["code"], make_camera(config, self.camera_factory),
+        worker = self.factory(config["code"], make_camera(config, self.camera_factory, self.emit),
                               hostname=config["hostname"])
         loop = asyncio.get_running_loop()
         task = asyncio.create_task(worker.run())
@@ -162,6 +211,6 @@ class RelayController:
                     pass
 
 
-def test_camera(config):
+def test_camera(config, emit=None):
     config = validated_config(config)
-    return make_camera(config).snapshot()
+    return make_camera(config, emit=emit).snapshot()
