@@ -4317,10 +4317,10 @@ document.addEventListener('touchend',function(e){
     const unresolved=!canLeaveStrategyEvents();
     const blocked=!canCompleteStrategyPhase();
     const warning=unresolved?'<div class="summary-box strategy-warning"><strong>Event resolution is incomplete.</strong><p>Return to Tomb World Events and finish the required event transaction.</p></div>':'';
-    const placementChecklist=deployingNpos.length?`<div class="checklist">${placements}</div>`:'';
     const canGuide=experimentalFeaturesEnabled()&&reconTrackingEnabled()&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
     const guideButton=canGuide?'<button type="button" id="guideWave" class="btn primary">Guide Reinforcement Placement</button>':'';
-    const reinforcementContent=`${guideButton}${placementChecklist}${reinforcementCard}`;
+    const placementChecklist=deployingNpos.length?`${guideButton}<div class="checklist">${placements}</div>`:'';
+    const reinforcementContent=`${placementChecklist}${reinforcementCard}`;
     const reason=state.reinforcementState.status==='placement'?'Confirm every reinforcement placement before completing the Strategy Phase.':missionStrategyPending()?'Resolve the mandatory mission Strategy Phase rule before completing the Strategy Phase.':unresolved?'Resolve the required Tomb World event or redraw before completing the Strategy Phase.':'';
     return `${strategyProgressHtml('review')}<h2 id="strategy-step-heading">Deploy Reinforcements and Review</h2>${warning}${reinforcementContent}${battlefield}${strategyNavigationHtml({backId:'backStrategyEvents',backLabel:'Back to Tomb World Events',continueId:'continueStrategy',continueLabel:'Strategy Phase Complete',disabled:blocked,disabledReason:reason})}`;
   }
