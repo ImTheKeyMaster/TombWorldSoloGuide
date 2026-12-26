@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.0
+# Tomb World Battle Guide v11.1.1
+
+## v11.1.1
+
+Experimental deployment and reinforcement guides leave more space around walls and track nearby miniatures at their actual positions. Review can accept placements outside the automatic tolerance.
 
 ## v11.1.0
 

@@ -926,7 +926,53 @@ function trackingCore(){
     if(actorKey){const results=diagnostics.filter(d=>d.actor===actorKey);return results.length&&results.every(terminal)?results[0]:null;}
     return diagnostics.length&&diagnostics.every(terminal)?diagnostics[0]:null;
   }
-  return {dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,controlContacts,targetingAssessment};
+  // Score compact changes relative to the empty board. Nearby walls and
+  // printed circles must not pull a placement onto an unchanged feature.
+  function placementMatches(before,data,w,h,targets,positions={},walls=[]){
+    const motion=motionMap(before,data,w,h,true,true,true),found={};
+    if(!motion)return found;
+    const occupied=Object.entries(positions).filter(([key])=>!targets[key]).map(([,p])=>p);
+    const candidates=[];
+    for(const [key,target] of Object.entries(targets)){
+      const {r}=target,reach=2.6*r,step=Math.max(1,Math.round(r/6));
+      let best=null;
+      for(let dy=-Math.floor(reach);dy<=reach;dy+=step){
+        for(let dx=-Math.floor(reach);dx<=reach;dx+=step){
+          const p={x:target.x+dx,y:target.y+dy},gap=Math.hypot(dx,dy);
+          if(gap>reach||p.x<r||p.y<r||p.x>w-r||p.y>h-r)continue;
+          const inner=motion(p,.78*r),outer=motion(p,1.45*r);
+          if(inner<.17||inner-outer<.075)continue;
+          const score=inner-.85*outer-.045*gap/r;
+          if(!best||score>best.score)best={p,score};
+        }
+      }
+      if(!best)continue;
+      // Centre on the changed footprint, including low-contrast bases.
+      let sx=0,sy=0,n=0;
+      for(let j=-Math.ceil(r);j<=r;j++)for(let i=-Math.ceil(r);i<=r;i++){
+        if(i*i+j*j>r*r)continue;
+        const p={x:Math.round(best.p.x+i),y:Math.round(best.p.y+j)};
+        if(motion(p,0)){sx+=p.x;sy+=p.y;n++;}
+      }
+      if(n<.4*r*r)continue;
+      const hit={x:sx/n,y:sy/n,r};
+      if(walls.some(([a,b])=>segmentGap(target,hit,a,b)===0))continue;
+      candidates.push({key,hit,gap:dist(hit,target)});
+    }
+    // If two targets see the same miniature, the nearer one owns it.
+    for(const {key,hit} of candidates.sort((a,b)=>a.gap-b.gap)){
+      if(occupied.some(q=>dist(hit,q)<hit.r+q.r-1))continue;
+      found[key]={...hit,template:patch(data,w,h,hit,hit.r)};
+      occupied.push(hit);
+    }
+    return found;
+  }
+  function placementStatus(p,target,board){
+    if(!p)return 'pending';
+    const inch=(board.x1-board.x0)/board.width;
+    return dist(p,target)<=Math.max(1.15*inch,1.5*target.r)?'matched':'offset';
+  }
+  return {placementMatches,placementStatus,dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,controlContacts,targetingAssessment};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -1433,22 +1479,27 @@ function mapCore(){
       if(wave&&!door)break;
       let best=null,score=-Infinity;
       const step=door?px/8:px/3;
-      const start=(axis,min)=>Math.max(min+r+2,door?door[axis]-3*px:0);
-      for(let x=start('x',board.x0);x<board.x1-r-2&&(!door||x<=door.x+3*px);x+=step){
-        for(let y=start('y',board.y0);y<board.y1-r-2&&(!door||y<=door.y+3*px);y+=step){
+      // Keep full bases clear of the board rim and the physical width of
+      // wall panels and pillars, even with small alignment errors.
+      const edge=r+.5*px;
+      const start=(axis,min)=>Math.max(min+edge,door?door[axis]-3*px:0);
+      for(let x=start('x',board.x0);x<board.x1-edge&&(!door||x<=door.x+3*px);x+=step){
+        for(let y=start('y',board.y0);y<board.y1-edge&&(!door||y<=door.y+3*px);y+=step){
           const p={x,y,r},room=zone(p,r);
           if(room<0)continue;
           if(!wave&&mission===4&&(room===0)!==(i<half))continue;
           if(door&&distance(p,...door.access)>r+.9*px)continue;
           if(occupied.some(q=>Math.hypot(x-q.x,y-q.y)<r+q.r+2))continue;
-          if(walls.some(([a,b])=>distance(p,a,b)<r+3)||terrain.some(t=>t.kind!=='teleport'&&Math.hypot(x-t.x,y-t.y)<r+t.r))continue;
+          const clearance=Math.min(...walls.map(([a,b])=>distance(p,a,b)))-r;
+          if(clearance<.65*px||terrain.some(t=>t.kind!=='teleport'&&Math.hypot(x-t.x,y-t.y)<r+t.r+.2*px))continue;
           if(wave&&players.some(q=>Math.hypot(x-q.x,y-q.y)<r+q.r+px))continue;
           const enemy=Math.min(...(players.length?players:[source]).map(q=>Math.hypot(x-q.x,y-q.y)));
           const spread=Math.min(12*px,...occupied.map(q=>Math.hypot(x-q.x,y-q.y)));
           const cover=walls.some(([a,b])=>distance(p,a,b)<=r+px&&segmentGap(p,source,a,b)===0)
             ||terrain.some(t=>t.kind!=='teleport'&&Math.hypot(x-t.x,y-t.y)<=r+t.r+px&&distance(t,p,source)<t.r);
           if(!wave&&mission!==4&&!cover)continue;
-          const value=wave?-enemy+(cover?px:0):spread-enemy*.1-counts[room]*40*px;
+          const space=Math.min(clearance,1.25*px);
+          const value=space+(wave?-enemy+(cover?px:0):spread-enemy*.1-counts[room]*40*px);
           if(value>score){score=value;best={...p,room,door:door?.id};}
         }
       }
@@ -2005,7 +2056,7 @@ function trackingUI(){
     }
     function guideStatus(key){
       const p=positions[key],target=guide.targets[key];
-      return !p?'pending':core.dist(p,target)<=target.r*.55?'matched':'offset';
+      return core.placementStatus(p,target,board);
     }
     function paintGuide(){
       const ctx=canvas.getContext('2d');
@@ -2045,24 +2096,7 @@ function trackingUI(){
         const stable=run.previous&&core.stableImage(run.previous,data,w,h);
         run.previous=data;
         if(!stable||dragging)return;
-        const found={};
-        for(const [key,target] of Object.entries(run.targets)){
-          const {x,y,r}=target;
-          let count=0,sx=0,sy=0;
-          for(let j=Math.max(0,Math.floor(y-r*1.8));j<Math.min(h,y+r*1.8);j++){
-            for(let i=Math.max(0,Math.floor(x-r*1.8));i<Math.min(w,x+r*1.8);i++){
-              const k=(j*w+i)*4;
-              if(Math.hypot(i-x,j-y)>1.8*r||Math.abs(data[k]-before[k])+Math.abs(data[k+1]-before[k+1])+Math.abs(data[k+2]-before[k+2])<85)continue;
-              count++;sx+=i;sy+=j;
-            }
-          }
-          if(count<.45*r*r||count>5*r*r)continue;
-          const point={x:sx/count,y:sy/count};
-          const hit=snapping.identify(data,w,h,point,r,()=>false)?.hit||point;
-          if(!core.inside(hit,board)||core.dist(hit,target)>1.8*r||Object.values(found).some(q=>core.dist(hit,q)<r+q.r-1))continue;
-          if(Object.entries(positions).some(([id,q])=>!run.targets[id]&&core.dist(hit,q)<r+q.r-1))continue;
-          found[key]={x:hit.x,y:hit.y,r,template:core.patch(data,w,h,hit,r)};
-        }
+        const found=core.placementMatches(before,data,w,h,run.targets,positions,walls);
         for(const key in run.targets)delete positions[key];
         Object.assign(positions,found);
         frame=out;if(detail.width>w)detailFrames.set(out,detail);
@@ -2082,7 +2116,9 @@ function trackingUI(){
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
       canvas.classList.toggle('rt-identify-mode',stage==='identify'||stage==='move-review');
       if(!frame)return;
-      draw(canvas,frame,positions,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,['identify','move-review'].includes(stage)?selected:null);
+      // Guided bases already have a single numbered ring at the measured centre.
+      const visible=guide&&stage==='identify'?Object.fromEntries(Object.entries(positions).filter(([k])=>!guide.targets[k])):positions;
+      draw(canvas,frame,visible,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,stage==='plan'?nextPlan:null,reused,['identify','move-review'].includes(stage)?selected:null);
       if(['control-review','correct-shot'].includes(stage)&&contactReview){
         const ctx=canvas.getContext('2d');
         for(const key of [contactReview.actor.key,...contactReview.contacts.map(c=>c.key)]){
@@ -2207,12 +2243,13 @@ function trackingUI(){
           const matched=keys.filter(key=>guideStatus(key)==='matched').length;
           const offset=keys.filter(key=>guideStatus(key)==='offset').length;
           const note=!guide.review?'Scanning automatically. Keep hands clear.':missing.length?'Tap or slide to identify '+current.name+'.':'Review the positions. Tap or slide to correct a miniature.';
-          tell(matched+'/'+keys.length+' on target · '+offset+' off target. Place NPOs in numbered yellow rings. '+note);
+          tell(matched+'/'+keys.length+' placed'+(offset?' · '+offset+' to review':'')+'. '+(matched<keys.length?'Place near the yellow rings. ':'')+note);
           if(!guide.review){
             controls.append(button('Review Placement',()=>{guide.review=true;clearTimeout(guideTimer);update();},'primary'));
           }else{
             controls.append(button('Rescan Placement',()=>{guide.review=false;guide.previous=null;update();void scanGuide();},'ghost'));
           }
+          if(guide.review&&offset)controls.append(button('Accept Actual Positions',()=>{stopGuide();update();},'primary'));
           controls.append(button('Use Manual Positions',()=>{stopGuide();update();},'ghost'));
           if(!guide.review||(offset&&!pendingPlacement)){repaint();reportResolution();return;}
         }
