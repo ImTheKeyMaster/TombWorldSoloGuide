@@ -887,3 +887,33 @@ console.log('Legacy sarcophagus registration and missing-evidence fallback passe
   a.equal(target.door,1);
   a.ok(c.segmentDistance(target,...c.maps.geometry(4,b,0,[1]).doors[1].access)<target.r+20);
 }
+
+// Destroy Sarcophagus: slightly offset placements, including a pale ninth
+// model and a global exposure shift. Save observed centres, never the hints.
+{
+  const w=600,h=440,b={x0:0,y0:0,x1:w,y1:h,width:30,height:22};
+  const layout=c.maps.geometry(4,b);
+  const roster=Array.from({length:9},(_,i)=>({key:'n:'+(i+1),side:'npo',base:i<7?32:28.5}));
+  const targets=c.maps.placementTargets(4,b,layout,roster,{});
+  const before=new Uint8ClampedArray(w*h*4).fill(120),after=new Uint8ClampedArray(w*h*4).fill(131);
+  a.equal(Object.keys(targets).length,9);
+  a.deepEqual(c.placementMatches(before,after,w,h,targets),{});
+  const actual={};
+  for(const [key,p] of Object.entries(targets)){
+    a.ok(layout.walls.every(wall=>c.segmentDistance(p,...wall)>=p.r+13));
+    const q=actual[key]={x:p.x+(p.x>300?-10:10),y:p.y-3};
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(Math.hypot(x-q.x,y-q.y)<p.r){
+      after.fill(key==='n:9'?115:35,(y*w+x)*4,(y*w+x)*4+3);
+    }
+  }
+  const found=c.placementMatches(before,after,w,h,targets,{},layout.walls);
+  for(const [key,p] of Object.entries(targets)){
+    a.equal(c.placementStatus(found[key],p,b),'matched',key);
+    a.ok(c.dist(found[key],actual[key])<3,key+' follows the physical miniature');
+  }
+  const p=targets['n:9'];
+  a.equal(c.placementStatus({...p,x:p.x+20},p,b),'matched');
+  a.equal(c.placementStatus({...p,x:p.x+30},p,b),'offset');
+  a.equal(c.placementStatus(null,p,b),'pending');
+  a.equal(Object.keys(c.placementMatches(before,after,w,h,{a:p,b:p})).length,1);
+}

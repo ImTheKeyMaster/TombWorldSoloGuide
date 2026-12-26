@@ -1300,7 +1300,7 @@ with sync_playwright() as p:
     click('Confirm Board Area')
     click('Lock Connected Walls')
     click('Confirm Mission Layout')
-    page.evaluate("""()=>{const c=photo.getContext('2d');c.fillStyle='#cc7777';c.beginPath();c.arc(36+.88*target[0],26.4+.88*target[1],10,0,7);c.fill()}""")
+    page.evaluate("""()=>{const c=photo.getContext('2d');c.fillStyle='#444444';c.beginPath();c.arc(36+.88*(target[0]-12),26.4+.88*target[1],10,0,7);c.fill()}""")
     page.get_by_text('Confirm Operative Positions',exact=True).wait_for()
     click('Confirm Operative Positions')
     assert page.evaluate('window.done') and not errors
