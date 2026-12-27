@@ -1346,6 +1346,8 @@ with sync_playwright() as p:
     }""")
     page.get_by_text('Accept NPO Positions',exact=True).wait_for()
     assert 'red markers' in page.locator('.rt-status').inner_text()
+    assert not page.get_by_text('Rescan Placement',exact=True).count()
+    assert page.get_by_text('Refresh Camera',exact=True).is_visible()
     count=page.evaluate('scans')
     page.wait_for_timeout(1300)
     assert page.evaluate('scans')==count
@@ -1371,5 +1373,29 @@ with sync_playwright() as p:
     click('Confirm Operative Positions')
     assert page.evaluate('window.done') and not errors
     assert page.evaluate('document.documentElement.scrollWidth<=390')
+    # A completed wave can coexist with unconfirmed positions elsewhere.
+    page.evaluate("""()=>{
+      document.querySelector('#host').replaceChildren();
+      marks={};photo.getContext('2d').fillStyle='#303030';photo.getContext('2d').fillRect(0,0,600,440);
+      const models=['Scarab Swarm','Necron Warrior','Crawler','Warrior'].map((name,i)=>({...reconConfig.models[0],name,key:'n:'+i}));
+      const wave=['n:2','n:3'];
+      TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,missionNumber:4,measure:true,identifyAll:true,guidePlacement:true,openDoors:[1],token:{},
+        models,guidedWave:wave,reinforcementKeys:wave,complete:()=>window.done=true});
+    }""")
+    click('Confirm Board Area')
+    click('Lock Connected Walls')
+    click('Confirm Mission Layout')
+    page.evaluate("Object.values(marks).forEach(([x,y])=>base(x,y))")
+    for attempt in range(2):
+        page.wait_for_function("document.querySelector('.rt-status').textContent.includes('2/2 reinforcements placed')")
+        status=page.locator('.rt-status').inner_text()
+        assert 'couldn’t confirm' in status,status
+        assert '#1 Scarab Swarm, #2 Necron Warrior' in status and 'base of #1' in status,status
+        assert '2/4 identified on the battlefield' in page.locator('.rt-identify-progress').inner_text()
+        assert not page.get_by_text('Rescan Placement',exact=True).count()
+        assert page.evaluate('document.documentElement.scrollWidth<=390') and not errors
+        if not attempt:
+            click('Refresh Camera')
+            assert 'Scanning automatically' in page.locator('.rt-status').inner_text()
     browser.close()
 print("Tactical scan browser workflow passed.")

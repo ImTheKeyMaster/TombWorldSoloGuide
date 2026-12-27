@@ -1881,7 +1881,7 @@ function trackingUI(){
       const roster=identityRoster(),index=roster.indexOf(current);
       identity.hidden=false;identity.dataset.modelKey=current.key;
       identityName.textContent=(models.indexOf(current)+1)+'. '+current.name;
-      identityProgress.textContent=(roster.length-missing.length)+'/'+roster.length+' identified';
+      identityProgress.textContent=(roster.length-missing.length)+'/'+roster.length+(guidedKeys?' identified on the battlefield':' identified');
       prevModel.disabled=index<=0;nextModel.disabled=index>=roster.length-1;
       identity.querySelector('.rt-identify-nav').hidden=roster.length<=1;
       if(current.portrait){
@@ -2300,7 +2300,6 @@ function trackingUI(){
             if(!live()||setupSide!=='npo'||dragging)return;
             stopGuide();setupSide='player';selected='';update();
           },'primary'));
-          if(guide)controls.append(button('Rescan Placement',resumeGuide,'ghost'));
           repaint();reportResolution();return;
         }
         if(guideUnavailable){
@@ -2312,11 +2311,15 @@ function trackingUI(){
           const matched=keys.filter(key=>guideStatus(key)==='matched').length;
           const offset=keys.filter(key=>guideStatus(key)==='offset').length;
           const note=!guide.review?'Scanning automatically. Keep hands clear.':missing.length?'Tap or slide to identify '+current.name+'.':'Review the positions. Tap or slide to correct a miniature.';
-          tell(matched+'/'+keys.length+' placed'+(offset?' · '+offset+' to review':'')+'. '+(matched<keys.length?'Place near the yellow rings. ':'')+note);
+          const count=matched+'/'+keys.length+(guidedKeys?(keys.length===1?' reinforcement':' reinforcements'):'')+' placed';
+          if(guidedKeys&&!guide.review&&matched===keys.length)tell('Checking reinforcement positions. '+note);
+          else if(guidedKeys&&guide.review&&matched===keys.length&&missing.length){
+            const names=missing.map(m=>'#'+(models.indexOf(m)+1)+' '+m.name).join(', ');
+            const action=positions[selected]?'Use the arrows to select an unidentified model.':'Tap or slide to the base of #'+(models.indexOf(current)+1)+'.';
+            tell(count+'. The camera couldn’t confirm the positions of '+names+'. '+action);
+          }else tell(count+(offset?' · '+offset+' to review':'')+'. '+(matched<keys.length?'Place near the yellow rings. ':'')+note);
           if(!guide.review){
             controls.append(button('Review Placement',()=>{guide.review=true;clearTimeout(guideTimer);update();},'primary'));
-          }else{
-            controls.append(button('Rescan Placement',resumeGuide,'ghost'));
           }
           if(!setupSide&&guide.review&&offset)controls.append(button('Accept Actual Positions',()=>{stopGuide();update();},'primary'));
           controls.append(button('Use Manual Positions',()=>{stopGuide();update();},'ghost'));

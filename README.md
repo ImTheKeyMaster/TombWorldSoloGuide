@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.3
+# Tomb World Battle Guide v11.1.4
+
+## v11.1.4
+
+Refresh Camera is the single rescan control during guided placement. Reinforcement review distinguishes new arrivals from the full roster and names models that still need identification.
 
 ## v11.1.3
 
