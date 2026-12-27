@@ -1830,20 +1830,25 @@ function trackingUI(){
     status.before(identity);
     const portrait=identity.querySelector('img'),portraitFallback=identity.querySelector('.rt-identify-portrait span'),identityName=identity.querySelector('.rt-identify-name'),identityProgress=identity.querySelector('.rt-identify-progress'),prevModel=identity.querySelector('.rt-prev-model'),nextModel=identity.querySelector('.rt-next-model');
     portrait.onerror=()=>{portrait.hidden=true;portraitFallback.hidden=false;};
+    let setupSide=null,updatingPhoto=false;
+    const identityRoster=()=>setupSide?models.filter(m=>m.side===setupSide):models;
+    const stepTitle=document.createElement('strong');
+    stepTitle.hidden=true;identity.before(stepTitle);
     function selectAdjacentModel(step){
-      const index=models.findIndex(m=>m.key===selected),next=models[index+step];
-      if(stage!=='identify'||!next)return;
+      const roster=identityRoster();
+      const index=roster.findIndex(m=>m.key===selected),next=roster[index+step];
+      if(stage!=='identify'||!next||updatingPhoto)return;
       selected=next.key;pendingPlacement=null;update();
     }
     prevModel.onclick=()=>selectAdjacentModel(-1);nextModel.onclick=()=>selectAdjacentModel(1);
     function showIdentity(current,missing){
       if(!current){identity.hidden=true;return;}
-      const index=models.indexOf(current);
+      const roster=identityRoster(),index=roster.indexOf(current);
       identity.hidden=false;identity.dataset.modelKey=current.key;
-      identityName.textContent=(index+1)+'. '+current.name;
-      identityProgress.textContent=(models.length-missing.length)+'/'+models.length+' identified';
-      prevModel.disabled=index<=0;nextModel.disabled=index>=models.length-1;
-      identity.querySelector('.rt-identify-nav').hidden=models.length<=1;
+      identityName.textContent=(models.indexOf(current)+1)+'. '+current.name;
+      identityProgress.textContent=(roster.length-missing.length)+'/'+roster.length+' identified';
+      prevModel.disabled=index<=0;nextModel.disabled=index>=roster.length-1;
+      identity.querySelector('.rt-identify-nav').hidden=roster.length<=1;
       if(current.portrait){
         if(portrait.getAttribute('src')!==current.portrait){
           portraitFallback.hidden=true;portrait.hidden=false;
@@ -2040,12 +2045,13 @@ function trackingUI(){
     let guide=null,guideTimer=null,guideUnavailable=false;
     const guidedKeys=config.guidedWave||null;
     function beginGuide(){
-      if(!config.guidePlacement||!mapLayout||guide||(!config.setup&&!guidedKeys))return;
+      if(setupSide==='player'||!config.guidePlacement||!mapLayout||guide||(!config.setup&&!guidedKeys))return;
       const targets=maps.placementTargets(config.missionNumber,board,mapLayout,models,positions,guidedKeys);
       if(!Object.keys(targets).length){
         guideUnavailable=true;
         return;
       }
+      if(config.setup&&models.some(m=>m.side==='player'))setupSide='npo';
       guide={targets,baseline:frame,review:false};
       selected=Object.keys(targets)[0];
       guideTimer=setTimeout(scanGuide,1200);
@@ -2079,6 +2085,10 @@ function trackingUI(){
       });
       ctx.restore();
     }
+    function resumeGuide(){
+      if(!guide||!live())return;
+      pendingPlacement=null;guide.review=false;guide.previous=null;update();void scanGuide();
+    }
     async function scanGuide(){
       clearTimeout(guideTimer);
       const run=guide;
@@ -2097,12 +2107,21 @@ function trackingUI(){
         run.previous=data;
         if(!stable||dragging)return;
         const found=core.placementMatches(before,data,w,h,run.targets,positions,walls);
-        for(const key in run.targets)delete positions[key];
+        for(const key in run.targets){
+          // A slight shift in the measured centre near the threshold should
+          // not turn an accepted base red while other models are being placed.
+          if(found[key]&&guideStatus(key)==='matched'&&core.dist(found[key],positions[key])<.4*found[key].r&&
+             core.placementStatus(found[key],run.targets[key],board)==='offset')found[key]=positions[key];
+          delete positions[key];
+        }
         Object.assign(positions,found);
         frame=out;if(detail.width>w)detailFrames.set(out,detail);
         recapSources.set(out,{source:photo,cal:capture});
-        run.review=run.review||Object.keys(run.targets).every(key=>guideStatus(key)==='matched');
-        if(run.review)selected=models.find(m=>!positions[m.key])?.key||selected;
+        // Freeze the first complete wave. Offsets need review, not another
+        // automatic scan while the player is trying to correct a marker.
+        run.review=Object.keys(run.targets).every(key=>positions[key]);
+        const roster=identityRoster();
+        selected=roster.find(m=>!positions[m.key])?.key||roster.find(m=>run.targets[m.key]&&guideStatus(m.key)==='offset')?.key||selected;
         update();
       }catch(error){
         if(live()&&guide===run){run.review=true;update();tell('Camera scan failed. Retry or correct positions manually.');}
@@ -2177,6 +2196,8 @@ function trackingUI(){
       if(planLayout){if(stage==='plan'&&plan)photoFrame.before(recommendation);else photoFrame.after(recommendation);}
       controls.replaceChildren();recommendation.replaceChildren();recommendation.hidden=true;
       identity.hidden=stage!=='identify';
+      stepTitle.hidden=stage!=='identify'||!setupSide;
+      stepTitle.textContent=setupSide==='player'?'Identify Your Operatives':'Review NPO Positions';
       if(stage==='recovery'){
         tell(config.measure&&!movingKey()&&!fullIdentification?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
         setRefreshAction('Refresh Camera',true);
@@ -2229,11 +2250,24 @@ function trackingUI(){
         controls.append(button('Placement Corrected',()=>{if(live()){correctionActor=actor.key;s.controlRuling=null;void captureCamera();}},'primary'),
           button('Back',()=>{stage='control-review';update();},'ghost'));
       }else if(stage==='identify'){
-        const missing=models.filter(m=>!positions[m.key]);
-        if(!selected||!models.some(m=>m.key===selected))selected=missing[0]?.key||models[0]?.key||'';
+        const roster=identityRoster(),missing=roster.filter(m=>!positions[m.key]);
+        if(!selected||!roster.some(m=>m.key===selected))selected=missing[0]?.key||roster[0]?.key||'';
         const current=models.find(m=>m.key===selected);
         showIdentity(current,missing);
         tell(!missing.length?'Review the markers or tap a new position to correct the selected miniature.':positions[selected]?'Tap a new position to correct this miniature.':s.frame?'Only uncertain or new miniatures need correction. Tap or slide to select this miniature.':'Tap or slide to select this miniature.');
+        if(setupSide==='player'){
+          tell(missing.length?'Tap or slide to identify '+current.name+'. If your team is missing from the photo, refresh the camera.':'All operatives identified. Review the markers and confirm.');
+        }
+        if(setupSide==='npo'&&!missing.length&&!pendingPlacement&&(!guide||guide.review)){
+          const offsets=guide&&Object.keys(guide.targets).some(k=>guideStatus(k)==='offset');
+          tell(offsets?'Check the red markers. Accept to keep the actual positions, or tap to correct them.':'All NPOs identified. Accept their positions to identify your operatives.');
+          controls.append(button('Accept NPO Positions',()=>{
+            if(!live()||setupSide!=='npo'||dragging)return;
+            stopGuide();setupSide='player';selected='';update();
+          },'primary'));
+          if(guide)controls.append(button('Rescan Placement',resumeGuide,'ghost'));
+          repaint();reportResolution();return;
+        }
         if(guideUnavailable){
           tell('No safe camera targets. Check open hatchways or place manually using the mission rules.');
           controls.append(button('Review Terrain',reviewTerrain,'ghost'));
@@ -2247,14 +2281,14 @@ function trackingUI(){
           if(!guide.review){
             controls.append(button('Review Placement',()=>{guide.review=true;clearTimeout(guideTimer);update();},'primary'));
           }else{
-            controls.append(button('Rescan Placement',()=>{guide.review=false;guide.previous=null;update();void scanGuide();},'ghost'));
+            controls.append(button('Rescan Placement',resumeGuide,'ghost'));
           }
-          if(guide.review&&offset)controls.append(button('Accept Actual Positions',()=>{stopGuide();update();},'primary'));
+          if(!setupSide&&guide.review&&offset)controls.append(button('Accept Actual Positions',()=>{stopGuide();update();},'primary'));
           controls.append(button('Use Manual Positions',()=>{stopGuide();update();},'ghost'));
           if(!guide.review||(offset&&!pendingPlacement)){repaint();reportResolution();return;}
         }
         if(pendingPlacement?.key===selected){
-          tell(pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
+          tell(pendingPlacement.reason==='manual'?'Base unclear. Check the amber centre and confirm only if it marks the miniature.':pendingPlacement.reason==='terrain'?'Miniature found, but the mission overlay overlaps it. Confirm the amber marker if correct.':'Base fit uncertain. Tap its centre to adjust, then confirm the amber marker.');
           controls.append(button('Confirm Miniature Position',()=>{
             if(!live()||pendingPlacement?.key!==selected)return;
             commitPlacement(pendingPlacement.hit);
@@ -2410,6 +2444,7 @@ function trackingUI(){
       update();
     }
     function resetCalibration(attemptAutomatic=false){
+      setupSide=null;
       stopGuide();
       if(!raw)return;
       hideLoupe();
@@ -2686,7 +2721,26 @@ function trackingUI(){
       cameraState.textContent='Live preview paused';connection.reportCamera('Live preview paused. Camera idle.','idle');
       tell('Tap Capture Board to capture a fresh image.');
     }
+    async function refreshTeamPhoto(){
+      if(updatingPhoto||!live())return;
+      updatingPhoto=true;refresh.disabled=true;pendingPlacement=null;
+      controls.replaceChildren();tell('Updating the photo. Accepted NPO positions are locked.');
+      const request=new AbortController(),timeout=setTimeout(()=>request.abort(),15000);
+      try{
+        const photo=await cameraFrame(request.signal);
+        if(!live()||setupSide!=='player'||stage!=='identify')return;
+        if(Math.abs(photo.width/photo.height-capture.rawAspect)>.025)throw Error('Camera framing changed');
+        const detail=registeredRecapPhoto(photo,capture,frame);
+        const next=resized(detail,frame.width,frame.height);
+        if(detail.width>next.width)detailFrames.set(next,detail);
+        recapSources.set(next,{source:photo,cal:capture});
+        frame=next;update();
+      }catch{
+        if(live()){update();tell('Could not update the photo. Positions preserved. Retry Refresh Camera.');}
+      }finally{clearTimeout(timeout);updatingPhoto=false;refresh.disabled=false;}
+    }
     async function captureCamera(){
+      if(stage==='identify'&&setupSide==='player')return refreshTeamPhoto();
       if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
       const ticket=++seq;positioning=null;controller?.abort();controller=new AbortController();
       const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
@@ -2752,7 +2806,7 @@ function trackingUI(){
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
     refresh.onclick=()=>{
-      if(guide&&stage==='identify'){guide.review=false;guide.previous=null;update();void scanGuide();return;}
+      if(guide&&stage==='identify'){resumeGuide();return;}
       if(positioning){
         positioning.capture=true;refresh.disabled=true;
         cameraState.textContent='Preparing stable capture…';
@@ -2858,12 +2912,13 @@ function trackingUI(){
       if(alreadyAssigned(hit)){update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}
       const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
       positions[selected]={x:hit.x,y:hit.y,r:hit.r,template:core.patch(data,frame.width,frame.height,hit,hit.r)};
-      const index=models.indexOf(m);
-      selected=[...models.slice(index+1),...models.slice(0,index)].find(item=>!positions[item.key])?.key||selected;
+      const roster=identityRoster(),index=roster.indexOf(m);
+      selected=[...roster.slice(index+1),...roster.slice(0,index)].find(item=>!positions[item.key])?.key||selected;
       if(movingKey()&&models.every(m=>positions[m.key]))assess();else update();
     }
     function identifyAt(p){
-      if(guide&&!guide.review)return;
+      if(updatingPhoto)return;
+      if(guide&&!guide.review){guide.review=true;clearTimeout(guideTimer);update();}
       const m=models.find(m=>m.key===selected);if(!m)return;
       const r=Math.max(5,Math.round((m.base||32)/50.8*(board.x1-board.x0)/board.width));
       const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
@@ -2871,6 +2926,12 @@ function trackingUI(){
       const detail=detailFor(frame),hi=detail!==frame?{width:detail.width,height:detail.height,data:()=>detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data}:null;
       const result=snapping.identify(data,frame.width,frame.height,p,r,blocked,hi);
       const hadPending=Boolean(pendingPlacement);pendingPlacement=null;
+      if(!result&&setupSide==='player'){
+        // A cropped rim near the drop-zone edge may not fit. Keep the tap
+        // provisional until the player explicitly confirms the centre.
+        pendingPlacement={key:selected,hit:{x:p.x,y:p.y,r},reason:'manual'};
+        update();return;
+      }
       if(!result){if(hadPending)update();tell('No miniature detected at that spot. Tap the visible base or miniature body and try again.');return;}
       const {hit,reason}=result;
       if(alreadyAssigned(hit)){if(hadPending)update();tell('That miniature is already identified. Use the arrows to revisit it.');return;}

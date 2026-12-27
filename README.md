@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.1
+# Tomb World Battle Guide v11.1.2
+
+## v11.1.2
+
+Experimental setup pauses for NPO acceptance before team identification. Refreshing the team photo keeps accepted positions. Uncertain drops can be checked and confirmed manually.
 
 ## v11.1.1
 
