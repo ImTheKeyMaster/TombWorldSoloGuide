@@ -219,6 +219,8 @@ with sync_playwright() as p:
     page.get_by_text("Confirm Operative Positions",exact=True).click()
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
+    assert 'Next:' not in page.locator('.rt-recommendation').inner_text()
+    assert page.evaluate("overlayLabels.includes('2 ATTACK TARGET') && !overlayLabels.some(t=>t.includes('MOVE HERE'))")
     page.get_by_text("Resolve Shoot",exact=True).click()
     assert page.evaluate("window.accepted.id")=="shoot"
     assert page.evaluate("window.accepted.target")=="p:b"
@@ -695,6 +697,8 @@ with sync_playwright() as p:
     page.locator(".rt-check input").check()
     page.get_by_text("Assess Battlefield",exact=True).click()
     page.get_by_text("Move Complete",exact=True).wait_for()
+    assert page.evaluate("!overlayLabels.some(label=>label.includes('POTENTIAL TARGET'))")
+    assert 'Potential shot' not in page.locator('.rt-recommendation').inner_text()
     assert 'Next: Shoot' not in page.locator('.rt-recommendation').inner_text()
     for height in (844,740):
         page.set_viewport_size({"width":390,"height":height})

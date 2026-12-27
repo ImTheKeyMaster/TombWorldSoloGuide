@@ -881,8 +881,23 @@ console.log('Legacy sarcophagus registration and missing-evidence fallback passe
   }
   const wave=['n:1'];
   const reinforcement=open=>c.maps.placementTargets(4,b,c.maps.geometry(4,b,0,open),roster,{},wave,()=>0);
-  a.deepEqual(reinforcement([]),{});
-  a.deepEqual(reinforcement([0]),{},'breach is not an open hatch');
+  a.equal(reinforcement([])['n:1'].door,1);
+  a.equal(reinforcement([0])['n:1'].door,1,'an open breach never replaces a closed hatch');
+  for(let mission=1;mission<=6;mission++){
+    const layout=c.maps.geometry(mission,b,0,[]),doors=layout.doors.filter(d=>d.kind==='hatch');
+    a.equal(doors.length,6);
+    for(let i=0;i<6;i++){
+      const hit=c.maps.placementTargets(mission,b,layout,roster,{},wave,()=>{throw Error('reroll')},{'n:1':i+1})['n:1'];
+      a.equal(hit?.door,doors[i].id,'mission '+mission+' hatch '+(i+1));
+      a(layout.walls.every(seg=>c.segmentDistance(hit,...seg)>hit.r));
+    }
+  }
+  const crowded=c.maps.geometry(4,b,0,[]);
+  const blockedDoor=crowded.doors[1];
+  crowded.terrain.push({...blockedDoor,r:90,kind:'obstacle'});
+  const fallback=c.maps.placementTargets(4,b,crowded,roster,{},wave,()=>0)['n:1'];
+  a.equal(fallback.door,1);
+  a(c.dist(fallback,blockedDoor)>90+fallback.r);
   const target=reinforcement([1])['n:1'];
   a.equal(target.door,1);
   a.ok(c.segmentDistance(target,...c.maps.geometry(4,b,0,[1]).doors[1].access)<target.r+20);
@@ -941,4 +956,20 @@ console.log('Legacy sarcophagus registration and missing-evidence fallback passe
     a(found&&c.dist(found,goal)<4,JSON.stringify({door,shadow,x:found?.x,y:found?.y}));
     a(!scan(door,shadow,null),'neither the open hatch nor bare floor is an arrival');
   }
+}
+
+// A more distant equipped Crawler can threaten more damage than a nearer Warrior.
+{
+  const gun={normal:3,crit:4,dice:4,hit:4,critThreshold:6,range:Infinity,ap:1,ruleIds:[]};
+  const warrior={...models[0],ranged:[gun]},crawler={...warrior,key:'n:c',base:50,ranged:[{...gun,dice:5,normal:4,crit:5}]};
+  const scenario={...args,models:[warrior,crawler,models[1]],positions:{...positions,'n:c':{x:150,y:20}}};
+  a.equal(c.plan(scenario).actor,'n:c');
+  crawler.ranged[0].range=2;crawler.range=2;
+  a.equal(c.plan(scenario).actor,'n:a');
+  const from={x:0,y:0,r:.5},to={x:6,y:0,r:.5},debris={x:5,y:.4,r:.4};
+  a(c.inCover(from,to,[],[debris]));
+  a(!c.inCover(from,to,[],[{...debris,kind:'teleport'}]));
+  a(!c.inCover({...from,x:3},to,[],[debris]));
+  a(c.inCover(from,to,[[{x:5,y:.2},{x:5,y:3}]],[]));
+  a(!c.inCover(from,to,[[{x:5,y:2},{x:5,y:3}]],[]));
 }

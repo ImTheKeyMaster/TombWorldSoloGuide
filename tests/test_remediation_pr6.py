@@ -45,8 +45,8 @@ class RemediationPr6Tests(unittest.TestCase):
 
     def test_placement_is_manual_and_blocks_progress_until_confirmed(self):
         card = self.function_source("strategyProgressHtml", "strategyEventHtml")
-        self.assertIn("Randomly determine an open hatchway", card)
-        self.assertIn("following the Tomb World reinforcement placement restrictions", card)
+        self.assertIn("Roll a D6 to select one of the six hatchways, open or closed", card)
+        self.assertIn("within control range of its access point or as close as possible", card)
         self.assertIn("state.reinforcementState.status!=='placement'", card)
         placement = self.function_source("confirmReinforcementPlacement", "rollInitiative")
         self.assertIn("Boolean(confirmed)", placement)

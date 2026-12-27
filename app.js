@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.1.4';
+  const APP_VERSION = '11.1.5';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -935,7 +935,7 @@ document.addEventListener('touchend',function(e){
       meleeWeapons:[{id:'claws-and-tail',name:'Claws & tail',type:'melee',attacks:4,hit:4,damage:{normal:3,critical:4},rules:[],ruleIds:[]}],actions:[],
       passiveRules:[
         {id:'aggressive-defence',name:'Aggressive Defence',trigger:'incapacitated',sourceMustBeEnemyOperative:true,sourceRange:2,oncePerIncapacitation:true,roll:'D3',successThreshold:2,damage:'roll-result',resolveBeforeRemoval:true,description:'When a player operative within 2 inches incapacitates this Macrocyte, roll D3. On 2+, inflict damage equal to the D3 result (2 or 3) on the attacking player.'},
-      ],abilities:[{id:'aggressive-defence',name:'Aggressive Defence',text:'If a player operative within 2 inches incapacitates this operative, roll D3: on 2+, the attacking player suffers damage equal to the result.'}],
+      ],abilities:[{id:'aggressive-defence',name:'Aggressive Defence',text:'If a player operative within 2 inches incapacitates this operative, the Guide automatically rolls D3 before removal in solo play. On 2+, the attacker suffers damage equal to the result.'}],
       // Joint Ops does not grant Expendable Construct or A Ceaseless Scuttling.
       strategicRules:[],
       behavior:{summary:'Fight if necessary; otherwise move to an ideal position to shoot when outside player control range.',actions:['Fight','Shoot','Reposition to gain a valid unobscured target or better win the mission','Dash to gain a valid unobscured target or better win the mission'],operatesHatches:true,weaponGuidance:'Use Living Lightning when it can hit at least two Player operatives and no NPOs.'}
@@ -4311,7 +4311,7 @@ document.addEventListener('touchend',function(e){
     const reinforcementCard=deployingNpos.length||blockedCount
       ? `<section class="card reinforcement-card" aria-live="polite"><p class="eyebrow">REINFORCEMENTS</p>${canGuide?'':'<p>The Guide automatically determined and generated this Turning Point’s reinforcements. Place the generated models using the instructions below.</p>'}${deployedSection}${pendingSection}${blockedCount?`<div class="reinforcement-blocked" role="status"><h3>${deployingNpos.length?`${blockedCount} additional reinforcement${blockedCount===1?'':'s'} could not be deployed`:'No reinforcements could be deployed'}</h3><p>${blockedReason}</p></div>`:''}${retryBlocked}</section>`
       : '<div class="summary-box strategy-empty-message">The Guide automatically determined that no reinforcements were generated this Turning Point.</div>';
-    const placements=canGuide?'':deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>Randomly determine an open hatchway, set up this operative with a Conceal order following the Tomb World reinforcement placement restrictions, then confirm.</small></span>${portrait}</label>`;}).join('');
+    const placements=canGuide?'':deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>Roll a D6 to select one of the six hatchways, open or closed. Set up with a Conceal order within control range of its access point or as close as possible. Avoid enemy control range if possible, then confirm.</small></span>${portrait}</label>`;}).join('');
     const showStatTooltips=!window.matchMedia('(max-width:600px)').matches;
     const tooltipAttrs=text=>showStatTooltips?` tabindex="0" data-tooltip="${text}"`:'';
     const infoDot=showStatTooltips?'<span class="info-dot">i</span>':'';
@@ -5504,6 +5504,10 @@ document.addEventListener('touchend',function(e){
     const incoming=state.roster.filter(n=>state.reinforcementState.operativeIds.includes(n.id)&&!n.reinforcement?.placementConfirmed);
     if(!incoming.length||modal.open)return;
     const keys=incoming.map(n=>'n:'+n.id);
+    // Retain each hatch roll through refreshes and reopening the placement map.
+    for(const n of incoming)n.reinforcement.hatchRoll??=roll(6);
+    const hatchRolls=Object.fromEntries(incoming.map(n=>['n:'+n.id,n.reinforcement.hatchRoll]));
+    save();
     const valid=()=>state===token&&state.turningPoint===turn&&state.reinforcementState.status==='placement'&&incoming.every(n=>state.roster.includes(n)&&!n.reinforcement?.placementConfirmed);
     const complete=()=>{
       if(!valid())return;
@@ -5515,7 +5519,7 @@ document.addEventListener('touchend',function(e){
       recordRecapArrivals(keys,true);
       render();
     };
-    showReconTracking(null,false,false,{valid,identifyAll:true,incoming,guidedWave:keys,reinforcementKeys:keys,changedKeys:keys,complete,manual:()=>{
+    showReconTracking(null,false,false,{valid,identifyAll:true,incoming,hatchRolls,guidedWave:keys,reinforcementKeys:keys,changedKeys:keys,complete,manual:()=>{
       if(!valid())return;
       state.reinforcementState.manualPlacement=true;
       closeModal();save();render();
@@ -5560,6 +5564,14 @@ document.addEventListener('touchend',function(e){
   function setReconCombatMeasurement(side,id,snapshot,actionKey=null,targeting=null){
     reconCombatMeasurement=snapshot?{token:state,key:reconActivationKey(),side,id,actionKey,snapshot,targeting}:null;
   }
+  function reconCover(side,id,targetSide,targetId,actionKey=null,reverse=false){
+    const m=reconCombatMeasurement;
+    if(!reconTrackingEnabled()||!m||m.token!==state||m.key!==reconActivationKey()||
+      m.side!==side||m.id!==id||m.actionKey!==actionKey)return false;
+    const key=(side,id)=>(side==='player'?'p:':'n:')+id;
+    const a=key(side,id),b=key(targetSide,targetId);
+    return window.TombWorldReconTracking.confirmedCover?.(state,mission()?.number,m.snapshot,reverse?b:a,reverse?a:b)===true;
+  }
   function reconCombatRange(side,id,fromSide,fromId,toSide,toId,inches,actionKey=null){
     const m=reconCombatMeasurement;
     if(!reconTrackingEnabled()||!m||m.token!==state||m.key!==reconActivationKey()||m.side!==side||m.id!==id||(actionKey!=null&&m.actionKey!==actionKey))return null;
@@ -5592,12 +5604,14 @@ document.addEventListener('touchend',function(e){
     const np=[...activeNpos(),...(measurement?.incoming||[])].map(n=>{
       const d=npoDefinition(n.type),profiles=setup||measurement?[]:npoAttackProfiles(n,'shoot');
       const ranges=profiles.map(p=>{const match=(p.rules||[]).map(String).map(r=>r.match(/^Range\s*(\d+)/i)).find(Boolean);return Number(p.range??match?.[1]??Infinity);});
+      const ranged=profiles.map((p,i)=>({...canonicalAttackProfile(p),range:ranges[i]}));
+      const melee=setup||measurement?[]:npoAttackProfiles(n,'melee').map(canonicalAttackProfile);
       const portrait=experimentalNecronPortraitImage(n);
-      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),canOperateHatch:actor?.id!==n.id||!activation?.completedActionIds?.includes('operate-hatch'),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
+      return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,ranged,melee,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),canOperateHatch:actor?.id!==n.id||!activation?.completedActionIds?.includes('operate-hatch'),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
     const team=selectedPlayerTeamName().toLowerCase();
     const playerPortrait=id=>team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
-    const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),portrait:playerPortrait(id),base:Number(playerDefinition(id)?.baseSize)||null,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
+    const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),portrait:playerPortrait(id),base:Number(playerDefinition(id)?.baseSize)||null,save:playerDefinition(id)?.save,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
     const models=[...np,...pp];
     if(models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
     const valid=()=>state===token&&reconTrackingEnabled()&&state.turningPoint===turn&&state.activationNumber===activationNumber&&modal.open&&(measurement?measurement.valid():setup?state.phase===phase&&(phase==='between'&&turn===0||phase==='strategy'&&turn===1&&state.strategyStage==='summary'):state.nextSide==='npo')&&(!actor||(state.activeNpoId===actor.id&&state.lastActivation?.decisionPass===activation.decisionPass&&!state.lastActivation.pendingAction));
@@ -5606,7 +5620,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:experimentalFeaturesEnabled()&&(setup||Boolean(measurement?.guidedWave)),guidedWave:measurement?.guidedWave,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:experimentalFeaturesEnabled()&&(setup||Boolean(measurement?.guidedWave)),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -7241,7 +7255,9 @@ function showPlayerActivation(){
     else if(reaction.orderChanged&&hexmark.order!=='Engage'){hexmark.order='Engage';save();}
     const base=`multi-threat-eliminator:${transactionId}`;
     if(!reaction.attackDice){reaction.attackDice=await requestAttackDiceForProfile(profile,{rollerLabel:npoName(hexmark),requestKeyBase:base,attackerSide:'npo'});save();}
-    if(!reaction.defenseDice){reaction.defenseDice=await requestDefenseDice(effectiveDefenseDiceCount(profile,reaction.attackDice,3),playerDefinition(stage.playerOperativeId)?.save||3,{rollerLabel:playerName(stage.playerOperativeId),requestKeyBase:base});save();acknowledgeDiceRequest(`${base}:defense`);}
+    if(!reaction.defenseDice){
+      const cover=reconCover('player',stage.playerOperativeId,'npo',hexmark.id,reconPlayerActionKey(stage,'shoot'),true);
+      reaction.defenseDice=await rollShootingSaves(profile,effectiveDefenseDiceCount(profile,reaction.attackDice,3),playerDefinition(stage.playerOperativeId)?.save||3,cover,{rollerLabel:playerName(stage.playerOperativeId),requestKeyBase:base});save();acknowledgeDiceRequest(`${base}:defense`);}
     if(!reaction.damageCommitted){const result=resolveRetainedCombat(reaction.attackDice,reaction.defenseDice,profile),damage=result.damage+devastatingDamageForAttack(reaction.attackDice,profile);commitStage3PlayerDamage(stage.playerOperativeId,damage,{sourceNpo:hexmark,transactionId:`multi-threat-eliminator:${transactionId}`});reaction.damageCommitted=true;}
     reaction.status='complete';pending.multiThreatResolved=true;save();if(!applyPendingPlayerDamage(stage))finishPlayerAttackResolution(stage);
   }
@@ -8431,7 +8447,13 @@ function showPlayerActivation(){
     return messages.map(message=>`<p class="severe-applied" role="status">${escapeHtml(message)}</p>`).join('');
   }
 
-  function runAutomaticCombatRolls({container,profile,defenseSave,defenderWounds=0,attackerSide='npo',attackType='shoot',attackerLabel='',defenderLabel='',requestKeyBase='',rolledAttackDice=null,rolledDefenseDice=null,rerollPolicy,onAttackComplete,onComplete,onError}){
+  async function rollShootingSaves(profile,count,save,cover,options){
+    const retain=cover&&count>0&&!weaponHasRule(profile,'saturate');
+    const dice=await requestDefenseDice(count-Number(retain),save,options);
+    if(retain)dice.unshift({kind:'hit',retained:true,cover:true});
+    return dice;
+  }
+  function runAutomaticCombatRolls({container,profile,defenseSave,cover=false,defenderWounds=0,attackerSide='npo',attackType='shoot',attackerLabel='',defenderLabel='',requestKeyBase='',rolledAttackDice=null,rolledDefenseDice=null,rerollPolicy,onAttackComplete,onComplete,onError}){
     // Restored pools still receive the same conversion represented previously by
     // applySevereToAttackDice(retainSuccessfulDice(rolledAttackDice),profile).dice;
     // Fresh pools remain: rolledAttackDice ? restored : await requestAttackDiceForProfile(profile, ...).
@@ -8463,11 +8485,13 @@ function showPlayerActivation(){
         const devastatingDamage=devastatingDamageForAttack(attackDice,profile);
         const devastatingIncapacitated=Number(defenderWounds)>0&&devastatingDamage>=Number(defenderWounds);
         const defenseCount=effectiveDefenseDiceCount(profile,attackDice,3);
-        const defenseDice=devastatingIncapacitated?[]:rolledDefenseDice||await requestDefenseDice(defenseCount,defenseSave,{rollerLabel:defenderLabel,requestKeyBase});
+        const defenseDice=devastatingIncapacitated?[]:rolledDefenseDice||await rollShootingSaves(
+          profile,defenseCount,defenseSave,attackType==='shoot'&&cover,{rollerLabel:defenderLabel,requestKeyBase});
         if(cancelled||!container.isConnected)return;
         const animateDefense=!isPvpMode()&&!rolledDefenseDice;
         const showDefenseAnimation=!devastatingIncapacitated&&animateDefense;
         const automaticMessages=automaticWeaponRuleMessages(profile,attackDice);
+        if(defenseDice.some(d=>d.cover))automaticMessages.push('Cover retained one normal save.');
         const saturateMessage=attackType==='shoot'&&weaponHasRule(profile,'saturate')?'<p role="status">Saturate: cover saves cannot be retained.</p>':'';
         container.innerHTML=combatDiceStageHtml('attacker','ATTACK DICE',`<div class="dice-row settled" data-combat-attack-dice>${attackDice.map(dieHtml).join('')}</div>`,severeAppliedHtml(attackDice)+attackRuleAppliedHtml(attackDice)+automaticMessages.map(message=>`<p role="status">${escapeHtml(message)}</p>`).join(''))
                   +combatDiceStageHtml('defender','DEFENSE DICE',`<div class="dice-row ${showDefenseAnimation?'animated-roll':'settled'}" data-combat-save-dice>${defenseDice.length?(showDefenseAnimation?defenseDice.map(()=>rollingDieHtml()).join(''):defenseDice.map(dieHtml).join('')):'<span class="muted">No defense dice rolled</span>'}</div>`,saturateMessage);
@@ -8507,20 +8531,19 @@ function showPlayerActivation(){
   function resolveRetainedCombat(attackDice=[],defenseDice=[],profile={}){
     const attack=retainedDiceTotals(attackDice);
     const defense=retainedDiceTotals(defenseDice);
-    const criticalCancellations=Math.min(attack.critical,defense.critical);
-    attack.critical-=criticalCancellations;
-    defense.critical-=criticalCancellations;
-    const criticalVsNormal=Math.min(attack.normal,defense.critical);
-    attack.normal-=criticalVsNormal;
-    const normalCancellations=Math.min(attack.normal,defense.normal);
-    attack.normal-=normalCancellations;
-    defense.normal-=normalCancellations;
-    attack.critical-=Math.min(attack.critical,Math.floor(defense.normal/2));
-    return {
-      normal:attack.normal,
-      critical:attack.critical,
-      damage:attack.normal*Number(profile.normal||0)+attack.critical*Number(profile.crit||0)
-    };
+    // Critical saves can cancel either result. Try every legal split of
+    // normal saves as well, including saving two to cancel a critical.
+    let best=null;
+    for(let crit=0;crit<=Math.min(attack.critical,defense.critical);crit++){
+      const pairs=Math.min(attack.critical-crit,Math.floor(defense.normal/2));
+      for(let pair=0;pair<=pairs;pair++){
+        const critical=attack.critical-crit-pair;
+        const normal=Math.max(0,attack.normal-(defense.critical-crit)-(defense.normal-2*pair));
+        const damage=normal*Number(profile.normal||0)+critical*Number(profile.crit||0);
+        if(!best||damage<best.damage||damage===best.damage&&critical<best.critical)best={normal,critical,damage};
+      }
+    }
+    return best;
   }
 
   let activeFightContinuation=null;
@@ -8692,8 +8715,19 @@ function showPlayerActivation(){
         .sort((a,b)=>b.targets.reduce((total,item)=>total+(item.kind==='critical'?opponent.profile.crit:opponent.profile.normal),0)-a.targets.reduce((total,item)=>total+(item.kind==='critical'?opponent.profile.crit:opponent.profile.normal),0));
       if(shieldPlans.length)return {type:'block',successId:shieldPlans[0].blocker.id,targetSuccessIds:shieldPlans[0].targets.map(item=>item.id)};
     }
-    const lethal=enemy.find(item=>(item.kind==='critical'?opponent.profile.crit:opponent.profile.normal)>=actor.wounds);
-    if(lethal){const blocker=own.find(item=>fightBlockTargets(fight,role,item).some(target=>target.id===lethal.id));if(blocker){const legal=fightBlockTargets(fight,role,blocker).sort((a,b)=>(b.kind==='critical')-(a.kind==='critical'));return {type:'block',successId:blocker.id,targetSuccessIds:legal.slice(0,capacity).map(item=>item.id)};}}
+    const lethal=enemy.filter(item=>(item.kind==='critical'?opponent.profile.crit:opponent.profile.normal)>=actor.wounds);
+    if(lethal.length){
+      for(const blocker of own){
+        const legal=fightBlockTargets(fight,role,blocker);
+        if(lethal.length<=capacity&&lethal.every(d=>legal.includes(d))){
+          const targets=[...lethal,...legal.filter(d=>!lethal.includes(d))].slice(0,capacity);
+          return {type:'block',successId:blocker.id,targetSuccessIds:targets.map(d=>d.id)};
+        }
+      }
+      // The next strike is lethal whatever we block. Deal maximum damage now.
+      const damage=d=>d.kind==='critical'?actor.profile.crit:actor.profile.normal;
+      return {type:'strike',successId:own.reduce((a,b)=>damage(b)>damage(a)?b:a).id};
+    }
     const normal=own.find(item=>item.kind==='normal');return {type:'strike',successId:(normal||own[0]).id};
   }
   function fightPoolHtml(fight,role){
@@ -9659,7 +9693,7 @@ function showPlayerActivation(){
     const startRoll=()=>{
       if(rollStarted)return;
       rollStarted=true;
-      runAutomaticCombatRolls({container:screen.dice,profile,defenseSave:target.save,defenderWounds:targetSide==='player'?playerCurrentWounds(target.id):projectedNpoWounds(target.id,stage),attackerSide:'player',attackType,attackerLabel:playerName(stage.playerOperativeId),defenderLabel:targetName,requestKeyBase:`combat:${transactionId}`,
+      runAutomaticCombatRolls({container:screen.dice,profile,defenseSave:target.save,cover:attackType==='shoot'&&reconCover('player',stage.playerOperativeId,targetSide,target.id,reconPlayerActionKey(stage,attackType)),defenderWounds:targetSide==='player'?playerCurrentWounds(target.id):projectedNpoWounds(target.id,stage),attackerSide:'player',attackType,attackerLabel:playerName(stage.playerOperativeId),defenderLabel:targetName,requestKeyBase:`combat:${transactionId}`,
         rolledAttackDice:committedAttackDice,rolledDefenseDice:committedDefenseDice,rerollPolicy:rerolls,
         onAttackComplete:attackDice=>{
           diceDraft.attackDice=attackDice.map(die=>({...die}));
@@ -11519,7 +11553,7 @@ function showPlayerActivation(){
       completeButton.textContent='Rolling…';
       const restoredAttackDice=restoredRoll?.attackDice||null;
       const restoredDefenseDice=restoredRoll?.saveDice||null;
-      combatTimer=runAutomaticCombatRolls({container:screen.dice,profile,defenseSave:target.save,defenderWounds:target.wounds,attackerSide:'npo',attackType,
+      combatTimer=runAutomaticCombatRolls({container:screen.dice,profile,defenseSave:target.save,cover:attackType==='shoot'&&reconCover('npo',n.id,targetSide,target.id),defenderWounds:target.wounds,attackerSide:'npo',attackType,
         attackerLabel:npoName(n),defenderLabel:targetName,requestKeyBase:`combat:attack:${state.turningPoint}:${state.activationNumber}:${attackType}:npo:${n.id}:${target.id}:${profile.weaponId}:${profile.profileId}`,
         rolledAttackDice:restoredAttackDice,rolledDefenseDice:restoredDefenseDice,
         onAttackComplete:completedAttackDice=>{
@@ -11593,7 +11627,7 @@ function showPlayerActivation(){
   }
 
   const pipPositions={1:[5],2:[1,9],3:[1,5,9],4:[1,3,7,9],5:[1,3,5,7,9],6:[1,3,4,6,7,9]};
-  function dieHtml(d){const kind=d.kind||'';const label=d.ariaLabel|| (d.severeConverted?`Critical success, converted from a normal success by Severe. Rolled value ${d.value}.`:`${d.value}${kind?` ${kind}`:''}`);return `<div class="die ${kind}" aria-label="${label}">${pipPositions[d.value].map(p=>`<span class="pip" style="grid-area:${Math.ceil(p/3)}/${((p-1)%3)+1}"></span>`).join('')}</div>`;}
+  function dieHtml(d){if(d.cover)return '<div class="die hit" aria-label="Normal save retained from cover"><span style="grid-area:1/1/4/4;font-size:10px;align-self:center">Cover</span></div>';const kind=d.kind||'';const label=d.ariaLabel|| (d.severeConverted?`Critical success, converted from a normal success by Severe. Rolled value ${d.value}.`:`${d.value}${kind?` ${kind}`:''}`);return `<div class="die ${kind}" aria-label="${label}">${pipPositions[d.value].map(p=>`<span class="pip" style="grid-area:${Math.ceil(p/3)}/${((p-1)%3)+1}"></span>`).join('')}</div>`;}
 
   function renderMission(){
     const m=mission();
