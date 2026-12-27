@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.1.2';
+  const APP_VERSION = '11.1.3';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -4304,12 +4304,14 @@ document.addEventListener('touchend',function(e){
     const inventoryBlocked=state.reinforcementState.blockedByInventory||0;
     const blockedReason=reinforcementBlockedReason(capacityBlocked,inventoryBlocked,blockedCount);
     const deployedSection=deployedNpos.length?`<div class="reinforcement-deployed"><h3>${deployedNpos.length} ${escapeHtml(deployedNpos.length===1?opponentSingularLabel():opponentPluralLabel())} deployed</h3><ul class="reinforcement-list">${deployedNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul></div>`:'';
-    const pendingSection=pendingNpos.length?`<div class="reinforcement-pending"><h3>Deploy ${pendingNpos.length} ${escapeHtml(pendingNpos.length===1?opponentSingularLabel():opponentPluralLabel())}</h3><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul><p>Deploy ${pendingNpos.length===1?`this ${escapeHtml(opponentSingularLabel())}`:`these ${escapeHtml(opponentPluralLabel())}`} onto the battlefield using the Tomb World reinforcement rules.</p></div>`:'';
+    const canGuide=experimentalFeaturesEnabled()&&reconTrackingEnabled()&&!state.reinforcementState.manualPlacement&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
+    const guideButton=canGuide?'<button type="button" id="guideWave" class="btn primary">Show Placement Map</button>':'';
+    const pendingSection=canGuide?`<div class="reinforcement-pending"><h3>Get reinforcements ready</h3><p>Keep these models off the board until the map shows where to place them.</p><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li class="check-row reinforcement-placement-row has-portrait"><span>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</span>${reinforcementPlacementPortrait(npo)}</li>`).join('')}</ul>${guideButton}</div>`:pendingNpos.length?`<div class="reinforcement-pending"><h3>Deploy ${pendingNpos.length} ${escapeHtml(pendingNpos.length===1?opponentSingularLabel():opponentPluralLabel())}</h3><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul><p>Deploy ${pendingNpos.length===1?`this ${escapeHtml(opponentSingularLabel())}`:`these ${escapeHtml(opponentPluralLabel())}`} onto the battlefield using the Tomb World reinforcement rules.</p></div>`:'';
     const retryBlocked=canRetryBlockedReinforcements()?'<div class="wizard-actions"><button type="button" class="btn secondary" id="retryBlockedReinforcements">Retry Reinforcements</button></div>':'';
     const reinforcementCard=deployingNpos.length||blockedCount
-      ? `<section class="card reinforcement-card" aria-live="polite"><p class="eyebrow">REINFORCEMENTS</p><p>The Guide automatically determined and generated this Turning Point’s reinforcements. Place the generated models using the instructions below.</p>${deployedSection}${pendingSection}${blockedCount?`<div class="reinforcement-blocked" role="status"><h3>${deployingNpos.length?`${blockedCount} additional reinforcement${blockedCount===1?'':'s'} could not be deployed`:'No reinforcements could be deployed'}</h3><p>${blockedReason}</p></div>`:''}${retryBlocked}</section>`
+      ? `<section class="card reinforcement-card" aria-live="polite"><p class="eyebrow">REINFORCEMENTS</p>${canGuide?'':'<p>The Guide automatically determined and generated this Turning Point’s reinforcements. Place the generated models using the instructions below.</p>'}${deployedSection}${pendingSection}${blockedCount?`<div class="reinforcement-blocked" role="status"><h3>${deployingNpos.length?`${blockedCount} additional reinforcement${blockedCount===1?'':'s'} could not be deployed`:'No reinforcements could be deployed'}</h3><p>${blockedReason}</p></div>`:''}${retryBlocked}</section>`
       : '<div class="summary-box strategy-empty-message">The Guide automatically determined that no reinforcements were generated this Turning Point.</div>';
-    const placements=deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>Randomly determine an open hatchway, set up this operative with a Conceal order following the Tomb World reinforcement placement restrictions, then confirm.</small></span>${portrait}</label>`;}).join('');
+    const placements=canGuide?'':deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>Randomly determine an open hatchway, set up this operative with a Conceal order following the Tomb World reinforcement placement restrictions, then confirm.</small></span>${portrait}</label>`;}).join('');
     const showStatTooltips=!window.matchMedia('(max-width:600px)').matches;
     const tooltipAttrs=text=>showStatTooltips?` tabindex="0" data-tooltip="${text}"`:'';
     const infoDot=showStatTooltips?'<span class="info-dot">i</span>':'';
@@ -4317,11 +4319,9 @@ document.addEventListener('touchend',function(e){
     const unresolved=!canLeaveStrategyEvents();
     const blocked=!canCompleteStrategyPhase();
     const warning=unresolved?'<div class="summary-box strategy-warning"><strong>Event resolution is incomplete.</strong><p>Return to Tomb World Events and finish the required event transaction.</p></div>':'';
-    const canGuide=experimentalFeaturesEnabled()&&reconTrackingEnabled()&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
-    const guideButton=canGuide?'<button type="button" id="guideWave" class="btn primary">Guide Reinforcement Placement</button>':'';
-    const placementChecklist=deployingNpos.length?`${guideButton}<div class="checklist">${placements}</div>`:'';
+    const placementChecklist=deployingNpos.length?placements&&`<div class="checklist">${placements}</div>`:'';
     const reinforcementContent=`${placementChecklist}${reinforcementCard}`;
-    const reason=state.reinforcementState.status==='placement'?'Confirm every reinforcement placement before completing the Strategy Phase.':missionStrategyPending()?'Resolve the mandatory mission Strategy Phase rule before completing the Strategy Phase.':unresolved?'Resolve the required Tomb World event or redraw before completing the Strategy Phase.':'';
+    const reason=canGuide?'Confirm the reinforcement positions on the map to continue.':state.reinforcementState.status==='placement'?'Confirm every reinforcement placement before completing the Strategy Phase.':missionStrategyPending()?'Resolve the mandatory mission Strategy Phase rule before completing the Strategy Phase.':unresolved?'Resolve the required Tomb World event or redraw before completing the Strategy Phase.':'';
     return `${strategyProgressHtml('review')}<h2 id="strategy-step-heading">Deploy Reinforcements and Review</h2>${warning}${reinforcementContent}${battlefield}${strategyNavigationHtml({backId:'backStrategyEvents',backLabel:'Back to Tomb World Events',continueId:'continueStrategy',continueLabel:'Strategy Phase Complete',disabled:blocked,disabledReason:reason})}`;
   }
 
@@ -5515,10 +5515,14 @@ document.addEventListener('touchend',function(e){
       recordRecapArrivals(keys,true);
       render();
     };
-    showReconTracking(null,false,false,{valid,identifyAll:true,incoming,guidedWave:keys,reinforcementKeys:keys,changedKeys:keys,complete,manual:()=>closeModal(),closed:()=>{}});
+    showReconTracking(null,false,false,{valid,identifyAll:true,incoming,guidedWave:keys,reinforcementKeys:keys,changedKeys:keys,complete,manual:()=>{
+      if(!valid())return;
+      state.reinforcementState.manualPlacement=true;
+      closeModal();save();render();
+    },closed:()=>{}});
   }
   function scanReinforcementPositions(){
-    if(!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='strategy'||state.strategyStage!=='summary'||strategyViewStep()!=='review'||state.reinforcementState.status!=='complete'||state.reinforcementState.turningPoint!==state.turningPoint)return false;
+    if(state.reinforcementState?.manualPlacement||!reconTrackingEnabled()||state.screen!=='game'||state.tab!=='play'||state.phase!=='strategy'||state.strategyStage!=='summary'||strategyViewStep()!=='review'||state.reinforcementState.status!=='complete'||state.reinforcementState.turningPoint!==state.turningPoint)return false;
     const token=state,turn=state.turningPoint;
     const keys=activeNpos().filter(n=>state.reinforcementState.operativeIds.includes(n.id)&&n.reinforcement?.placementConfirmed).map(n=>'n:'+n.id);
     if(!keys.length)return false;

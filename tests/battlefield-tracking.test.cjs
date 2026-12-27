@@ -917,3 +917,28 @@ console.log('Legacy sarcophagus registration and missing-evidence fallback passe
   a.equal(c.placementStatus(null,p,b),'pending');
   a.equal(Object.keys(c.placementMatches(before,after,w,h,{a:p,b:p})).length,1);
 }
+
+// Known mover crosses a changed hatch or reveals a bright floor tile near another operative.
+{
+  const w=200,h=160,r=12,prior={x:70,y:142,r},goal={x:93,y:78},tile={x:134,y:107};
+  const bounds={x0:0,y0:0,x1:w,y1:h,width:10,height:8};
+  const hatch={access:[{x:49,y:118},{x:91,y:118}]};
+  function frame(actor,door,shadow){
+    const data=new Uint8ClampedArray(w*h*4);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      let v=165;
+      if(door&&Math.abs(y-118)<8&&Math.abs(x-70)<12)v=45;
+      if(Math.hypot(x-tile.x,y-tile.y)<r)v=shadow?70+(x%5)*20:218;
+      if(actor&&Math.hypot(x-actor.x,y-actor.y)<r-2)v=48+((x+y)%5)*9;
+      data.set([v,v,v,255],4*(y*w+x));
+    }
+    return data;
+  }
+  const scan=(door,shadow,to)=>c.track({a:prior},frame(to,false,false),w,h,bounds,[{key:'a'}],new Set(['a']),
+    frame(prior,door,shadow),()=>false,'a',null,null,door?[hatch]:[]).a;
+  for(const [door,shadow] of [[false,true],[true,false]]){
+    const found=scan(door,shadow,goal);
+    a(found&&c.dist(found,goal)<4,JSON.stringify({door,shadow,x:found?.x,y:found?.y}));
+    a(!scan(door,shadow,null),'neither the open hatch nor bare floor is an arrival');
+  }
+}

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.2
+# Tomb World Battle Guide v11.1.3
+
+## v11.1.3
+
+Experimental camera setup asks players to gather reinforcements before opening the placement map. Movement tracking filters recorded hatch changes and checks for exposed floor.
 
 ## v11.1.2
 
