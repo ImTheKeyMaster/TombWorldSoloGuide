@@ -43,3 +43,35 @@ assert.deepEqual(ctx.state.weaponRuleResolution.orderedTargetIds,['primary','sec
 assert.equal(ctx.state.weaponRuleResolution.evaluatingWeapon,false);
 assert.equal(ctx.state.weaponRuleResolution.continueConfirmed,true);
 console.log('Automatic NPO equipped profile, mission priority, friendly fire and sequence checks passed.');
+
+// Resolve saves using the actual automatic shooting path and committed pools.
+{
+  const rolls=[];
+  const context={escapeHtml:String,rollingDieHtml:()=>"",isPvpMode:()=>false,weaponRuleRerollsComplete:()=>true,applyAttackSuccessConversions:d=>d,
+    combatDiceStageHtml:()=>'',dieHtml:()=>'',severeAppliedHtml:()=>'',attackRuleAppliedHtml:()=>'',
+    automaticWeaponRuleMessages:()=>[],revealExperimentalCombatDice:()=>{},settleCombatDice:(_,finish)=>finish(),
+    requestDefenseDice:async count=>{rolls.push(count);return Array.from({length:count},()=>({kind:'miss'}));}};
+  const engine=new Function('ctx','with(ctx){'+rules+
+    block('  function effectiveDefenseDiceCount(', '  function automaticWeaponRuleMessages(')+
+    block('  async function rollShootingSaves(', '  let activeFightContinuation=')+
+    'return {resolveRetainedCombat,runAutomaticCombatRolls};}')(context);
+  const hit={kind:'hit',retained:true},crit={kind:'crit',retained:true},weapon={normal:3,crit:4,ap:1,ruleIds:[],rules:[]};
+  assert.equal(engine.resolveRetainedCombat([hit,crit],[hit,hit],weapon).damage,3);
+  assert.equal(engine.resolveRetainedCombat([hit,hit,crit],[hit,hit],weapon).damage,4);
+  const run=options=>new Promise((resolve,reject)=>engine.runAutomaticCombatRolls({
+    container:{isConnected:true},profile:weapon,cover:true,rolledAttackDice:[hit],defenseSave:3,
+    onError:reject,onComplete:(_,dice)=>resolve(dice),...options
+  }));
+  (async()=>{
+    const saved=await run({});
+    assert.equal(saved.length,2);
+    assert.equal(saved.filter(d=>d.retained&&d.cover).length,1);
+    assert.equal(engine.resolveRetainedCombat([hit],saved,weapon).damage,0);
+    assert.deepEqual(await run({rolledDefenseDice:saved}),saved);
+    await run({profile:{...weapon,ruleIds:['saturate'],rules:['Saturate']}});
+    await run({cover:false});
+    assert.deepEqual(await run({profile:{...weapon,ap:3}}),[]);
+    assert.deepEqual(rolls,[1,2,2,0]);
+    console.log('Cover, Saturate, Piercing, restored rolls and optimal saves passed.');
+  })().catch(error=>{console.error(error);process.exitCode=1;});
+}

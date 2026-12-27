@@ -127,7 +127,7 @@ def test_solo_card_uses_final_instance_and_has_no_replacement_control():
     assert 'data-reinforcement-placement="${escapeHtml(npo.id)}"' in review
     assert "Confirm placement for ${escapeHtml(npoName(npo))}" in review
     assert "data-reinforcement-replacement" in review
-    assert "Randomly determine an open hatchway" in review
+    assert "Roll a D6 to select one of the six hatchways, open or closed" in review
     helper = function_source("isHumanNpoReplacementPending")
     script = f"""
 const assert=require('assert');
@@ -207,7 +207,7 @@ def test_generation_probabilities_counts_and_placement_rules_are_untouched():
     assert "const requested=gradeConfig(d.grade).reinforcements" in generation
     assert "actual=Math.min(requested,slots)" in generation
     assert "reinforcements.push(rr)" in generation
-    assert "following the Tomb World reinforcement placement restrictions" in APP
+    assert "within control range of its access point or as close as possible" in APP
 
 
 def test_release_note_documents_scope_and_pvp_preservation():

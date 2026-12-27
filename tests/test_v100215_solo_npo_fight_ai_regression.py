@@ -83,6 +83,15 @@ function fight({playerWounds = 15, npoWounds = 7,
                    ['strike', 'strike', 'strike']);
 }
 
+// Blocking either lethal die still loses the NPO before its next strike.
+{
+  const f=fight({npoWounds:3,playerDice:['critical','normal'],npoDice:['normal','critical']});
+  f.turn='defender';
+  assert.deepEqual(decide(f,'defender'),{type:'strike',successId:'n1'});
+  assert(strike(f,'defender','n1'));
+  assert.equal(f.attacker.wounds,11);
+}
+
 // A legal critical Block prevents an immediately lethal critical Strike.
 {
   const f = fight({npoWounds: 5, playerDice: ['critical'],

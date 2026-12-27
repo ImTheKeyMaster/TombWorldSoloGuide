@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.4
+# Tomb World Battle Guide v11.1.5
+
+## v11.1.5
+
+Recon shows one action at a time, compares attack threats, and uses mapped terrain for cover saves. Defenders allocate saves to minimize damage. NPOs strike when blocking cannot prevent an immediate lethal hit. Guided reinforcements can phase through closed hatchways.
 
 ## v11.1.4
 

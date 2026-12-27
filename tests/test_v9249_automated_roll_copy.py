@@ -122,7 +122,7 @@ def test_mission_dice_operations_and_comparisons_are_unchanged():
 def test_initiative_reinforcement_and_phasing_ownership_copy_matches_runtime():
     assert "automatically rolls one D6 for each side to determine initiative after Turning Point 1" in APP
     assert "The Guide automatically determined and generated this Turning Point’s reinforcements" in APP
-    assert "Randomly determine an open hatchway" in APP
+    assert "Roll a D6 to select one of the six hatchways, open or closed" in APP
     phasing = rule(mission("06", "regroup"), "Phasing Points")
     assert "randomly determined open hatchway" in phasing
     assert "Guide automatically" not in phasing
