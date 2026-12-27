@@ -1318,5 +1318,58 @@ with sync_playwright() as p:
     page.evaluate('''()=>{const c=photo.getContext('2d');c.fillStyle='#55bbff';c.beginPath();c.arc(36+.88*target[0],26.4+.88*target[1],10,0,7);c.fill()}''')
     click('Confirm Operative Positions')
     assert page.evaluate('window.done') and not errors
+    # A full wave with two offsets must freeze for acceptance. The player
+    # roster only becomes selectable once the NPO positions are locked.
+    page.evaluate("""()=>{
+      window.done=false;
+      document.querySelector('#host').replaceChildren();
+      window.marks={};window.scans=0;
+      const draw=CanvasRenderingContext2D.prototype.strokeText;
+      CanvasRenderingContext2D.prototype.strokeText=function(t,x,y){
+        if(this.strokeStyle==='#06100c')marks[t]=[x,y];
+        draw.call(this,t,x,y);
+      };
+      const capture=TombWorldCamera.frame;
+      TombWorldCamera.frame=async()=>{scans++;return capture()};
+      const npos=Array.from({length:9},(_,i)=>({...reconConfig.models[0],key:'n:'+i}));
+      const team=['Aegis','Gunner','Headtaker','Horde-Slayer','Sergeant'].map((name,i)=>({name,side:'player',key:'p:'+i,base:32}));
+      TombWorldReconTracking.open(document.querySelector('#host'),{...reconConfig,token:{},models:[...npos,...team],missionNumber:4,setup:true,guidePlacement:true,complete:()=>window.done=true});
+    }""")
+    click('Confirm Board Area')
+    click('Lock Connected Walls')
+    click('Confirm Mission Layout')
+    assert page.evaluate('Object.keys(marks).length')==9
+    page.evaluate("""()=>{
+      const ctx=photo.getContext('2d');
+      window.base=(x,y)=>{ctx.fillStyle='#bb7350';ctx.beginPath();ctx.arc(36+.88*x,26.4+.88*y,11,0,7);ctx.fill()};
+      for(const [n,[x,y]] of Object.entries(marks))base(x,y+([3,8].includes(+n)?26:0));
+    }""")
+    page.get_by_text('Accept NPO Positions',exact=True).wait_for()
+    assert 'red markers' in page.locator('.rt-status').inner_text()
+    count=page.evaluate('scans')
+    page.wait_for_timeout(1300)
+    assert page.evaluate('scans')==count
+    click('Accept NPO Positions')
+    assert page.get_by_text('Identify Your Operatives',exact=True).is_visible()
+    assert page.locator('.rt-prev-model').is_disabled()
+    assert '0/5' in page.locator('.rt-identify-progress').inner_text()
+    page.evaluate('[110,180,250,320,390].forEach(x=>base(x,422))')
+    click('Refresh Camera')
+    page.wait_for_function("!document.querySelector('.rt-refresh').disabled")
+    box=page.locator('.recon-frame canvas').first.bounding_box()
+    for i in range(5):
+        assert page.locator('.rt-identify').get_attribute('data-model-key')=='p:'+str(i)
+        x=box['x']+box['width']*(110+i*70)/600
+        y=box['y']+box['height']*422/440
+        page.mouse.move(x,y-24)
+        page.mouse.down()
+        page.mouse.move(x,y,steps=3)
+        page.mouse.up()
+        confirm=page.get_by_text('Confirm Miniature Position',exact=True)
+        if confirm.is_visible():confirm.click()
+    assert '5/5' in page.locator('.rt-identify-progress').inner_text()
+    click('Confirm Operative Positions')
+    assert page.evaluate('window.done') and not errors
+    assert page.evaluate('document.documentElement.scrollWidth<=390')
     browser.close()
 print("Tactical scan browser workflow passed.")
