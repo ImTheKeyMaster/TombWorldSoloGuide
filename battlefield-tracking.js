@@ -321,9 +321,8 @@ function trackingCore(){
     // Demand concentrated changed pixels at the new base, not a lighting
     // shift, a wall edge, or an unchanged miniature already at the waypoint.
     function evidence(p){
-      if(!legal(p))return 0;
       const near=motion(p,r),center=motion(p,r*.55),wide=motion(p,r*1.8);
-      return near>=.13&&center>=.10&&near-wide>=.045?near+center*.35:0;
+      return near>=.13&&center>=.10&&near-wide>=.045&&legal(p)?near+center*.35:0;
     }
     const snapping=snapCore();
     function fitted(seed,guided=false){
@@ -366,7 +365,43 @@ function trackingCore(){
     }
     return hits[0]||null;
   }
-  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null,expected=null,detail=null){
+  // Ignore only the recorded panel changes in the difference image. Keep
+  // original photos for terrain checks, base fitting and the recap.
+  function maskPanels(before,after,w,h,board,doors,scale=1){
+    if(!before||before.length!==after.length||!doors.length)return before;
+    const out=before.slice(),pad=.42*(board.x1-board.x0)/board.width*scale;
+    for(const door of doors){
+      const [a,b]=door.access.map(p=>({x:p.x*scale,y:p.y*scale}));
+      const x0=Math.max(0,Math.floor(Math.min(a.x,b.x)-pad)),x1=Math.min(w-1,Math.ceil(Math.max(a.x,b.x)+pad));
+      for(let y=Math.max(0,Math.floor(Math.min(a.y,b.y)-pad));y<=Math.min(h-1,Math.ceil(Math.max(a.y,b.y)+pad));y++)
+        for(let x=x0;x<=x1;x++)if(segmentDistance({x,y},a,b)<=pad){
+          const i=(y*w+x)*4;out.set(after.subarray(i,i+4),i);
+        }
+    }
+    return out;
+  }
+  // A changed circle can be uncovered floor. Reject a bright, nearly
+  // uniform interior where strong detail just disappeared.
+  function exposedFloor(before,data,w,h,p,r){
+    const step=Math.max(1,Math.floor(r/5)),span=Math.floor(r*.5);
+    let count=0,sum=0,squares=0,old=0,oldSquares=0;
+    for(let y=Math.round(p.y)-span;y<=Math.round(p.y)+span;y+=step)
+      for(let x=Math.round(p.x)-span;x<=Math.round(p.x)+span;x+=step){
+        if(x<0||x>=w||y<0||y>=h)continue;
+        const i=4*(y*w+x),a=(before[i]+before[i+1]+before[i+2])/3,b=(data[i]+data[i+1]+data[i+2])/3;
+        count++;sum+=b;squares+=b*b;old+=a;oldSquares+=a*a;
+      }
+    return sum-old>count*30&&squares/count-(sum/count)**2<64&&oldSquares/count-(old/count)**2>324;
+  }
+  function track(old,data,w,h,board,roster,changed,before=null,blocked=()=>false,onlyKey=null,expected=null,detail=null,doors=[]){
+    if(onlyKey&&before){
+      before=maskPanels(before,data,w,h,board,doors);
+      const a=detail?.previous,b=detail?.current;
+      if(doors.length&&a&&b&&a.width===b.width&&a.height===b.height)
+        detail={...detail,previous:{...a,data:maskPanels(a.data,b.data,a.width,a.height,board,doors,a.width/w)}};
+      const terrainBlocked=blocked;
+      blocked=(p,r)=>terrainBlocked(p,r)||(old[onlyKey]&&dist(p,old[onlyKey])>r*1.45&&exposedFloor(before,data,w,h,p,r));
+    }
     const results={},claimed=[],motion=motionMap(before,data,w,h);
     const fineGrid=nativeGrid(detail,w,h),hasDetail=fineGrid>trackingGrid;
     const live=roster.filter(m=>old[m.key]);
@@ -2509,7 +2544,8 @@ function trackingUI(){
           for(const key of config.changedKeys||[])changed.add(key);
           const expected=pendingMove?.actor===single?pendingMove.destination:null;
           const detail={previous:trackingDetail(s.frame),current:trackingDetail(out)};
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected,detail);
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected,detail,
+            (priorLayout?.doors||[]).filter(d=>s.expectedDoorChanges?.includes(d.id)));
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
             postMoveComparison={before,data,priorLayout,old:s.positions[single],key:single};

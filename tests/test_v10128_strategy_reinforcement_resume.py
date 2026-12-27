@@ -25,6 +25,8 @@ RESUME = source("async function finishTurningPointStart", "function completeStra
 FIXTURE = r"""
 const assert=require('node:assert/strict');
 const MAX_NPOS=10;
+const battleDifficulty=()=>"normal";
+const rollAvailableNpo=canUse=>canUse(npoGenerationTable[0])?rollNpo():null;
 const npoGenerationTable=[{type:'Necron Warrior',weaponIds:['gauss-flayer']}];
 let state;
 let creationAttempts=0;
