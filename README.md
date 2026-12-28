@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.5
+# Tomb World Battle Guide v11.1.6
+
+## v11.1.6
+
+Guided Warrior placement, physical model numbers, automatic shot and room checks, clearer cover saves, fewer layout prompts, immediate defeat after a wipeout, and recap audio recovery.
 
 ## v11.1.5
 

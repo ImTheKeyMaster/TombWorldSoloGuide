@@ -849,9 +849,6 @@ function trackingCore(){
           if(!best||score<best.score)best={i,t,score,gap};});
         if(best){
           const move=result(grid,best.i,{target:best.t.key,intent:'Establish a firing position against '+(best.t.name||'the enemy')+'.',followUp:'shoot',shotDistance:best.gap,shotRange:Number.isFinite(a.range)?a.range:null});
-          // A tiny nudge might merely clear a conservative centre-ray sight
-          // test. Let the player verify the current shot before spending 1 AP.
-          if(move.distance<=1&&(!Number.isFinite(a.range)||edge(a,best.t)<=a.range+.15))move.checkCurrentShot=true;
           return move;
         }
       }
@@ -1531,6 +1528,10 @@ function mapCore(){
     }
     const {fit,rotation,walls,terrain}=layout;
     // A reinforcement phases through its rolled hatch even when closed.
+    // Wall ends are exposed endpoints, never joints or open hatch edges.
+    const {segmentDistance:distance,segmentGap}=trackingCore();
+    const ends=layout.wallPieces.flatMap(w=>[w.a,w.b].filter(p=>!layout.wallPieces.some(other=>
+      other!==w&&distance(p,other.a,other.b)<.25*px)));
     const access=layout.doors.filter(d=>d.kind==='hatch');
     const horizontal=[1,2,6].includes(mission);
     function zone(p,r){
@@ -1545,17 +1546,17 @@ function mapCore(){
       if(mission===4)return y<185||x<470&&y<455?1:y>455?(x<202?3:2):x<740?0:4;
       return 0;
     }
-    const {segmentDistance:distance,segmentGap}=trackingCore();
     const drop=horizontal?{x:110,y:465}:{x:540,y:805};
     let u=(drop.x-45)/990,v=(drop.y-45)/840;
     for(let i=0;i<rotation;i++)[u,v]=[1-v,u];
     const source={x:board.x0+(board.x1-board.x0)*(.5+(u-.5)*fit.sx+fit.dx),y:board.y0+(board.y1-board.y0)*(.5+(v-.5)*fit.sy+fit.dy)};
     const counts=[0,0,0,0,0],half=Math.floor(incoming.length/2);
     for(const [i,m] of incoming.entries()){
-      const r=m.base/50.8*px,door=wave&&access[hatchRolls[m.key]?hatchRolls[m.key]-1:Math.floor(random()*access.length)];
-      if(wave&&!door)break;
+      const awakened=wave&&hatchRolls[m.key]==='wall-end';
+      const r=m.base/50.8*px,door=wave&&!awakened&&access[hatchRolls[m.key]?hatchRolls[m.key]-1:Math.floor(random()*access.length)];
+      if(wave&&!door&&!awakened)break;
       let best=null,score=-Infinity,bestGap=Infinity;
-      const step=door?px/8:px/3;
+      const step=wave?px/8:px/3;
       // Keep full bases clear of the board rim and the physical width of
       // wall panels and pillars, even with small alignment errors.
       const edge=r+.5*px;
@@ -1565,6 +1566,8 @@ function mapCore(){
           const p={x,y,r},room=wave?0:zone(p,r);
           if(room<0)continue;
           if(!wave&&mission===4&&(room===0)!==(i<half))continue;
+          if(awakened&&!ends.some(e=>Math.hypot(x-e.x,y-e.y)<=r+px&&
+            walls.every(([a,b])=>distance(e,a,b)<.25*px||segmentGap(p,e,a,b)>0)))continue;
           const excess=door?Math.max(0,distance(p,...door.access)-r-px):0;
           if(excess>bestGap)continue;
           if(occupied.some(q=>Math.hypot(x-q.x,y-q.y)<r+q.r+2))continue;
@@ -1588,7 +1591,20 @@ function mapCore(){
     }
     return targets;
   }
-  return {placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  function insideSarcophagusRoom(layout,board,p){
+    // Mission 4's central room is bounded by the two vertical panels
+    // and both cross walls. Opening a hatch doesn't merge rooms.
+    const left=layout.wallPieces[2],right=layout.wallPieces[3];
+    const corners=[left.a,left.b,right.a,right.b];
+    const margin=.12*(board.x1-board.x0)/board.width;
+    const gaps=['x','y'].flatMap(axis=>{
+      const values=corners.map(q=>q[axis]);
+      return [p[axis]-Math.min(...values),Math.max(...values)-p[axis]];
+    });
+    const nearest=Math.min(...gaps);
+    return Math.abs(nearest)<=margin?null:nearest>0;
+  }
+  return {insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -2300,23 +2316,22 @@ function trackingUI(){
         },'primary');
         controls.append(confirm);
       }else if(stage==='control-review'){
-        const {actor,contacts,canCorrect}=contactReview,planned=pendingMove?[pendingMove.id]:[];
+        const {actor,contacts,canCorrect}=contactReview;
         const info=document.createElement('div');info.className='rt-plan';
         info.innerHTML='<strong>'+esc(actor.name)+' · Control Range</strong><p>'+esc(contacts.map(c=>models.find(m=>m.key===c.key)?.name+' · '+c.distance.toFixed(1)+'″').join(' / '))+'</p>'+
           '<p>Measure from base edge to base edge and check visibility. '+(canCorrect?'A Reposition or Dash must end outside enemy control range. Correcting the placement does not spend another AP.':'Confirm the actual tabletop control range.')+'</p>';
         recommendation.hidden=false;recommendation.append(info);
         tell('Check the highlighted miniatures.');
         if(contacts.every(c=>c.status===null))controls.append(button('Outside Control Range',()=>{if(!live())return;recordControlRuling(actor.key,true);contactReview=null;assess();},'primary'));
-        if(canCorrect)controls.append(button('Correct Placement & Shoot',()=>{
+        if(canCorrect)controls.append(button('Correct Placement',()=>{
           if(!live())return;stage='correct-shot';update();
         },contacts.every(c=>c.status===null)?'secondary':'primary'));
-        const canFight=hasAction({...actor,ap:actor.ap-(pendingMove?cost(pendingMove):0)},'fight',true,planned);
-        for(const c of canCorrect&&!canFight?[]:contacts){
+        // A Reposition or Dash into control range must be corrected. Otherwise
+        // ask only for the uncertain measurement; the planner selects the action.
+        if(!canCorrect)for(const c of contacts){
           const name=models.find(m=>m.key===c.key)?.name;
-          const label=canFight?(contacts.length===1?'Fight From Here':'Fight '+name):(contacts.length===1?'Confirm Within Control Range':'Confirm Control Range: '+name);
-          controls.append(button(label,()=>{if(!live())return;recordControlRuling(actor.key,false,c.key);contactReview=null;assess();},'secondary'));
+          controls.append(button('Within Control Range of '+name,()=>{if(!live())return;recordControlRuling(actor.key,false,c.key);contactReview=null;assess();},'secondary'));
         }
-        if(canCorrect&&canFight){const note=document.createElement('p');note.className='rt-metadata';note.textContent='Fight From Here confirms actual control range and accepts the placement as a tabletop exception.';controls.append(note);}
         controls.append(button('Review Operative Positions',()=>{contactReview=null;selected=actor.key;stage='identify';update();},'ghost'));
       }else if(stage==='correct-shot'){
         const {actor}=contactReview;
@@ -2431,19 +2446,7 @@ function trackingUI(){
             ((plan.id==='operate-hatch'||plan.guardPad||plan.teleport||plan.approachPad)?'<p>'+esc(intent)+'</p>':'')+
             (reused?'<p>Previous photo · positions reflect confirmed actions.</p>':'');
           recommendation.hidden=false;recommendation.append(info);
-          if(plan.checkCurrentShot){
-            const check=document.createElement('p');check.textContent='The proposed move is 1″ or less. Can '+a.name+' legally Shoot '+target?.name+' from its current position?';info.append(check);
-            const shootHere=button('Shoot From Current Position',()=>{
-              if(!live())return;
-              const action=actionsFor(a,false).find(x=>String(x).toLowerCase().split(' ')[0]==='shoot');
-              if(!action)return;
-              plan={actor:a.key,action,id:'shoot',target:target.key,inControl:false,shootable:true,fightable:false,skipped:[]};
-              confirmPlan(shootHere);
-            },'primary');
-            controls.append(shootHere,button('Move to Firing Position',()=>{plan.checkCurrentShot=false;update();}));
-          }else{
-            const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
-          }
+          const confirm=button(buttonLabel,()=>confirmPlan(confirm),'primary');controls.append(confirm);
           if(!reused){
             const adjustments=document.createElement('div');adjustments.className='rt-actions rt-plan-actions';
             adjustments.append(button('Review / Correct Models',()=>{stage='identify';plan=null;selected='';update();},'ghost'));
@@ -2593,10 +2596,19 @@ function trackingUI(){
             if(matches[single])comparison=core.compareBoard(before,data,out.width,out.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[s.positions[single],matches[single]].filter(Boolean));
             mapped=Boolean(s.mapped&&!layoutEdited&&comparison.terrainStable&&(!config.missionNumber||priorLayout&&mapLayout));
           }
+          if(!single&&s.mapped&&!comparison.terrainStable&&priorLayout&&mapLayout&&!layoutEdited){
+            // Exclude known miniatures from hatch checks, including casualties
+            // removed since the previous frame. Keep checking exposed terrain.
+            const bases=[...Object.values(s.positions),...Object.values(matches).filter(Boolean)];
+            comparison=core.compareBoard(before,data,out.width,out.height,s.positions,priorLayout.doors.filter(d=>!s.expectedDoorChanges?.includes(d.id)),bases);
+            mapped=comparison.terrainStable;
+          }
           positions=Object.fromEntries(Object.entries(matches).filter(([,p])=>p));
           if(guidedKeys&&mapLayout){
             guidedKeys.forEach(key=>delete positions[key]);
-            stage='terrain';terrainLocked=true;update();return true;
+            stage=mapped?'identify':'terrain';terrainLocked=true;
+            if(mapped)beginGuide();
+            update();return true;
           }
           const missing=models.filter(m=>!positions[m.key]);
           const matched=Object.entries(positions),moves=matched.filter(([key,p])=>s.positions[key]&&core.dist(p,s.positions[key])>Math.max(4,p.r*.5)).length;
@@ -2610,7 +2622,7 @@ function trackingUI(){
           }
           if(!missing.length&&(mapped||postMoveComparison)&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
-          stage=(key||fullIdentification)&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
+          stage=(mapped||key||fullIdentification)&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
           if(stage==='terrain'&&!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');
           return true;
         }
@@ -3067,6 +3079,12 @@ function trackingUI(){
       if(hit&&range!==null)onSelect(assessments[hit.t.key]?.status==='out'?'':hit.t.key);
     };
   }
+  function sarcophagusRoom(token,number,turn,activation,key){
+    const s=session,p=s?.positions?.[key];
+    if(Number(number)!==4||!p||s.token!==token||!s.mapped||!s.board||s.turn!==turn||Number(s.scanKey?.split(':')[1])!==activation)return null;
+    const layout=maps.geometry(number,s.board,s.mapRotation,[],s.mapFit||undefined,s.mapEdits);
+    return maps.insideSarcophagusRoom(layout,s.board,p);
+  }
   function confirmedCover(token,missionNumber,snapshot,from,to){
     const s=session,a=snapshot?.[from],b=snapshot?.[to];
     if(!s||s.token!==token||!s.mapped||!s.board||!a||!b)return false;
@@ -3190,7 +3208,7 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {open,clearPreview,resetSession,withinRange:core.withinRange,recordTerrainAction,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {open,clearPreview,resetSession,withinRange:core.withinRange,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

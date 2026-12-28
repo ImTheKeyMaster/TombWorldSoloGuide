@@ -799,9 +799,7 @@ console.log('Stationary identity memory, terrain overlap, adjacent movement, ros
 }
 console.log('Profile-aware robust NPO firing positions and player targeting measurements passed.');
 
-// A short nudge around an estimated wall edge is not sufficient evidence
-// that the current shot is impossible. Preserve a legal direct shot and
-// request a tabletop check before spending the movement AP.
+// Use the mapped shot if legal, otherwise show only the necessary move.
 {
   const board={x0:0,y0:0,x1:300,y1:220,width:30,height:22};
   const actor={key:'n:a',side:'npo',ready:true,base:28,move:5,ap:2,canShoot:true,range:8,focus:'shoot',wounds:21};
@@ -809,7 +807,7 @@ console.log('Profile-aware robust NPO firing positions and player targeting meas
   const scene={board,models:[actor,enemy],positions:{'n:a':{x:100,y:100},'p:b':{x:150,y:100}},mapped:true,actionOrder:()=>['Shoot','Reposition','Fight']};
   a.equal(c.plan(scene).id,'shoot','do not spend AP moving when a shot is valid');
   const p=c.plan({...scene,walls:[[{x:110,y:0},{x:110,y:100}]]});
-  a.equal(p.id,'reposition');a(p.distance<=1);a.equal(p.checkCurrentShot,true);
+  a.equal(p.id,'reposition');a(p.distance<=1);a.equal(p.checkCurrentShot,undefined);a.equal(p.followUp,'shoot');
   // A movement with a shot follow-up must leave a practical margin above
   // the 1-inch control range; no tiny near-enemy placement recommendation.
   a(p.shotDistance>=1.30);
@@ -973,3 +971,19 @@ console.log('Legacy sarcophagus registration and missing-evidence fallback passe
   a(c.inCover(from,to,[[{x:5,y:.2},{x:5,y:3}]],[]));
   a(!c.inCover(from,to,[[{x:5,y:2},{x:5,y:3}]],[]));
 }
+
+for(let rotation=0;rotation<4;rotation++){
+  const layout=c.maps.geometry('04',landscape,rotation,[1,4],{sx:.94,sy:.91,dx:.01,dy:-.02});
+  const inside=p=>c.maps.insideSarcophagusRoom(layout,landscape,p);
+  a.equal(inside(layout.objectives[0]),true);
+  a.equal(inside(layout.terrain.find(t=>t.kind==='teleport')),false);
+  a.equal(inside(layout.doors[1]),null,'defer a boundary reading');
+}
+for(let number=1;number<=6;number++){
+  const layout=c.maps.geometry(number,landscape);
+  const target=c.maps.placementTargets(number,landscape,layout,models,{},['n:a'],Math.random,{'n:a':'wall-end'})['n:a'];
+  a(target&&!target.door);
+  a(layout.wallPieces.some(w=>[w.a,w.b].some(p=>c.dist(p,target)<=target.r+20&&
+    !layout.wallPieces.some(other=>other!==w&&c.segmentDistance(p,other.a,other.b)<5))));
+}
+console.log('Rotated sarcophagus rooms and Awakened Warrior placements passed.');

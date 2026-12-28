@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.1.5';
+  const APP_VERSION = '11.1.6';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -753,6 +753,8 @@ document.addEventListener('touchend',function(e){
     const baseName=isPlayer?identity.baseName:(definition?.name||operative?.type||'NPO');
     const roster=isPlayer?(state.playerRoster||[]):(state.roster||[]);
     const matching=roster.filter(item=>isPlayer?playerDisplayIdentity(item).groupName===identity.groupName:(npoDefinition(item.type)?.name||item.type)===baseName);
+    if(!isPlayer&&Number.isInteger(operative?.displayNumber)&&operative.displayNumber>0&&definition?.physicalQuantity>1)
+      return baseName+' '+operative.displayNumber;
     if(matching.length<=1)return `${baseName}${identity?.suffix||''}`;
     if(isPlayer){
       const storedNumber=state.playerDisplayNumbers?.[id];
@@ -986,7 +988,7 @@ document.addEventListener('touchend',function(e){
   const eventDefinitions = {
     'subjugation-glyphs':{title:'Subjugation Glyphs',text:'The Guide automatically selects and tests eligible Player operatives without replacement, rolling D6 for each. If a result is higher than an operative’s effective APL, subtract 1 from its APL.',execution:{type:'subjugation-glyphs'},lifecycle:'immediate',duration:'persistent',handlerId:'subjugation-glyphs',gameplayHooks:['effectivePlayerApl'],automationType:'automatic',priority:10},
     'transdimensional-relocation':{title:'Transdimensional Relocation',text:'The Guide automatically selects two random Player operatives. Swap their positions.',execution:{type:'transdimensional-relocation'},duration:'immediate',redrawIfImpossible:true},
-    'my-will-be-done':{title:'My Will Be Done',text:'Until the end of the turning point, while an NPO is in the same room as the sarcophagus, its weapons have Accurate 1.',resultText:'Effect active until the end of this Turning Point. When an NPO attacks, the app will ask whether it is in the same room as the sarcophagus and automatically apply Accurate 1 if applicable.',execution:{type:'activate'},lifecycle:'persistent',duration:'turning-point',handlerId:'my-will-be-done',gameplayHooks:['effectiveWeapon'],automationType:'tabletop-answer',priority:20},
+    'my-will-be-done':{title:'My Will Be Done',text:'Until the end of the turning point, while an NPO is in the same room as the sarcophagus, its weapons have Accurate 1.',resultText:'Effect active until the end of this Turning Point. The app checks the mapped room when available and asks for confirmation otherwise.',execution:{type:'activate'},lifecycle:'persistent',duration:'turning-point',handlerId:'my-will-be-done',gameplayHooks:['effectiveWeapon'],automationType:'tabletop-answer',priority:20},
     'reanimation-protocols':{title:'Reanimation Protocols',text:'Until the end of the turning point, the first time each NPO would be incapacitated, the Guide automatically rolls one D6. On 4+, it reanimates with 1 wound.',execution:{type:'activate'},lifecycle:'persistent',duration:'turning-point',handlerId:'reanimation-protocols',gameplayHooks:['incapacitationCandidates'],automationType:'automatic',priority:10},
     'dark-of-the-tomb':{title:'Dark of the Tomb',text:'Until the end of the turning point, Player Shoot attack dice cannot be rerolled when the target is more than 8 inches away.',execution:{type:'activate'},lifecycle:'persistent',duration:'turning-point',handlerId:'dark-of-the-tomb',gameplayHooks:['attackRerolls'],automationType:'tabletop-answer',priority:10},
     'countertemporal-shifting':{title:'Countertemporal Shifting',text:'Until the end of the turning point, when an attack die would inflict 3 or more damage on an NPO, the Guide automatically rolls one D6. On 5+, subtract 1 damage from that die.',execution:{type:'activate'},lifecycle:'persistent',duration:'turning-point',handlerId:'countertemporal-shifting',gameplayHooks:['damagePackets'],automationType:'automatic',priority:30},
@@ -2292,9 +2294,15 @@ document.addEventListener('touchend',function(e){
     const definition=npoDefinition(type);
     if(!definition)throw new Error(`Unknown NPO type: ${type}`);
     const allocationContext={...(options.allocationContext||{}),reuseEliminated:options.reuseEliminated===true};
-    const [physicalInstance]=lowestAvailableNpoInstances(type,1,allocationContext);
+    const warriorReuse=type==='Necron Warrior'&&allocationContext.reuseEliminated;
+    const slots=lowestAvailableNpoInstances(type,warriorReuse?definition.physicalQuantity:1,allocationContext);
+    const previous=slot=>state.roster.findLast(n=>n.type===type&&n.displayNumber===slot.displayNumber&&n.wounds<=0);
+    const physicalInstance=warriorReuse
+      ? slots.find(slot=>slot.physicalReuse&&previous(slot)?.weaponId===options.weaponId)||slots.find(slot=>!slot.physicalReuse)||slots[0]
+      : slots[0];
     if(!physicalInstance)throw new Error(`No ${type} model remains available.`);
-    let weaponId=npoWeapon(definition,options.weaponId)?.id||definition.defaultWeaponId;
+    const recycledWeapon=warriorReuse&&physicalInstance.physicalReuse?previous(physicalInstance)?.weaponId:null;
+    let weaponId=npoWeapon(definition,recycledWeapon||options.weaponId)?.id||definition.defaultWeaponId;
     if(type===TOMB_CRAWLER_TYPE&&weaponId===ISOLATOR_LOADOUT&&state.roster.some(npo=>npo.type===type&&npo.weaponId===ISOLATOR_LOADOUT&&(!options.reuseEliminated||npo.wounds>0)))weaponId=definition.defaultWeaponId;
     const battlefieldState=options.battlefieldState||(options.deployed===false?'reserve':'deployed');
     const dormant=battlefieldState==='deployed'&&(options.dormant??state.threat===0);
@@ -4304,15 +4312,15 @@ document.addEventListener('touchend',function(e){
     const inventoryBlocked=state.reinforcementState.blockedByInventory||0;
     const blockedReason=reinforcementBlockedReason(capacityBlocked,inventoryBlocked,blockedCount);
     const deployedSection=deployedNpos.length?`<div class="reinforcement-deployed"><h3>${deployedNpos.length} ${escapeHtml(deployedNpos.length===1?opponentSingularLabel():opponentPluralLabel())} deployed</h3><ul class="reinforcement-list">${deployedNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul></div>`:'';
-    const canGuide=experimentalFeaturesEnabled()&&reconTrackingEnabled()&&!state.reinforcementState.manualPlacement&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
+    const canGuide=reconTrackingEnabled()&&!state.reinforcementState.manualPlacement&&pendingNpos.length&&pendingNpos.every(n=>!isHumanNpoReplacementPending(n)&&(!isCrownworldTomb()||n.type!==TOMB_CRAWLER_TYPE||state.variantState.crownworldFirstCrawlerConsumed));
     const guideButton=canGuide?'<button type="button" id="guideWave" class="btn primary">Show Placement Map</button>':'';
-    const pendingSection=canGuide?`<div class="reinforcement-pending"><h3>Get reinforcements ready</h3><p>Keep these models off the board until the map shows where to place them.</p><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li class="check-row reinforcement-placement-row has-portrait"><span>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</span>${reinforcementPlacementPortrait(npo)}</li>`).join('')}</ul>${guideButton}</div>`:pendingNpos.length?`<div class="reinforcement-pending"><h3>Deploy ${pendingNpos.length} ${escapeHtml(pendingNpos.length===1?opponentSingularLabel():opponentPluralLabel())}</h3><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul><p>Deploy ${pendingNpos.length===1?`this ${escapeHtml(opponentSingularLabel())}`:`these ${escapeHtml(opponentPluralLabel())}`} onto the battlefield using the Tomb World reinforcement rules.</p></div>`:'';
+    const pendingSection=canGuide?`<div class="reinforcement-pending"><h3>Get reinforcements ready</h3><p>Keep these models off the board until the map shows where to place them.</p><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li class="check-row reinforcement-placement-row has-portrait"><span>${npo.physicalReuse?'Reuse ':''}${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</span>${reinforcementPlacementPortrait(npo)}</li>`).join('')}</ul>${guideButton}</div>`:pendingNpos.length?`<div class="reinforcement-pending"><h3>Deploy ${pendingNpos.length} ${escapeHtml(pendingNpos.length===1?opponentSingularLabel():opponentPluralLabel())}</h3><ul class="reinforcement-list">${pendingNpos.map(npo=>`<li>${escapeHtml(npoName(npo))}</li>`).join('')}</ul><p>Deploy ${pendingNpos.length===1?`this ${escapeHtml(opponentSingularLabel())}`:`these ${escapeHtml(opponentPluralLabel())}`} onto the battlefield using the Tomb World reinforcement rules.</p></div>`:'';
     const retryBlocked=canRetryBlockedReinforcements()?'<div class="wizard-actions"><button type="button" class="btn secondary" id="retryBlockedReinforcements">Retry Reinforcements</button></div>':'';
     const reinforcementCard=deployingNpos.length||blockedCount
-      ? `<section class="card reinforcement-card" aria-live="polite"><p class="eyebrow">REINFORCEMENTS</p>${canGuide?'':'<p>The Guide automatically determined and generated this Turning Point’s reinforcements. Place the generated models using the instructions below.</p>'}${deployedSection}${pendingSection}${blockedCount?`<div class="reinforcement-blocked" role="status"><h3>${deployingNpos.length?`${blockedCount} additional reinforcement${blockedCount===1?'':'s'} could not be deployed`:'No reinforcements could be deployed'}</h3><p>${blockedReason}</p></div>`:''}${retryBlocked}</section>`
+      ? `<section class="card reinforcement-card" aria-live="polite"><p class="eyebrow">REINFORCEMENTS</p>${canGuide||!pendingNpos.length?'':'<p>The Guide automatically determined and generated this Turning Point’s reinforcements. Place the generated models using the instructions below.</p>'}${deployedSection}${pendingSection}${blockedCount?`<div class="reinforcement-blocked" role="status"><h3>${deployingNpos.length?`${blockedCount} additional reinforcement${blockedCount===1?'':'s'} could not be deployed`:'No reinforcements could be deployed'}</h3><p>${blockedReason}</p></div>`:''}${retryBlocked}</section>`
       : '<div class="summary-box strategy-empty-message">The Guide automatically determined that no reinforcements were generated this Turning Point.</div>';
-    const placements=canGuide?'':deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>Roll a D6 to select one of the six hatchways, open or closed. Set up with a Conceal order within control range of its access point or as close as possible. Avoid enemy control range if possible, then confirm.</small></span>${portrait}</label>`;}).join('');
-    const showStatTooltips=!window.matchMedia('(max-width:600px)').matches;
+    const placements=canGuide?'':deployingNpos.map(npo=>{const portrait=reinforcementPlacementPortrait(npo);return `<label class="check-row reinforcement-placement-row${portrait?' has-portrait':''}"><input type="checkbox" data-reinforcement-placement="${escapeHtml(npo.id)}" aria-label="Confirm placement for ${escapeHtml(npoName(npo))}" ${npo.reinforcement?.placementConfirmed?'checked':''}><span><strong>${escapeHtml(npoName(npo))} · ${escapeHtml(npoWeapon(npoDefinition(npo.type),npo.weaponId)?.name||npo.weaponId)}</strong>${isHumanNpoReplacementPending(npo)?`<span class="field"><span>Choose NPO</span><select aria-label="Choose replacement for ${escapeHtml(npoName(npo))}" data-reinforcement-replacement="${escapeHtml(npo.id)}">${npo.replacementOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></span>`:''}<small>${npo.reinforcement?.placementConfirmed?'Placement confirmed.':'Roll a D6 to select one of the six hatchways, open or closed. Set up with a Conceal order within control range of its access point or as close as possible. Avoid enemy control range if possible, then confirm.'}</small></span>${portrait}</label>`;}).join('');
+    const showStatTooltips=window.matchMedia('(min-width:601px) and (hover:hover) and (pointer:fine)').matches;
     const tooltipAttrs=text=>showStatTooltips?` tabindex="0" data-tooltip="${text}"`:'';
     const infoDot=showStatTooltips?'<span class="info-dot">i</span>':'';
     const battlefield=`<section class="battlefield-state-section" aria-labelledby="battlefield-state-heading"><h3 id="battlefield-state-heading" class="strategy-section-heading">Current Battlefield State</h3><div class="stat-grid strategy-stat-grid"><div class="stat tooltip-stat"${tooltipAttrs('Threat rises from loud or aggressive actions. Higher Threat can increase the Grade, reinforcements, and Tomb World events.')}><small>THREAT LEVEL ${infoDot}</small><strong>${state.threat}</strong></div><div class="stat tooltip-stat"${tooltipAttrs('Grade 0–3 is derived from Threat and determines reinforcement pressure and some events.')}><small>GRADE LEVEL ${infoDot}</small><strong>${threatGrade()}</strong></div><div class="stat tooltip-stat"${tooltipAttrs(`The number of living ${opponentPluralLabel()} that are Ready and may still activate during this Turning Point.`)}><small>${escapeHtml(opponentPluralLabel())} Ready ${infoDot}</small><strong>${readyNpos().length}</strong></div></div></section>`;
@@ -4346,7 +4354,8 @@ document.addEventListener('touchend',function(e){
     if(event.type!=='tomb-world-event')return `<div class="summary-box"><strong>${escapeHtml(title)}</strong><br>${escapeHtml(description)}</div>`;
     const isRelocation=event.definitionId==='transdimensional-relocation';
     if(isRelocation&&event.status==='drawn')prepareTransdimensionalRelocation(event);
-    const displayDescription=isRelocation&&['drawn','resolved'].includes(event.status)&&event.resolution?.playerOperativeIds?.length===2
+    const guidedWarrior=event.status==='drawn'&&guideAwakenedWarrior(event);
+    const displayDescription=guidedWarrior?'Set aside one Necron Warrior. Keep it off the board until the map shows its position beside a wall end. Verify the sculpted Warrior is there before confirming.':isRelocation&&['drawn','resolved'].includes(event.status)&&event.resolution?.playerOperativeIds?.length===2
       ? transdimensionalRelocationSelectionSummary()
       : description;
     const eventHeader=`<div class="tomb-world-event-header"><span class="tomb-world-event-icon" aria-hidden="true"><svg
@@ -4460,7 +4469,7 @@ document.addEventListener('touchend',function(e){
       return `<div class="summary-box strategy-event tomb-world-event-card" aria-live="polite" aria-label="Transdimensional Relocation. Operatives to swap: ${escapeHtml(accessibleNames)}.">${eventDetails}<div class="event-resolution"><h4 id="transdimensional-relocation-selection-heading">OPERATIVES TO SWAP</h4><ol>${names.map(name=>`<li>${escapeHtml(name)}</li>`).join('')}</ol><p>Remove both operatives from the killzone. Set each operative up in the other operative’s previous position.</p><p>Keep their wounds, order, Ready or Expended state, and all other statuses unchanged.</p></div><div class="event-controls"><button type="button" class="btn primary" id="resolveStrategyEvent" aria-label="Confirm positions swapped for ${escapeHtml(accessibleNames)}">Confirm Positions Swapped</button></div></div>`;
     }
     const labels={
-      'awakened-warrior':'Confirm Necron Warrior Placement',
+      'awakened-warrior':guidedWarrior?'Show Placement Map':'Confirm Necron Warrior Placement',
       'chittering-drone':'Confirm Scarab Placement',
       'flesh-hunger':'Confirm Flesh Hunger',
       'maze-reforms':'Confirm Terrain Changes'
@@ -4479,7 +4488,7 @@ document.addEventListener('touchend',function(e){
     const awakenedChoices=awakenedOptions.length
       ? `<div class="field"><label for="eventReplacementChoice">Choose NPO</label><select id="eventReplacementChoice">${awakenedOptions.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('')}</select></div>${isCrownworldTomb()?'<div class="field" id="eventLychguardLoadoutField" hidden><label for="eventLychguardLoadout">Lychguard weapon</label><select id="eventLychguardLoadout"><option value="hyperphase-sword">Hyperphase sword</option><option value="warscythe">Warscythe</option></select></div>':''}`:'';
     if(hasScarabChoices)labels['chittering-drone']='Restore Selected Scarab Swarm';
-    const impossibleControl=event.execution.type==='maze-reforms'?'<button type="button" class="btn secondary" id="redrawStrategyEvent" aria-label="No valid terrain changes are possible; draw another Tomb World event card">No Valid Changes · Draw Again</button>':'';
+    const impossibleControl=guidedWarrior?'<button type="button" class="btn secondary" id="redrawStrategyEvent">No Eligible Wall End or A2 Side · Draw Again</button>':event.execution.type==='maze-reforms'?'<button type="button" class="btn secondary" id="redrawStrategyEvent" aria-label="No valid terrain changes are possible; draw another Tomb World event card">No Valid Changes · Draw Again</button>':'';
     return `<div class="summary-box strategy-event tomb-world-event-card">${eventDetails}${scarabGuide}<div class="event-controls">${scarabChoices}${fleshGuide}${fleshChoices}${awakenedChoices}<button type="button" class="btn primary" id="resolveStrategyEvent" ${scarabChoices?'disabled':''}>${labels[event.definitionId]||labels[event.execution.type]||'Resolve Event'}</button>${impossibleControl}</div></div>`;
   }
 
@@ -4584,7 +4593,7 @@ document.addEventListener('touchend',function(e){
       const button=event.currentTarget;
       if(button.disabled)return;
       button.disabled=true;
-      try{if(!await redrawCurrentEvent('No breach or open hatchway could be changed.'))button.disabled=false;}
+      try{if(!await redrawCurrentEvent(guideAwakenedWarrior(currentEvent())?'No eligible Warrior placement.':'No breach or open hatchway could be changed.'))button.disabled=false;}
       catch(error){console.error('[Strategy Event Redraw]',error);state.strategyStage='event';save();render();}
     });
     $('#continueStrategyEvents')?.addEventListener('click',()=>showStrategyViewStep('events','actions'));
@@ -5019,7 +5028,7 @@ document.addEventListener('touchend',function(e){
       event.openHatchwayLimit=transaction.rolls[0];
       event.text=`Close one breach and up to ${event.openHatchwayLimit} open hatchway${event.openHatchwayLimit===1?'':'s'}. If this cannot be resolved, draw another event card.`;
     }
-    if(type==='awakened-warrior'&&currentTombWorldVariant().id==='standard'&&(activeNpos().length>=MAX_NPOS||!npoInventory()['Necron Warrior'].remaining)){await redrawCurrentEvent('No Necron Warrior could be set up.');return;}
+    if(type==='awakened-warrior'&&currentTombWorldVariant().id==='standard'&&(activeNpos().length>=MAX_NPOS||!npoInventory(state.roster,{reuseEliminated:experimentalNpoMiniatureReuseEnabled()})['Necron Warrior'].remaining)){await redrawCurrentEvent('No Necron Warrior could be set up.');return;}
     if(type==='awakened-warrior'&&currentTombWorldVariant().id!=='standard'&&activeNpos().length>=MAX_NPOS){await redrawCurrentEvent('No eligible operative could be set up.');return;}
     d.eventPending=true;
   }
@@ -5239,7 +5248,10 @@ document.addEventListener('touchend',function(e){
     return state.nextSide;
   }
 
-  async function resolveStrategyEvent(button=null){
+  function guideAwakenedWarrior(event){
+    return event?.execution?.type==='awakened-warrior'&&reconTrackingEnabled()&&currentTombWorldVariant().id==='standard'&&!event.manualPlacement;
+  }
+  async function resolveStrategyEvent(button=null,placed=null){
     const event=currentEvent();
     if(state.phase!=='strategy'||state.strategyStage!=='summary'||!event||!state.strategyData.eventPending)return;
     let result='Tabletop effect confirmed.';
@@ -5277,10 +5289,20 @@ document.addEventListener('touchend',function(e){
       const type=request.type;
       if(activeNpos().length>=MAX_NPOS){await redrawCurrentEvent(`${type} could not be set up.`);return;}
       const weaponId=type==='Lychguard'?(isPvpMode()?($('#eventLychguardLoadout')?.value||'hyperphase-sword'):(Math.random()<0.5?'hyperphase-sword':'warscythe')):undefined;
-      const n=weaponId?createNpo(type,`${type} E${state.turningPoint}`,{order:'Conceal',weaponId}):createNpo(type,`${type} E${state.turningPoint}`,{order:'Conceal'});
+      const n=placed||createNpo(type,`${type} E${state.turningPoint}`,{order:'Conceal',weaponId,reuseEliminated:type==='Necron Warrior'&&experimentalNpoMiniatureReuseEnabled()});
+      if(!placed&&guideAwakenedWarrior(event)){
+        const key='n:'+n.id,token=state;
+        const valid=()=>state===token&&currentEvent()===event&&event.status==='drawn';
+        showReconTracking(null,false,false,{valid,identifyAll:true,incoming:[n],guidedWave:[key],
+          hatchRolls:{[key]:'wall-end'},reinforcementKeys:[key],changedKeys:[key],
+          complete:()=>{if(valid()){closeModal();void resolveStrategyEvent(null,n);}},
+          manual:()=>{if(valid()){event.manualPlacement=true;closeModal();save();render();}},closed:()=>{}});
+        return;
+      }
       n.ready=true;n.dormant=false;
       if(!commitNpoRoster([...state.roster,n],'resolve that event')){await redrawCurrentEvent(`${type} could not be set up.`);return;}
       state.newIds.push(n.id);
+      if(placed)recordRecapArrivals(['n:'+n.id]);
       result=event.execution.type==='flesh-hunger'
         ? `${npoName(n)} was set up Ready with a Conceal order at ${event.placementHatchway}; place its access point within Control Range, wholly within NPO territory, as close as possible and within Control Range of a Player operative if possible.`
         : `${npoName(n)} was set up Ready with a Conceal order using the event card’s placement instructions.`;
@@ -5493,6 +5515,7 @@ document.addEventListener('touchend',function(e){
     // A resumed game can render while its asynchronous team load is in flight.
     // Do not record an attempt until the roster is available; the loader renders again.
     if(!reconTrackingEnabled()||!canBuildPlayerRoster()||reconManualForActivation())return false;
+    if(state.phase==='firefight'&&state.playerRoster.length&&!livingPlayerOperativeCount()&&checkGameEnd())return true;
     const key=reconActivationKey()+':'+(actor?.id||'')+':'+(actor?state.lastActivation?.decisionPass||0:0);
     if(reconAutoAttempt?.token===state&&reconAutoAttempt.key===key)return false;
     reconAutoAttempt={token:state,key};
@@ -5620,7 +5643,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:experimentalFeaturesEnabled()&&(setup||Boolean(measurement?.guidedWave)),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:(experimentalFeaturesEnabled()&&setup)||Boolean(measurement?.guidedWave),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:mission()?.number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -6730,6 +6753,7 @@ function showPlayerActivation(){
   function appliedShootingRuleMessages(combat){
     if(combat?.attackType!=='shoot'||combat.recordedOutcome||!Array.isArray(combat.attackDice)||!combat.attackDice.length)return [];
     const attackDice=combat.attackDice,profile=combat.profile||{},messages=[];
+    if(combat.saveDice?.some(d=>d.cover))messages.push('Cover retained one normal save without a roll.');
     const conversions=type=>attackDice.filter(die=>die[type]).length;
     const severe=conversions('severeConverted');
     if(severe)messages.push(`Severe: ${severe} normal ${severe===1?'success became a critical success':'successes became critical successes'}.`);
@@ -7522,7 +7546,7 @@ function showPlayerActivation(){
     expireActivationEffects(operativeId);
     advanceAfterActivation('player');
     log(`${playerName(operativeId)} completed activation: ${summary}.`);
-    if(stage.missionFeatureCommitted)checkGameEnd();
+    if(stage.missionFeatureCommitted||!livingPlayerOperativeCount())checkGameEnd();
     closeModal();
     save();
     acknowledgeCurrentDiceRequest();
@@ -10500,6 +10524,12 @@ function showPlayerActivation(){
     state.npoAttackTargetId=null;state.npoAttackSummary=null;
     const journalAction=['reposition','dash'].includes(actionId)?npoMovementInstruction(n,actionName):actionName;
     log(`${npoName(n)} completed ${journalAction}. ${activation.remainingAp} AP remaining.`);
+    // Record the lethal action before ending the activation, even with AP left.
+    if(state.playerRoster.length&&livingPlayerOperativeCount()===0){
+      activation.completed=true;
+      void completeNpoActivation();
+      return true;
+    }
     // Pause automated NPO continuation after an Engage-order action to allow a
     // rules-legal Spectre Fieldcraft interruption without changing the NPO's
     // saved activation, remaining AP, AI target or action history.
@@ -11322,7 +11352,8 @@ function showPlayerActivation(){
     const profileControl=!automaticWeapon&&!experimentalWeaponSelection&&availableProfiles.length>1&&!locked&&!sameCombat&&!rollingCombat
       ? `<div class="field compact-combat-choice"><label for="npoCombatProfile">Choose Weapon Profile</label><select id="npoCombatProfile"><option value="" ${selectedProfileIndex<0?'selected ':''}disabled>Choose a profile...</option>${availableProfiles.map((profile,index)=>`<option value="${index}" ${index===selectedProfileIndex?'selected':''}>${escapeHtml(canonicalAttackProfile(profile).name)}</option>`).join('')}</select></div>`
       : '';
-    const willBeDone=tombWorldEventActive('my-will-be-done')&&!sameCombat&&!rollingCombat
+    const mappedRoom=reconTrackingEnabled()?window.TombWorldReconTracking.sarcophagusRoom?.(state,mission()?.number,state.turningPoint,state.activationNumber,'n:'+n.id):null;
+    const willBeDone=mappedRoom==null&&tombWorldEventActive('my-will-be-done')&&!sameCombat&&!rollingCombat
       ? `<label class="check-row compact-check" for="sameRoomAsC1"><input type="checkbox" id="sameRoomAsC1"><span><strong>Is this ${isPvpMode()?'Necron':'NPO'} in the same room as the sarcophagus?</strong><small>This matters only while My Will Be Done is active.</small></span></label>`
       : '';
     const enforcer=tombWorldEventActive('enforcer-of-the-phaerons')&&activeNpos().some(operative=>operative.type==='Royal Warden')&&!initialProfile?.rules?.some(rule=>/^Ceaseless$/i.test(String(rule)))&&!sameCombat&&!rollingCombat;
@@ -11516,7 +11547,7 @@ function showPlayerActivation(){
       rollStarted=true;
       if(combatTimer)combatTimer();
       const transaction=eventTransaction(`attack:${state.turningPoint}:${state.activationNumber}:npo:${n.id}:${target.id}`,{definitionAnswers:{}});
-      if(transaction.definitionAnswers.sameRoomAsC1===undefined)transaction.definitionAnswers.sameRoomAsC1=Boolean($('#sameRoomAsC1')?.checked);
+      if(transaction.definitionAnswers.sameRoomAsC1===undefined)transaction.definitionAnswers.sameRoomAsC1=mappedRoom??Boolean($('#sameRoomAsC1')?.checked);
       if(transaction.definitionAnswers.sameRoomAsRoyalWarden===undefined)transaction.definitionAnswers.sameRoomAsRoyalWarden=n.type==='Royal Warden'||Boolean($('#sameRoomAsRoyalWarden')?.checked);
       let profile=effectiveWeaponProfile(baseProfile,{attackerSide:'npo',attackType,sameRoomAsC1:transaction.definitionAnswers.sameRoomAsC1,sameRoomAsRoyalWarden:transaction.definitionAnswers.sameRoomAsRoyalWarden});
       // The Aegis storm shield worsens Piercing (but not Piercing Crits) by 1.
