@@ -66,7 +66,7 @@ hook=r"""
       state.roster=[];
       const existing=createNpo('Necron Warrior',undefined,{ready:true});
       state.roster.push(existing);
-      for(let i=0;i<2;i++)state.roster.push(createNpo('Canoptek Macrocyte Warrior',undefined,{ready:false,deployed:false,reinforcement:{turningPoint:2,placementConfirmed:false}}));
+      for(let i=0;i<2;i++)state.roster.push(createNpo(i?'Canoptek Tomb Crawler':'Canoptek Macrocyte Warrior',undefined,{ready:false,deployed:false,reinforcement:{turningPoint:2,placementConfirmed:false}}));
       const ids=state.roster.map(n=>n.id);
       state.reinforcementState={turningPoint:2,status:'placement',operativeIds:ids.slice(1),blocked:0,blockedByCapacity:0,blockedByInventory:0,blockedOperativeIds:[]};
       reconReinforcementReview=null;
@@ -170,6 +170,31 @@ hook=r"""
       return {near:roster[0].id,mid:roster[1].id,far:roster[2].id};
     },
     numberedMelee:()=>{showPendingPlayerAttackWizard({playerOperativeId:'aegis'},'melee',()=>{},()=>{});},
+    wipeout:()=>{
+      closeModal();
+      state.missionId='destroy-sarcophagus';state.missionState=freshMissionState(mission());
+      state.playerCasualtyIds=[...state.playerRoster];
+      state.playerRoster.forEach(id=>state.playerWounds[id]=0);
+      return commitNpoAction({actionId:'shoot',actionName:'Shoot',apCost:1});
+    },
+    mazeEvent:async()=>{
+      window.__reconFixture.prepareReinforcements();
+      state.reconTerrain={missionId:state.missionId,openDoors:[0,1,2,3,4,7]};
+      const card=eventRecord({instanceId:'maze-reforms-1',definitionId:'maze-reforms'});
+      state.strategyData={viewStep:'events',eventIndex:0,events:[card],eventPending:true,eventRequirementTurningPoint:2,requiredEventCount:1,grade:1,reinforcements:[]};
+      eventTransaction('event:maze-reforms-1:2').rolls=[2];
+      await beginCurrentEvent();render();
+    },
+    warriorEvent:()=>{
+      const f=window.__reconFixture;
+      f.prepareReinforcements();
+      state.roster=[];
+      for(let i=0;i<10;i++)state.roster.push(createNpo('Necron Warrior'));
+      for(const n of state.roster.slice(0,2))Object.assign(n,{wounds:0,ready:false,battlefieldState:'out-of-action',deployed:false});
+      const type='awakened-warrior';
+      state.strategyData={viewStep:'events',eventIndex:0,events:[{...eventDefinitions[type],type:'tomb-world-event',definitionId:type,instanceId:type+'-1',status:'drawn'}],eventPending:true,eventRequirementTurningPoint:2,requiredEventCount:1,grade:1,reinforcements:[]};
+      render();
+    },
     prepareEnd:()=>{
       const n=state.roster.find(n=>n.id===state.activeNpoId),a=state.lastActivation;
       if(!n||a.pendingAction)throw Error('Expected paused activation');
@@ -398,9 +423,10 @@ try:
         assert page.evaluate("__reconFixture.state()")==before
         # The completed deployment batch must open an identification-only scan.
         existing,first,second=page.evaluate("__reconFixture.prepareReinforcements()")
-        page.locator(f'[data-reinforcement-placement="{first}"]').check()
+        assert page.get_by_text('Get reinforcements ready',exact=True).is_visible()
+        assert page.evaluate("document.querySelector('#guideWave').getBoundingClientRect().top-document.querySelector('.reinforcement-pending ul').getBoundingClientRect().bottom>=12")
         assert page.evaluate("window.__reinforcementScans.length")==0
-        page.locator(f'[data-reinforcement-placement="{second}"]').check()
+        page.locator('#guideWave').click()
         page.locator(".recon-tracking").wait_for(state="visible")
         assert page.evaluate("window.__reinforcementScans.length")==1
         assert set(page.evaluate("window.__reinforcementScans[0].changedKeys"))=={'n:'+first,'n:'+second}
@@ -415,9 +441,10 @@ try:
         page.evaluate("__reconFixture.rerender()")
         page.wait_for_timeout(100)
         assert page.evaluate("window.__reinforcementScans.length")==1
+        assert 'Roll a D6 to select' not in page.locator('body').inner_text()
         # An edited placement invalidates only that miniature.
-        page.locator(f'[data-reinforcement-placement="{first}"]').uncheck()
-        page.locator(f'[data-reinforcement-placement="{first}"]').check()
+        page.locator(f'[data-reinforcement-placement="{first}"]').click()
+        page.locator('#guideWave').click()
         page.locator(".recon-tracking").wait_for(state="visible")
         assert page.evaluate("window.__reinforcementScans[1].changedKeys")==['n:'+first]
         page.get_by_text("Use Manual Guide",exact=True).click()
@@ -755,6 +782,37 @@ try:
         assert 'recap photos will also be deleted' in page.locator('#modal').inner_text()
         page.get_by_role('button',name='Cancel',exact=True).click()
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
+        page.evaluate('__reconFixture.prepare()')
+        page.evaluate('__reconFixture.setCamera(true)')
+        page.evaluate('__reconFixture.mazeEvent()')
+        page.evaluate("document.querySelector('#narrationTranscriptDialog')?.close()")
+        assert page.locator('#mazeMap').is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        saved=json.loads(page.evaluate('__reconFixture.fullGameState()'))
+        targets=saved['strategyData']['events'][0]['mazePlan']['targets']
+        assert len(targets)==3 and sum(t['label'].startswith('B') for t in targets)==1
+        assert saved['reconTerrain']['openDoors']==[0,1,2,3,4,7]
+        page.evaluate('__reconFixture.rerender()')
+        assert json.loads(page.evaluate('__reconFixture.fullGameState()'))['strategyData']['events'][0]['mazePlan']['targets']==targets
+        page.locator('#resolveStrategyEvent').click(timeout=3000)
+        after=json.loads(page.evaluate('__reconFixture.fullGameState()'))
+        assert after['reconTerrain']['openDoors']==[i for i in saved['reconTerrain']['openDoors'] if i not in {t['id'] for t in targets}]
+        assert after['strategyData']['events'][0]['status']=='resolved'
+        page.evaluate('__reconFixture.prepare()')
+        page.evaluate('__reconFixture.warriorEvent()')
+        page.evaluate("document.querySelector('#narrationTranscriptDialog')?.close()")
+        page.locator('#resolveStrategyEvent').click(timeout=3000)
+        assert page.evaluate('__reconFixture.state().npos')==10
+        assert page.evaluate("Object.values(__reinforcementScans[0].hatchRolls)[0]")== 'wall-end'
+        page.evaluate('__reinforcementScans[0].complete({})')
+        assert page.evaluate('__reconFixture.state().npos')==11
+        assert page.evaluate("JSON.parse(__reconFixture.fullGameState()).roster.some(n=>n.physicalReuse&&n.displayNumber===1&&n.ready)")
+        page.evaluate('__reconFixture.prepare()')
+        page.evaluate('__reconFixture.prepareMovement()')
+        page.evaluate('__reconFixture.confirmAttack()')
+        assert page.evaluate('__reconFixture.wipeout()')
+        page.wait_for_function("JSON.parse(__reconFixture.fullGameState()).gameEnd==='defeat'",timeout=4000)
+        assert not page.locator('.recon-tracking').is_visible()
         assert not errors,errors
         browser.close()
 finally:

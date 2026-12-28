@@ -676,8 +676,14 @@
     if(!canvas.captureStream)throw Error('Canvas video capture is not supported by this browser.');
     const audio=new AudioContext();
     let stream,recorder,sources=[],cancelListener,visibilityListener,timer,recorderError,wakeLock;
+    const bounded=async(promise,ms,message)=>{
+      let timeout;
+      try{return await Promise.race([promise,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error(message)),ms);})]);}
+      finally{clearTimeout(timeout);}
+    };
+    const clockError='Audio playback stalled. Keep this tab visible, stop other audio and retry Create Video. Your recap is saved.';
     try{
-      await audio.resume();check(signal);
+      await bounded(audio.resume(),8000,clockError);check(signal);
       try{wakeLock=await navigator.wakeLock?.request('screen');}catch{}
       check(signal);
       onProgress({phase:'Preparing photographs and narration',fraction:0});
@@ -740,6 +746,11 @@
       const dest=audio.createMediaStreamDestination();
       const voice=audio.createGain();voice.gain.value=1;voice.connect(dest);
       const bed=audio.createGain();bed.connect(dest);
+      // Keep a silent hardware output path for browsers that suspend an
+      // export-only audio graph. Only the recorder gets the audible mix.
+      const silent=audio.createGain();silent.gain.value=0;
+      bed.connect(silent);voice.connect(silent);silent.connect(audio.destination);
+      if(audio.state!=='running')await bounded(audio.resume(),8000,clockError);
       const introSource=audio.createBufferSource(),endSource=audio.createBufferSource(),ambientSource=audio.createBufferSource();
       sources=[introSource,endSource,ambientSource];
       introSource.buffer=introBuffer;endSource.buffer=endBuffer;ambientSource.buffer=background;ambientSource.loop=true;
@@ -780,8 +791,17 @@
         const began=Math.max(notBefore,audio.currentTime),deadline=began+duration;
         total=Math.max(total,began-start+plan.total-plannedElapsed);
         playEffects(index,began,dest,start+introBuffer.duration);
+        let lastTime=audio.currentTime,lastTick=performance.now(),retried=false;
         while(audio.currentTime<deadline){
           verify();
+          if(audio.currentTime>lastTime){
+            lastTime=audio.currentTime;lastTick=performance.now();retried=false;
+          }else if(performance.now()-lastTick>8000)throw Error(clockError);
+          else if(!retried&&performance.now()-lastTick>1500){
+            retried=true;
+            if(audio.state==='running')await bounded(audio.suspend(),2000,clockError);
+            await bounded(audio.resume(),3000,clockError);
+          }
           const elapsed=Math.max(0,audio.currentTime-start);
           onProgress({phase:'Creating battle recap video',fraction:Math.min(1,(plannedElapsed+Math.max(0,audio.currentTime-began))/plan.total),elapsed,total,slideIndex:index,slideStart:began-start});
           await sleep(Math.max(1,Math.min(animated?42:80,(deadline-audio.currentTime)*1000)));
@@ -816,7 +836,7 @@
       endSource.start(endAt);
       await hold(drawOutcome,endDuration,plan.slides.length,endAt);
       const duration=audio.currentTime-start;
-      recorder.stop();await stopped;check(signal);
+      recorder.stop();await bounded(stopped,20000,'Video encoding timed out. Retry Create Video.');check(signal);
       const type=recorder.mimeType||format.mimeType,blob=new Blob(chunks,{type});
       if(!blob.size)throw Error('The encoder produced an empty video.');
       const ext=type.includes('mp4')?'mp4':'webm',url=URL.createObjectURL(blob);urls.add(url);
@@ -829,7 +849,7 @@
       for(const s of sources){try{s.stop();}catch{}}
       stream?.getTracks().forEach(track=>track.stop());
       await wakeLock?.release().catch(()=>{});
-      await audio.close().catch(()=>{});
+      await bounded(audio.close(),2000,clockError).catch(()=>{});
     }
   }
   global.TombWorldRecap={casualtyKeys,shootingDetails,record,load,listArchives,settle,newId,reset,release,createVideo,busy:()=>pending>0,storageLimited:()=>dbError};

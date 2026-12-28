@@ -215,6 +215,14 @@ try:
 
 
 
+        # Simulate a running iPad audio context whose clock never advances.
+        assert page.evaluate('''async()=>{
+          const Original=window.AudioContext;
+          window.AudioContext=class extends Original {get currentTime(){return 0;}};
+          try{await TombWorldRecap.createVideo('battle',{missionId:'fake',outcome:'victory'});return false;}
+          catch(error){return error.message.includes('stalled')&&(await TombWorldRecap.load('battle')).length===8;}
+          finally{window.AudioContext=Original;}
+        }''')
         # A new game must delete even an in-flight capture and persisted images.
         assert page.evaluate("""async()=>{
           TombWorldRecap.record('battle',{id:'pending',actionId:'dash'},async signal=>{await new Promise(r=>setTimeout(r,100));return {status:'unavailable'}});

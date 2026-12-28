@@ -18,7 +18,7 @@ class MyWillBeDoneExplanationTests(unittest.TestCase):
             definition,
         )
         self.assertIn(
-            "resultText:'Effect active until the end of this Turning Point. When an NPO attacks, the app will ask whether it is in the same room as the sarcophagus and automatically apply Accurate 1 if applicable.'",
+            "resultText:'Effect active until the end of this Turning Point. The app checks the mapped room when available and asks for confirmation otherwise.'",
             definition,
         )
 
@@ -30,7 +30,8 @@ class MyWillBeDoneExplanationTests(unittest.TestCase):
         )
 
     def test_existing_same_room_accurate_automation_is_preserved(self):
-        self.assertIn('Is this NPO in the same room as the sarcophagus?', APP)
+        self.assertIn('in the same room as the sarcophagus?', APP)
+        self.assertIn('transaction.definitionAnswers.sameRoomAsC1=mappedRoom??', APP)
         self.assertIn("EventEffects.effectiveWeaponProfile(state,profile", APP)
         engine = (ROOT / "event-effects.js").read_text()
         self.assertIn("context.attackerSide!=='npo'||context.sameRoomAsC1!==true", engine)
