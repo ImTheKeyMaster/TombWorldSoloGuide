@@ -1604,7 +1604,22 @@ function mapCore(){
     const nearest=Math.min(...gaps);
     return Math.abs(nearest)<=margin?null:nearest>0;
   }
-  return {insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  function mazeClosures(number,open,limit,random=Math.random){
+    const layout=layouts[String(number).padStart(2,'0')];
+    if(!layout||!Array.isArray(open)||!Number.isInteger(limit)||limit<1||limit>3)return null;
+    const choices={breach:[],hatch:[]},counts={breach:0,hatch:0};
+    layout.doors.forEach(([_x,_y,kind='hatch'],id)=>{
+      const label=(kind==='breach'?'B':'H')+(++counts[kind]);
+      if(open.includes(id))choices[kind].push({id,label});
+    });
+    const selected=[];
+    for(const kind of ['breach','hatch']){
+      const pool=choices[kind],count=Math.min(pool.length,kind==='breach'?1:limit);
+      for(let i=0;i<count;i++)selected.push(pool.splice(Math.floor(random()*pool.length),1)[0]);
+    }
+    return selected;
+  }
+  return {mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -3182,6 +3197,36 @@ function trackingUI(){
       }finally{clearTimeout(timeout);signal.removeEventListener('abort',abort);}
     };
   }
+  function drawMazeClosures(canvas,token,number,targets){
+    const s=session?.token===token&&session.mapped&&session.frame&&session.board?session:null;
+    const board=s?.board||{x0:45,y0:45,x1:1035,y1:885,width:30,height:22};
+    const layout=maps.geometry(number,board,s?.mapRotation||0,[],s?.mapFit||undefined,s?.mapEdits);
+    if(!layout)return;
+    canvas.width=s?.frame.width||1070;canvas.height=s?.frame.height||930;
+    const ctx=canvas.getContext('2d');
+    if(s)ctx.drawImage(s.frame,0,0);
+    else canvas.style.background='center / 100% 100% no-repeat url("Assets/Maps/mission-'+String(number).padStart(2,'0')+'.png")';
+    const r=canvas.width*.052;
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold '+r*.95+'px system-ui';
+    for(const {id,label} of targets){
+      const door=layout.doors[id];if(!door)continue;
+      const x=Math.max(r+3,Math.min(canvas.width-r-3,door.x)),y=Math.max(r+3,Math.min(canvas.height-r-3,door.y));
+      ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle='#06150f';ctx.fill();
+      ctx.lineWidth=r*.1;ctx.strokeStyle=label.startsWith('B')?'#ffd07a':'#74ffac';ctx.stroke();
+      ctx.fillStyle=ctx.strokeStyle;ctx.fillText(label,x,y);
+    }
+  }
+  function closeMazeDoors(token,number,open,ids){
+    const remaining=open.filter(id=>!ids.includes(id));
+    const s=session;
+    if(s?.token===token){
+      s.openDoors=[...remaining];
+      if(s.board)s.walls=maps.geometry(number,s.board,s.mapRotation,remaining,s.mapFit||undefined,s.mapEdits).walls;
+      s.expectedDoorChanges=[...new Set([...(s.expectedDoorChanges||[]),...ids])];
+      preview=null;
+    }
+    return remaining;
+  }
   function recordTerrainAction(token,missionNumber,key,base,kind,onFeature=null){
     const s=session;
     if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
@@ -3208,7 +3253,7 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {open,clearPreview,resetSession,withinRange:core.withinRange,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

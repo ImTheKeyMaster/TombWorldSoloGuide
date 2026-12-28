@@ -4349,13 +4349,31 @@ document.addEventListener('touchend',function(e){
     return `<section class="next-card strategy-step">${step==='actions'?strategyActionsStepHtml(d):step==='events'?strategyEventsStepHtml(d):strategyReviewStepHtml(d)}</section>`;
   }
 
+  function prepareMazeClosures(event){
+    const terrain=state.reconTerrain;
+    if(!reconTrackingEnabled()||terrain?.missionId!==state.missionId||!Array.isArray(terrain?.openDoors)){
+      delete event.mazePlan;
+      return null;
+    }
+    const signature=[state.missionId,event.openHatchwayLimit,...terrain.openDoors.slice().sort((a,b)=>a-b)].join(':');
+    if(event.mazePlan?.signature===signature)return event.mazePlan.targets;
+    const targets=window.TombWorldReconTracking.mazeClosures(mission()?.number,terrain.openDoors,event.openHatchwayLimit);
+    if(!targets)return null;
+    event.mazePlan={signature,targets};
+    save();
+    return targets;
+  }
+
   function strategyEventHtml(event,activeEffects=state.eventState.active||[]){
     const title=event.title||event[0],description=event.text||event.description||event[1];
     if(event.type!=='tomb-world-event')return `<div class="summary-box"><strong>${escapeHtml(title)}</strong><br>${escapeHtml(description)}</div>`;
     const isRelocation=event.definitionId==='transdimensional-relocation';
     if(isRelocation&&event.status==='drawn')prepareTransdimensionalRelocation(event);
     const guidedWarrior=event.status==='drawn'&&guideAwakenedWarrior(event);
-    const displayDescription=guidedWarrior?'Set aside one Necron Warrior. Keep it off the board until the map shows its position beside a wall end. Verify the sculpted Warrior is there before confirming.':isRelocation&&['drawn','resolved'].includes(event.status)&&event.resolution?.playerOperativeIds?.length===2
+    const closures=event.status==='drawn'&&event.definitionId==='maze-reforms'?prepareMazeClosures(event):null;
+    const displayDescription=closures
+      ? closures.length?'Close only the marked openings, then confirm. D3 roll '+event.openHatchwayLimit+'.':'No breach points or hatchways are open. Draw another event.'
+      : guidedWarrior?'Set aside one Necron Warrior. Keep it off the board until the map shows its position beside a wall end. Verify the sculpted Warrior is there before confirming.':isRelocation&&['drawn','resolved'].includes(event.status)&&event.resolution?.playerOperativeIds?.length===2
       ? transdimensionalRelocationSelectionSummary()
       : description;
     const eventHeader=`<div class="tomb-world-event-header"><span class="tomb-world-event-icon" aria-hidden="true"><svg
@@ -4461,6 +4479,13 @@ document.addEventListener('touchend',function(e){
       const cardStatusClass=event.status==='redrawn'?' tomb-world-event-card--redrawn':'';
       return `<div class="summary-box strategy-event tomb-world-event-card${cardStatusClass}" aria-live="polite">${eventDetails}<div class="event-resolution">${escapeHtml(presentSideTerminology(event.result||'Complete'))}</div></div>`;
     }
+    if(closures){
+      const names=closures.map(t=>(t.label.startsWith('B')?'Breach point ':'Hatchway ')+t.label).join(' · ');
+      const controls=closures.length
+        ? `<p><strong>${escapeHtml(names)}</strong></p><canvas id="mazeMap" role="img" aria-label="Close ${escapeHtml(names)}" style="display:block;width:100%;height:auto;margin:12px 0;border-radius:10px"></canvas><button type="button" class="btn primary" id="resolveStrategyEvent">Confirm Closures</button>`
+        : '<button type="button" class="btn primary" id="redrawStrategyEvent">Draw Another Event</button>';
+      return `<div class="summary-box strategy-event tomb-world-event-card">${eventDetails}<div class="event-controls">${controls}</div></div>`;
+    }
     if(isRelocation){
       const selected=event.resolution?.playerOperativeIds||[];
       if(selected.length!==2)return `<div class="summary-box strategy-event tomb-world-event-card" aria-live="polite">${eventDetails}<div class="event-resolution">Another event card is being drawn because fewer than two ${escapeHtml(playerSideLabel())} operatives are on the battlefield.</div></div>`;
@@ -4559,6 +4584,8 @@ document.addEventListener('touchend',function(e){
   }
 
   function bindPlay(){
+    const mazeMap=$('#mazeMap');
+    if(mazeMap)window.TombWorldReconTracking.drawMazeClosures(mazeMap,state,mission()?.number,currentEvent().mazePlan.targets);
     $('#dismissGradeMilestone')?.addEventListener('click',()=>{state.gradeMilestone=null;save();render();});
     $$('[data-player-operative]').forEach(button=>button.addEventListener('click',()=>showPlayerOperativeStatus(button.dataset.playerOperative)));
     $('#startTp')?.addEventListener('click',()=>void startTurningPoint());
@@ -5026,6 +5053,8 @@ document.addEventListener('touchend',function(e){
         transaction.committed=true;save();acknowledgeDiceRequest(requestKey);
       }
       event.openHatchwayLimit=transaction.rolls[0];
+      const closures=prepareMazeClosures(event);
+      if(closures?.length===0){await redrawCurrentEvent('No breach points or hatchways were open.');return;}
       event.text=`Close one breach and up to ${event.openHatchwayLimit} open hatchway${event.openHatchwayLimit===1?'':'s'}. If this cannot be resolved, draw another event card.`;
     }
     if(type==='awakened-warrior'&&currentTombWorldVariant().id==='standard'&&(activeNpos().length>=MAX_NPOS||!npoInventory(state.roster,{reuseEliminated:experimentalNpoMiniatureReuseEnabled()})['Necron Warrior'].remaining)){await redrawCurrentEvent('No Necron Warrior could be set up.');return;}
@@ -5307,7 +5336,19 @@ document.addEventListener('touchend',function(e){
         ? `${npoName(n)} was set up Ready with a Conceal order at ${event.placementHatchway}; place its access point within Control Range, wholly within NPO territory, as close as possible and within Control Range of a Player operative if possible.`
         : `${npoName(n)} was set up Ready with a Conceal order using the event card’s placement instructions.`;
     }
-    if(event.execution.type==='maze-reforms')result='Breach and hatchway changes completed on the tabletop.';
+    if(event.execution.type==='maze-reforms'){
+      if(event.mazePlan){
+        const shown=event.mazePlan,targets=prepareMazeClosures(event);
+        if(!targets?.length||shown!==event.mazePlan){render();return;}
+        const ids=targets.map(t=>t.id);
+        state.reconTerrain.openDoors=window.TombWorldReconTracking.closeMazeDoors(state,mission().number,state.reconTerrain.openDoors,ids);
+        result='Closed '+targets.map(t=>t.label).join(', ')+'.';
+      }else{
+        state.reconTerrain=null;
+        globalThis.TombWorldReconTracking?.resetSession?.();
+        result='Breach and hatchway changes completed on the tabletop.';
+      }
+    }
     await completeCurrentEvent(result);
     save();render();
     if(event.definitionId==='transdimensional-relocation')requestAnimationFrame(()=>focusInitialDialogControl(app));
@@ -6151,7 +6192,8 @@ document.addEventListener('touchend',function(e){
       {kind:'sarcophagus',before:stage.missionBreachRecord?.previousTotal,after:stage.missionBreachRecord?.newTotal}:{kind:'wall'}:null;
     if(reconTrackingEnabled()&&['hatch','breach'].includes(pending.actionId)&&!stage.breachSarcophagus){
       const ids=window.TombWorldReconTracking.recordTerrainAction?.(state,mission()?.number,'p:'+activation.operativeId,Number(playerDefinition(activation.operativeId)?.baseSize),pending.actionId==='hatch'?'hatch':'breach',door=>{if(breachDetails)breachDetails.target=door;});
-      if(ids)state.reconTerrain={missionId:state.missionId,openDoors:ids};
+      // An unlocated operation invalidates the saved list until the next terrain review.
+      state.reconTerrain=ids?{missionId:state.missionId,openDoors:ids}:null;
     }
     recordBattleRecap('player',activation,activation.resolvedActions.at(-1),activation.operativeId,playerName(activation.operativeId),['move','dash','charge','fallBack'].includes(pending.actionId),breachDetails);
     const promptForFirstOpen=state.missionId==='scout-sub-crypt'&&['hatch','breach'].includes(pending.actionId)&&unawakenedScoutRooms().length>0;

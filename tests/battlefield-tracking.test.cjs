@@ -987,3 +987,18 @@ for(let number=1;number<=6;number++){
     !layout.wallPieces.some(other=>other!==w&&c.segmentDistance(p,other.a,other.b)<5))));
 }
 console.log('Rotated sarcophagus rooms and Awakened Warrior placements passed.');
+
+for(let number=1;number<=6;number++){
+  const doors=c.maps.geometry(number,landscape).doors;
+  const all=doors.map(d=>d.id),hatches=doors.filter(d=>d.kind==='hatch').map(d=>d.id);
+  const breaches=doors.filter(d=>d.kind==='breach').map(d=>d.id);
+  a.deepEqual(c.maps.mazeClosures(number,[],2),[]);
+  for(let limit=1;limit<=3;limit++){
+    const chosen=c.maps.mazeClosures(number,all,limit,()=>0);
+    a.deepEqual(chosen.map(t=>t.id),[breaches[0],...hatches.slice(0,limit)]);
+    a.equal(c.maps.mazeClosures(number,hatches,limit).length,limit);
+    a.equal(c.maps.mazeClosures(number,breaches,limit).length,1);
+    a.deepEqual(c.maps.mazeClosures(number,[hatches[2]],limit),[{id:hatches[2],label:'H3'}]);
+  }
+}
+console.log('The Maze Reforms selects distinct open features across all six missions.');

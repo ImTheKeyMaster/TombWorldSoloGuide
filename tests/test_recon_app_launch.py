@@ -177,6 +177,14 @@ hook=r"""
       state.playerRoster.forEach(id=>state.playerWounds[id]=0);
       return commitNpoAction({actionId:'shoot',actionName:'Shoot',apCost:1});
     },
+    mazeEvent:async()=>{
+      window.__reconFixture.prepareReinforcements();
+      state.reconTerrain={missionId:state.missionId,openDoors:[0,1,2,3,4,7]};
+      const card=eventRecord({instanceId:'maze-reforms-1',definitionId:'maze-reforms'});
+      state.strategyData={viewStep:'events',eventIndex:0,events:[card],eventPending:true,eventRequirementTurningPoint:2,requiredEventCount:1,grade:1,reinforcements:[]};
+      eventTransaction('event:maze-reforms-1:2').rolls=[2];
+      await beginCurrentEvent();render();
+    },
     warriorEvent:()=>{
       const f=window.__reconFixture;
       f.prepareReinforcements();
@@ -776,6 +784,21 @@ try:
         assert page.evaluate("async()=> (await TombWorldRecap.listArchives())[0].photos===2")
         page.evaluate('__reconFixture.prepare()')
         page.evaluate('__reconFixture.setCamera(true)')
+        page.evaluate('__reconFixture.mazeEvent()')
+        page.evaluate("document.querySelector('#narrationTranscriptDialog')?.close()")
+        assert page.locator('#mazeMap').is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        saved=json.loads(page.evaluate('__reconFixture.fullGameState()'))
+        targets=saved['strategyData']['events'][0]['mazePlan']['targets']
+        assert len(targets)==3 and sum(t['label'].startswith('B') for t in targets)==1
+        assert saved['reconTerrain']['openDoors']==[0,1,2,3,4,7]
+        page.evaluate('__reconFixture.rerender()')
+        assert json.loads(page.evaluate('__reconFixture.fullGameState()'))['strategyData']['events'][0]['mazePlan']['targets']==targets
+        page.locator('#resolveStrategyEvent').click(timeout=3000)
+        after=json.loads(page.evaluate('__reconFixture.fullGameState()'))
+        assert after['reconTerrain']['openDoors']==[i for i in saved['reconTerrain']['openDoors'] if i not in {t['id'] for t in targets}]
+        assert after['strategyData']['events'][0]['status']=='resolved'
+        page.evaluate('__reconFixture.prepare()')
         page.evaluate('__reconFixture.warriorEvent()')
         page.evaluate("document.querySelector('#narrationTranscriptDialog')?.close()")
         page.locator('#resolveStrategyEvent').click(timeout=3000)
