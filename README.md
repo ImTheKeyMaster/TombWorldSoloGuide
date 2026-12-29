@@ -2,7 +2,7 @@
 
 ## v11.1.7
 
-Battle recaps omit footsteps for Reposition, Dash, Charge and Fall Back.
+Battle recaps use ten new sci-fi effects for weapons, impacts, melee, eliminations, reinforcements and breaches. They omit footsteps for Reposition, Dash, Charge and Fall Back.
 
 ## v11.1.6
 
