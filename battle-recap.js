@@ -173,7 +173,9 @@
     if(phase==='reinforcements')return [cue('spawn')];
     if(phase==='incapacitated')return [cue('fall')];
     if(phase==='breach-impact')return [cue('stone')];
-    if(phase==='route'||phase==='arrival'&&duration===ACTION_SECONDS||!phase&&movement(frame))return [cue('steps',0,.32)];
+    if(phase==='route'||phase==='arrival'&&duration===ACTION_SECONDS||!phase&&movement(frame)){
+      return ['move','reposition','dash'].includes(frame.actionId)?[]:[cue('steps',0,.32)];
+    }
     if(phase==='impact')return shots.some(s=>s.damage>0)?[cue('hit',0,.25)]:[];
     if(phase==='fire'||!phase&&frame.actionId==='shoot'){
       const weapon=shots?.[0]?.weapon||frame.shots?.[0]?.weapon||frame.actionName||'';

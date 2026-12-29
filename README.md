@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.6
+# Tomb World Battle Guide v11.1.7
+
+## v11.1.7
+
+Battle recaps skip footsteps for Reposition and Dash. Charge and Fall Back retain their movement sound.
 
 ## v11.1.6
 
