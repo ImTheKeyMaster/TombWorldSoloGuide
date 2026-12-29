@@ -190,7 +190,7 @@
     const cues=slides.map(effectsFor),buffers=new Map();
     await Promise.all([...new Set(cues.flat().map(c=>c.name))].map(async name=>{
       try{
-        const bytes=await get('Assets/Audio/Recap/'+name+'.mp3',signal,'audio');
+        const bytes=await get('Assets/Audio/Recap/v2/'+name+'.mp3',signal,'audio');
         buffers.set(name,await audio.decodeAudioData(bytes));
       }catch(error){
         check(signal);
