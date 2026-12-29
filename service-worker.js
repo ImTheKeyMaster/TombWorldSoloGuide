@@ -19,7 +19,6 @@ const PRECACHE_ASSETS = [
   './Assets/Audio/Recap/hit.mp3',
   './Assets/Audio/Recap/plasma.mp3',
   './Assets/Audio/Recap/spawn.mp3',
-  './Assets/Audio/Recap/steps.mp3',
   './Assets/Audio/Recap/stone.mp3',
 
   './', APP_SHELL, `./analytics.js?release=${APP_VERSION}`, `./event-effects.js?v=${APP_VERSION}`, `./audio-capabilities.js?v=${APP_VERSION}`, `./narration.js?v=${APP_VERSION}`, `./narration-transcript.js?v=${APP_VERSION}`, `./ambient.js?v=${APP_VERSION}`, `./dice-sfx.js?v=${APP_VERSION}`, `./app.js?v=${APP_VERSION}`, `./camera-webrtc.js?v=${APP_VERSION}`, `./camera-feed.js?v=${APP_VERSION}`, `./battlefield-recon.js?v=${APP_VERSION}`, `./battlefield-tracking.js?v=${APP_VERSION}`, `./battle-recap.js?v=${APP_VERSION}`, `./battlefield-tracking.css?v=${APP_VERSION}`, `./battlefield-recon.css?v=${APP_VERSION}`, `./fight-portrait-scale.js?v=${APP_VERSION}`, `./mission-engine.js?v=${APP_VERSION}`, `./persistence.js?v=${APP_VERSION}`, `./deadly-encounters.js?v=${APP_VERSION}`, `./styles.css?v=${APP_VERSION}`,

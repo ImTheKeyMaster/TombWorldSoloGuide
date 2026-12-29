@@ -290,8 +290,9 @@ console.log('White elimination label, sarcophagus damage wording and correct/mis
   assert.deepEqual(effects('activation','fight'),[]);
   assert.deepEqual(effects('combat','fight',{frame:{actionId:'fight',exchanges:['block','strike']}}),['Blade-Parry','Armor-Clash']);
   for(const phase of ['route','arrival',undefined]){
-    for(const action of ['move','reposition','dash'])assert.deepEqual(effects(phase,action,{duration:2}),[]);
-    for(const action of ['charge','fall-back','fallBack'])assert.deepEqual(effects(phase,action,{duration:2}),['steps']);
+    for(const action of ['move','reposition','dash','charge','fall-back','fallBack']){
+      assert.deepEqual(effects(phase,action,{duration:2}),[]);
+    }
   }
   assert.deepEqual(effects('reinforcements','reinforcements'),['spawn']);
   assert.deepEqual(effects('breach-impact','breach'),['stone']);

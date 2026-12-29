@@ -167,15 +167,12 @@
     if(/laser|lasgun|laspistol|lascannon|melta|ray/.test(name))return {kind:'beam',glow:'#ffae65'};
     return {kind:'tracer',glow:'#ff6666'};
   }
-  function effectsFor({frame,phase,title,shots,duration}){
+  function effectsFor({frame,phase,title,shots}){
     if(title||!frame)return [];
     const cue=(name,at=0,level=.42)=>({name,at,level});
     if(phase==='reinforcements')return [cue('spawn')];
     if(phase==='incapacitated')return [cue('fall')];
     if(phase==='breach-impact')return [cue('stone')];
-    if(phase==='route'||phase==='arrival'&&duration===ACTION_SECONDS||!phase&&movement(frame)){
-      return ['move','reposition','dash'].includes(frame.actionId)?[]:[cue('steps',0,.32)];
-    }
     if(phase==='impact')return shots.some(s=>s.damage>0)?[cue('hit',0,.25)]:[];
     if(phase==='fire'||!phase&&frame.actionId==='shoot'){
       const weapon=shots?.[0]?.weapon||frame.shots?.[0]?.weapon||frame.actionName||'';

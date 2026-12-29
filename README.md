@@ -2,7 +2,7 @@
 
 ## v11.1.7
 
-Battle recaps skip footsteps for Reposition and Dash. Charge and Fall Back retain their movement sound.
+Battle recaps omit footsteps for Reposition, Dash, Charge and Fall Back.
 
 ## v11.1.6
 
