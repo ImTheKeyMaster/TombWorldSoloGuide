@@ -68,7 +68,7 @@ assert.equal(timeline([prior,{...casualty,status:'unaligned'}],.5,.5).slides.at(
 // Test the actual drawing instructions, including ring positions/colours.
 function trace(slide){
   const rings=[],segments=[],labels=[],polygons=[],labelColors=[];let arc=null,segment=null;
-  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t){labels.push(t);labelColors.push([t,this.fillStyle]);}},{
+  const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t,x,y){labels.push(t);labelColors.push([t,this.fillStyle,x,y]);}},{
     get(obj,k){return k in obj?obj[k]:()=>{};}
   });
   paint(ctx,slide,{width:600,height:440},{missionName:'Test'},.45);
@@ -207,7 +207,19 @@ assert.equal(wavePlan.slides[2].photo,'wave.jpg','first action uses the post-arr
 const waveDraw=trace(wavePlan.slides[1]);
 assert.deepEqual(waveDraw.rings.map(r=>r[3]),['#77f4aa','#77f4aa','#77f4aa']);
 assert.equal(waveDraw.segments.length,0);
-assert.ok(waveDraw.labelColors.some(([t,c])=>t==='Reinforcements'&&c==='#f1fff7'));
+const reinforcementLabels=draw=>draw.labelColors.filter(([t,c])=>t==='Reinforcement'&&c==='#f1fff7');
+assert.equal(reinforcementLabels(waveDraw).length,3);
+for(const [x,y,r] of waveDraw.rings){
+  assert.ok(reinforcementLabels(waveDraw).some(([,,lx,ly])=>lx===x&&ly<y-r&&ly>y-r-24));
+}
+const closeWave=trace({...wavePlan.slides[1],frame:{...wave,arrivals:[{x:.2,y:.03},{x:.26,y:.03},{x:.98,y:.95}]}});
+const nearby=reinforcementLabels(closeWave);
+assert.equal(nearby.length,3);
+assert.ok(Math.abs(nearby[0][3]-nearby[1][3])>=29);
+for(const [,,x,y] of nearby){
+  assert.ok(y>=88&&y<=682);
+  assert.ok(closeWave.rings.every(([rx,ry,r])=>Math.abs(rx-x)>69+r||Math.abs(ry-y)>r+11));
+}
 assert.ok(waveDraw.labels.includes('Reinforcements Arrived'));
 assert.deepEqual(trace({...wavePlan.slides[1],frame:{...wave,status:'last-known'}}).rings,[],'stale photo must not identify new NPOs');
 assert.ok(trace({...wavePlan.slides[1],frame:{...wave,actionId:'npo-arrivals',actionName:'New NPOs Arrived'}}).labels.includes('New NPOs'));
@@ -324,4 +336,13 @@ console.log('White elimination label, sarcophagus damage wording and correct/mis
   assert.equal(bends(render(turn,1)).length,4,'two rounded turns with outline');
   assert.ok(render({teleport:true},1).some(([k,d])=>k==='setLineDash'&&d.length));
   assert.ok(!render({blocked:true},1).some(([k])=>k==='lineTo'));
+}
+
+for(const side of ['player','npo']){
+  const dash=trace({...stages[1],frame:{...moved,side,actionId:'dash',origin:{x:.59,y:.805,r:.027},actor:{x:.605,y:.687,r:.027}}});
+  const [shaft,inner]=dash.segments,tip=dash.polygons[0];
+  assert.deepEqual(shaft.slice(0,4),inner.slice(0,4));
+  const inset=Math.hypot(tip[0]-shaft[2],tip[1]-shaft[3]);
+  const head=Math.hypot(tip[0]-tip[2],tip[1]-tip[3]);
+  assert.ok(inset>head*.6&&inset<head*.85,'shaft ends inside the arrowhead');
 }

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.9
+# Tomb World Battle Guide v11.1.10
+
+## v11.1.10
+
+Each reinforcement gets its own label beside its green ring. Movement arrows end cleanly at the arrowhead.
 
 ## v11.1.9
 

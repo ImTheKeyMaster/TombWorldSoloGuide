@@ -462,11 +462,23 @@
         return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
       };
       const strokeArrow=(path,q,angle,color,dashed,head,curve)=>{
-        ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+        // End the shaft underneath the filled head, even mid-turn on a short Dash.
+        const movement=slide.phase==='route';
+        if(movement){
+          const inset=head*.72;
+          path=path.slice();
+          while(path.length>2&&gap(path.at(-2),q)<=inset)path.pop();
+          const from=curve||path.at(-2);
+          if(gap(from,q)<=inset)return;
+          angle=Math.atan2(q.y-from.y,q.x-from.x);
+          path[path.length-1]=toward(q,from,inset);
+        }
+        const shaftEnd=path.at(-1);
+        ctx.save();ctx.lineCap=movement?'butt':'round';ctx.lineJoin='round';
         if(dashed)ctx.setLineDash([12,7]);
         for(const [width,stroke] of [[8,'#0a0f0c'],[4,color]]){
-          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
-          if(curve)ctx.quadraticCurveTo(curve.x,curve.y,q.x,q.y);
+          ctx.lineWidth=movement?width*Math.min(1,head/10):width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
+          if(curve)ctx.quadraticCurveTo(curve.x,curve.y,shaftEnd.x,shaftEnd.y);
           else{
             for(let i=1;i<path.length-1;i++){
               const bend=path[i],radius=Math.min(6,gap(bend,path[i-1])/3,gap(bend,path[i+1])/3);
@@ -474,7 +486,7 @@
               ctx.lineTo(entry.x,entry.y);
               ctx.quadraticCurveTo(bend.x,bend.y,exit.x,exit.y);
             }
-            ctx.lineTo(q.x,q.y);
+            ctx.lineTo(shaftEnd.x,shaftEnd.y);
           }
           ctx.stroke();
         }
@@ -567,13 +579,21 @@
         ctx.restore();
       };
       const damageLabels=[];
-      const floatingLabel=(q,text,color,size,amount)=>{
+      const floatingLabel=(q,text,color,size,amount,rings=[])=>{
         ctx.save();ctx.font='700 '+size+'px system-ui,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
         const half=ctx.measureText(text).width/2+4;
         const x=Math.max(area.x+half,Math.min(area.x+area.w-half,q.x));
         let y=Math.max(area.y+18,q.y-q.r-8-amount*13);
         const conflicts=yy=>damageLabels.some(p=>Math.abs(p.y-yy)<size+7&&Math.abs(p.x-x)<p.half+half);
-        if(conflicts(y)){
+        if(rings.length){
+          // Prefer the nearest free row above or below this miniature.
+          const clear=yy=>yy>=area.y+18&&yy<=area.y+area.h-18&&!conflicts(yy)&&
+            rings.every(p=>Math.abs(p.x-x)>half+p.r+4||Math.abs(p.y-yy)>=p.r+size/2+6);
+          for(let offset=q.r+size/2+7;offset<area.h;offset+=size+8){
+            if(clear(q.y-offset)){y=q.y-offset;break;}
+            if(clear(q.y+offset)){y=q.y+offset;break;}
+          }
+        }else if(conflicts(y)){
           const center=y;
           for(let i=1;i<8;i++){
             const above=center-i*(size+8),below=center+i*(size+8);
@@ -679,9 +699,12 @@
         if(slide.phase==='reinforcements'){
           const arrivals=aligned(f)?(f.arrivals||[]):[];
           for(const p of arrivals)ring(p,'#77f4aa');
-          if(arrivals.length){
+          if(f.actionId==='reinforcements'){
+            const rings=arrivals.map(point).sort((a,b)=>a.y-b.y);
+            for(const q of rings)floatingLabel(q,'Reinforcement','#f1fff7',22,0,rings);
+          }else if(arrivals.length){
             const top=arrivals.reduce((a,b)=>a.y<b.y?a:b);
-            floatingLabel(point(top),f.actionId==='reinforcements'?'Reinforcements':'New NPOs','#f1fff7',22,0);
+            floatingLabel(point(top),'New NPOs','#f1fff7',22,0);
           }
         }else if(slide.phase==='origin')ring(f.origin,actorColor);
         else if(slide.phase==='route'){
