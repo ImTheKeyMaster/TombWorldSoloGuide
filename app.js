@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.1.8';
+  const APP_VERSION = '11.1.9';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -5399,7 +5399,7 @@ document.addEventListener('touchend',function(e){
         summary:combatSummary|| (typeof record.result==='string'?record.result:record.result?.summary)||record.summary||'',
         ...(typeof hatchOpen==='boolean'?{hatchOpen}:{}),
         ...(breach?{breach}:{})
-      },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement,shotDetails,breachDetails,missionNumber:mission()?.number,activationStart:!(activation.resolvedActions||[]).some(a=>a.sequence<record.sequence&&a.apCost>0),casualtyKeys:window.TombWorldRecap.casualtyKeys(side,actorId,summaries)}));
+      },window.TombWorldReconTracking.prepareRecapCapture({token:state,actorKey:(side==='player'?'p:':'n:')+actorId,targetKeys,movement,actionId:record.id,shotDetails,breachDetails,missionNumber:mission()?.number,activationStart:!(activation.resolvedActions||[]).some(a=>a.sequence<record.sequence&&a.apCost>0),casualtyKeys:window.TombWorldRecap.casualtyKeys(side,actorId,summaries)}));
     }catch(error){console.warn('[Battle recap] Could not queue action:',error);}
   }
   let recapWait=null;

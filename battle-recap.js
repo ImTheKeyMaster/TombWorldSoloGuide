@@ -453,14 +453,65 @@
             q.x-=(q.r+3)*Math.cos(angle);q.y-=(q.r+3)*Math.sin(angle);
           }
         }
-        ctx.save();ctx.lineCap='round';
+        const head=emptyDestination?Math.max(8,Math.min(19,Math.hypot(q.x-p.x,q.y-p.y)/2)):19;
+        strokeArrow([p,q],q,angle,color,dashed,head,curve);
+      };
+      const gap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+      const toward=(a,b,d)=>{
+        const t=d/gap(a,b);
+        return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+      };
+      const strokeArrow=(path,q,angle,color,dashed,head,curve)=>{
+        ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
         if(dashed)ctx.setLineDash([12,7]);
         for(const [width,stroke] of [[8,'#0a0f0c'],[4,color]]){
-          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(p.x,p.y);if(curve)ctx.quadraticCurveTo(curve.x,curve.y,q.x,q.y);else ctx.lineTo(q.x,q.y);ctx.stroke();
+          ctx.lineWidth=width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
+          if(curve)ctx.quadraticCurveTo(curve.x,curve.y,q.x,q.y);
+          else{
+            for(let i=1;i<path.length-1;i++){
+              const bend=path[i],radius=Math.min(6,gap(bend,path[i-1])/3,gap(bend,path[i+1])/3);
+              const entry=toward(bend,path[i-1],radius),exit=toward(bend,path[i+1],radius);
+              ctx.lineTo(entry.x,entry.y);
+              ctx.quadraticCurveTo(bend.x,bend.y,exit.x,exit.y);
+            }
+            ctx.lineTo(q.x,q.y);
+          }
+          ctx.stroke();
         }
         ctx.setLineDash([]);ctx.fillStyle=color;ctx.strokeStyle='#0a0f0c';ctx.lineWidth=2;
-        const head=emptyDestination?Math.max(8,Math.min(19,Math.hypot(q.x-p.x,q.y-p.y)/2)):19;
         ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x-head*Math.cos(angle-.55),q.y-head*Math.sin(angle-.55));ctx.lineTo(q.x-head*Math.cos(angle+.55),q.y-head*Math.sin(angle+.55));ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+      };
+      const movementArrow=actorColor=>{
+        if(f.route?.blocked)return;
+        const path=[point(f.origin),...(f.route?.bends||[]).map(point),point(f.actor)];
+        // Remove bends hidden under the two rings before clipping the shaft.
+        const trim=r=>{
+          while(path.length>2&&gap(path[0],path[1])<=r)path.splice(1,1);
+          if(gap(path[0],path[1])<=r)return false;
+          path[0]=toward(path[0],path[1],r);
+          return true;
+        };
+        const shortMove=()=>line(f.origin,f.actor,actorColor,false,true);
+        if(!trim(path[0].r))return shortMove();
+        path.reverse();
+        if(!trim(path[0].r+3))return shortMove();
+        path.reverse();
+        const length=path.slice(1).reduce((sum,p,i)=>sum+gap(path[i],p),0);
+        // Reach the destination early enough to hold the full arrow on screen.
+        const revealed=length*Math.min(1,progress/.78);
+        let left=revealed;
+        if(left<2)return;
+        const visible=[path[0]];
+        for(let i=1;i<path.length&&left>0;i++){
+          const a=path[i-1],b=path[i],d=gap(a,b);
+          if(d<.01)continue;
+          visible.push(left<d?toward(a,b,left):b);
+          left-=d;
+        }
+        const q=visible.at(-1),prev=visible.at(-2);
+        if(!prev)return;
+        const angle=Math.atan2(q.y-prev.y,q.x-prev.x);
+        strokeArrow(visible,q,angle,actorColor,f.route?.teleport,Math.min(19,revealed/2),null);
       };
       const red='#ff4545';
       const targetLock=(p,amount)=>{
@@ -634,7 +685,7 @@
           }
         }else if(slide.phase==='origin')ring(f.origin,actorColor);
         else if(slide.phase==='route'){
-          line(f.origin,f.actor,actorColor,false,true);
+          movementArrow(actorColor);
           ring(f.origin,actorColor);ring(f.actor,'#ffdf72');
         }else if(slide.phase==='arrival'||slide.phase==='activation')ring(f.actor,actorColor);
         else if(['target-lock','fire','impact'].includes(slide.phase)){
@@ -820,7 +871,7 @@
           nextImage=getImage(plan.slides[index+1]);
         }
         const slide=plan.slides[index];
-        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,0,['target-lock','fire','impact','breach-impact','breach-result'].includes(slide.phase));
+        await hold(progress=>paint(context,slide,currentImage,options,progress),slide.duration,index,0,['route','target-lock','fire','impact','breach-impact','breach-result'].includes(slide.phase));
       }
       verify();
       const drawOutcome=()=>{

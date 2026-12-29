@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.8
+# Tomb World Battle Guide v11.1.9
+
+## v11.1.9
+
+New battle recaps animate movement along mapped routes, including open hatchways and breaches. Teleports use dashed arrows.
 
 ## v11.1.8
 

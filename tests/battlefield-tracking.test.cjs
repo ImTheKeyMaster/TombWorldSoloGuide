@@ -1002,3 +1002,25 @@ for(let number=1;number<=6;number++){
   }
 }
 console.log('The Maze Reforms selects distinct open features across all six missions.');
+
+{
+  const board={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+  const move={board,origin:{x:120,y:125},end:{x:120,y:180},base:32,turn:2};
+  const through=id=>c.recapRoute({...move,...c.maps.geometry(1,board,0,[id])});
+  const hatch=through(0);
+  a(hatch.bends.length>=2);
+  const layout=c.maps.geometry(1,board,0,[0]);
+  const path=[move.origin,...hatch.bends,move.end];
+  for(let i=1;i<path.length;i++)for(const [p,q] of layout.walls)
+    a(c.segmentGap(path[i-1],path[i],p,q)>0,'no wall crossings');
+  a.deepEqual(through(1),{bends:[]},'open breach straight ahead');
+  const walls=[[{x:0,y:150},{x:600,y:150}]];
+  a.deepEqual(c.recapRoute({...move,walls,terrain:[]}),{blocked:true});
+  const terrain=[move.origin,move.end].map(p=>({...p,r:20,kind:'teleport'}));
+  a.deepEqual(c.recapRoute({...move,walls,terrain}),{teleport:true});
+  a.deepEqual(c.recapRoute({...move,walls,terrain,actionId:'dash'}),{blocked:true});
+  const bend={x:150,y:150};
+  a.deepEqual(c.recapRoute({...move,walls:[],terrain:[],planned:[move.origin,bend,move.end]}).bends,[bend]);
+  a.deepEqual(c.recapRoute({...move,walls:[],terrain:[],planned:[move.origin,bend,{x:300,y:350}]}).bends,[]);
+  a(c.recapRoute({...move,walls:[],terrain:[{x:120,y:150,r:12}]}).bends.length);
+}

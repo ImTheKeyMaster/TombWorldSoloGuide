@@ -596,6 +596,39 @@ function trackingCore(){
     }
     return {nodes,seeds,reach,path,field:goals=>search(goals.map(i=>[i,0]),true)};
   }
+  // Infer the path in inches using the confirmed board, never future openings.
+  // Only the intermediate bends are stored. Photos supply both endpoints.
+  function recapRoute({board,origin,end,base,walls,terrain,planned,turn,actionId}){
+    const start=physical(origin,board),goal=physical(end,board),radius=(base||32)/50.8;
+    const barriers=walls.map(w=>w.map(p=>physical(p,board)));
+    const pieces=terrain.map(t=>({...physical(t,board),kind:t.kind,r:t.r*board.width/(board.x1-board.x0)}));
+    const pads=pieces.filter(p=>p.kind==='teleport');
+    if(turn>=2&&actionId!=='dash'&&pads.length===2&&pads.some((p,i)=>
+      dist(start,p)<=p.r&&dist(goal,pads[1-i])<=pads[1-i].r))return {teleport:true};
+    const obstacles=pieces.filter(t=>t.kind!=='teleport');
+    // Allow for the measured base being flush against a wall in either photo.
+    const clearance=(gap,margin)=>Math.max(.12,Math.min(margin,gap(start),gap(goal))-.01);
+    const segments=barriers.map(([a,b])=>({a,b,r:clearance(p=>segmentDistance(p,a,b),radius+.06)}));
+    for(const t of obstacles)t.limit=clearance(p=>dist(p,t),t.r*.65+radius);
+    const clear=(a,b)=>b.x>=radius&&b.y>=radius&&b.x<=board.width-radius&&b.y<=board.height-radius&&
+      !segments.some(w=>segmentGap(a,b,w.a,w.b)<w.r)&&!obstacles.some(t=>segmentDistance(t,a,b)<t.limit);
+    const save=path=>({bends:path.slice(1,-1).map(p=>imagePoint(p,board))});
+    if(planned?.length>1&&dist(physical(planned.at(-1),board),goal)<.5){
+      const path=[start,...planned.slice(1,-1).map(p=>physical(p,board)),goal];
+      if(path.slice(1).every((p,i)=>clear(path[i],p)))return save(path);
+    }
+    if(clear(start,goal))return {bends:[]};
+    const grid=routeGrid(board,start,clear,clear,Infinity);
+    let best=-1,length=Infinity;
+    grid.nodes.forEach((p,i)=>{
+      const tail=dist(p,goal),total=grid.reach.distance[i]+tail;
+      if(tail<=.9&&total<length&&clear(p,goal)){best=i;length=total;}
+    });
+    if(best<0)return {blocked:true};
+    const path=grid.path(best);
+    while(path.length>1&&clear(path.at(-2),goal))path.pop();
+    return save([...path,goal]);
+  }
   function featureInReach(board,position,base,door){
     if(!board||!position||!Number.isFinite(base)||base<=0)return false;
     const p=physical(position,board),access=(door.access||[door,door]).map(q=>physical(q,board));
@@ -1045,7 +1078,7 @@ function trackingCore(){
     const inch=(board.x1-board.x0)/board.width;
     return dist(p,target)<=Math.max(1.15*inch,1.5*target.r)?'matched':'offset';
   }
-  return {inCover,placementMatches,placementStatus,dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,controlContacts,targetingAssessment};
+  return {inCover,placementMatches,placementStatus,dist,inside,stableImage,physical,rangeSnapshot,withinRange,imagePoint,segmentDistance,segmentGap,routeGrid,recapRoute,patch,matchScore,track,compareBoard,plan,passAssessment,featureInReach,inferTerrainFeature,enemyControlRange,controlContacts,targetingAssessment};
 }
 function calibrationCore(){
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -2677,7 +2710,7 @@ function trackingUI(){
       const recapMovingKey=movingKey();
       if(!reused&&recapMovingKey&&positions[recapMovingKey]){
         const sameGeometry=s.frame?.width===frame.width&&s.frame?.height===frame.height&&s.board&&['x0','x1','y0','y1'].every(k=>Math.abs(s.board[k]-board[k])<.01);
-        s.recapMove={key:recapMovingKey,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame,beforeFrame:sameGeometry?s.frame:null};
+        s.recapMove={key:recapMovingKey,planned:pendingMove?.path,origin:s.positions[recapMovingKey]?{...s.positions[recapMovingKey]}:null,frame,beforeFrame:sameGeometry?s.frame:null};
       }
       // With a previous confirmed full roster, identify newly present NPOs
       // from their game identities, not from pixel changes or model likeness.
@@ -3118,7 +3151,7 @@ function trackingUI(){
   function invalidatePosition(token,key){if(session?.token===token){delete session.positions[key];if(session.recapMove?.key===key)session.recapMove=null;}}
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
-  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null,arrivalKeys=[]}){
+  function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,actionId=null,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null,arrivalKeys=[]}){
     const s=session?.token===token?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
@@ -3144,6 +3177,15 @@ function trackingUI(){
     }
     const overlay={...(arrivalKeys.length?{arrivals:arrivalKeys.map(key=>point(positions[key],key)).filter(Boolean)}:{}),actor:point(positions[actorKey],actorKey),origin:point(move?.origin,actorKey),targets:targetKeys.map(key=>point(positions[key],key)).filter(Boolean),casualties:casualtyKeys.map(key=>point(positions[key],key)).filter(Boolean),
       ...(Array.isArray(shotDetails)?{shots:shotDetails.map(({key,damage,weapon,eliminated})=>({target:point(positions[key],key),damage,weapon,...(typeof eliminated==='boolean'?{eliminated}:{})})).filter(shot=>shot.target)}:{}),...(breach?{breach}:{})};
+    if(move?.origin&&move.beforeFrame&&overlay.actor&&s.mapped&&board){
+      const layout=maps.geometry(missionNumber,board,s.mapRotation,s.openDoors,s.mapFit||undefined,s.mapEdits);
+      if(layout){
+        const route=core.recapRoute({board,origin:move.origin,end:positions[actorKey],base:models.find(m=>m.key===actorKey)?.base,
+          walls:layout.walls,terrain:layout.terrain,planned:move.planned,turn:s.turn,actionId});
+        if(route.bends)route.bends=route.bends.map(p=>({x:p.x/frame.width,y:p.y/frame.height}));
+        overlay.route=route;
+      }
+    }
     const encode=async(source,status,points)=>{
       if(!source)return {status:'unavailable'};
       const registered=recapSources.get(source);
