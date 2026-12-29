@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.6
+# Tomb World Battle Guide v11.1.7
+
+## v11.1.7
+
+Battle recaps use ten new sci-fi effects for weapons, impacts, melee, eliminations, reinforcements and breaches. They omit footsteps for Reposition, Dash, Charge and Fall Back.
 
 ## v11.1.6
 

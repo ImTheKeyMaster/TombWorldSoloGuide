@@ -167,13 +167,12 @@
     if(/laser|lasgun|laspistol|lascannon|melta|ray/.test(name))return {kind:'beam',glow:'#ffae65'};
     return {kind:'tracer',glow:'#ff6666'};
   }
-  function effectsFor({frame,phase,title,shots,duration}){
+  function effectsFor({frame,phase,title,shots}){
     if(title||!frame)return [];
     const cue=(name,at=0,level=.42)=>({name,at,level});
     if(phase==='reinforcements')return [cue('spawn')];
     if(phase==='incapacitated')return [cue('fall')];
     if(phase==='breach-impact')return [cue('stone')];
-    if(phase==='route'||phase==='arrival'&&duration===ACTION_SECONDS||!phase&&movement(frame))return [cue('steps',0,.32)];
     if(phase==='impact')return shots.some(s=>s.damage>0)?[cue('hit',0,.25)]:[];
     if(phase==='fire'||!phase&&frame.actionId==='shoot'){
       const weapon=shots?.[0]?.weapon||frame.shots?.[0]?.weapon||frame.actionName||'';
@@ -191,7 +190,7 @@
     const cues=slides.map(effectsFor),buffers=new Map();
     await Promise.all([...new Set(cues.flat().map(c=>c.name))].map(async name=>{
       try{
-        const bytes=await get('Assets/Audio/Recap/'+name+'.mp3',signal,'audio');
+        const bytes=await get('Assets/Audio/Recap/v2/'+name+'.mp3',signal,'audio');
         buffers.set(name,await audio.decodeAudioData(bytes));
       }catch(error){
         check(signal);
