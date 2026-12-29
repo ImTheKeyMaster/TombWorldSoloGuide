@@ -172,7 +172,11 @@
     const cue=(name,at=0,level=.42)=>({name,at,level});
     if(phase==='reinforcements')return [cue('spawn')];
     if(phase==='incapacitated')return [cue('fall')];
-    if(phase==='breach-impact')return [cue('stone')];
+    if(phase==='breach-impact'||!phase&&recapBreach(frame))return [cue('B1-Breach-charge')];
+    if(!phase&&['hatch','operate-hatch'].includes(frame.actionId)){
+      if(frame.hatchOpen===false)return [cue('C2-Energy-close')];
+      if(frame.hatchOpen===true||frame.summary==='Hatchway opened.')return [cue('O2-Energy-open')];
+    }
     if(phase==='impact')return shots.some(s=>s.damage>0)?[cue('hit',0,.25)]:[];
     if(phase==='fire'||!phase&&frame.actionId==='shoot'){
       const weapon=shots?.[0]?.weapon||frame.shots?.[0]?.weapon||frame.actionName||'';

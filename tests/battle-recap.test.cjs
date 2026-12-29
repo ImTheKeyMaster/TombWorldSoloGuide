@@ -295,6 +295,16 @@ console.log('White elimination label, sarcophagus damage wording and correct/mis
     }
   }
   assert.deepEqual(effects('reinforcements','reinforcements'),['spawn']);
-  assert.deepEqual(effects('breach-impact','breach'),['stone']);
+  for(const phase of ['breach-impact',undefined])assert.deepEqual(effects(phase,'breach'),['B1-Breach-charge']);
+  assert.deepEqual(effects('breach-result','breach'),[]);
+  for(const [frame,expected] of [
+    [{...pAgain,hatchOpen:true},['O2-Energy-open']],
+    [{...pAgain,hatchOpen:false},['C2-Energy-close']],
+    [pAgain,[]],
+    [{...nNext,summary:'Hatchway opened.'},['O2-Energy-open']]
+  ]){
+    const slides=timeline([prior,frame],.5,.5).slides.filter(s=>s.frame?.id===frame.id);
+    assert.deepEqual(slides.flatMap(s=>effectsFor(s).map(c=>c.name)),expected);
+  }
   assert.deepEqual(effects('incapacitated','fight'),['fall']);
 }

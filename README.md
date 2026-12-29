@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.7
+# Tomb World Battle Guide v11.1.8
+
+## v11.1.8
+
+Battle recaps use B1 for breaches, O2 for hatch openings and C2 for hatch closings. Hatch actions with unknown direction stay silent.
 
 ## v11.1.7
 
