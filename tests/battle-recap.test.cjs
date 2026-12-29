@@ -308,3 +308,20 @@ console.log('White elimination label, sarcophagus damage wording and correct/mis
   }
   assert.deepEqual(effects('incapacitated','fight'),['fall']);
 }
+
+{
+  const render=(route,progress)=>{
+    const calls=[];
+    const ctx=new Proxy({canvas:{width:1200,height:800},measureText:t=>({width:t.length*10})},{
+      get:(obj,k)=>k in obj?obj[k]:(...args)=>calls.push([k,...args])
+    });
+    paint(ctx,{...stages[1],frame:{...stages[1].frame,route}},{width:600,height:440},{},progress);
+    return calls;
+  };
+  const turn={bends:[{x:.1,y:.45},{x:.4,y:.45}]};
+  const bends=calls=>calls.filter(([k])=>k==='quadraticCurveTo');
+  assert.equal(bends(render(turn,.1)).length,0);
+  assert.equal(bends(render(turn,1)).length,4,'two rounded turns with outline');
+  assert.ok(render({teleport:true},1).some(([k,d])=>k==='setLineDash'&&d.length));
+  assert.ok(!render({blocked:true},1).some(([k])=>k==='lineTo'));
+}
