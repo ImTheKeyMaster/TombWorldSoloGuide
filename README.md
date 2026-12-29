@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.10
+# Tomb World Battle Guide v11.1.11
+
+## v11.1.11
+
+Shooting arrows and animated weapon effects stop beneath the arrowhead.
 
 ## v11.1.10
 

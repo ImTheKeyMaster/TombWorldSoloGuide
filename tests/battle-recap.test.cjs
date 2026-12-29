@@ -66,12 +66,12 @@ assert.equal(timeline([prior,{...casualty,casualties:[],summary:'11 damage'}],.5
 assert.equal(timeline([prior,{...casualty,status:'unaligned'}],.5,.5).slides.at(-1).phase,'incapacitated');
 
 // Test the actual drawing instructions, including ring positions/colours.
-function trace(slide){
+function trace(slide,progress=.45){
   const rings=[],segments=[],labels=[],polygons=[],labelColors=[];let arc=null,segment=null;
   const ctx=new Proxy({canvas:{width:1200,height:800},beginPath(){arc=null;segment=null;},arc(x,y,r){arc=[x,y,r];},moveTo(x,y){segment=[x,y];},lineTo(x,y){segment?.push(x,y);},stroke(){if(arc)rings.push([...arc,this.strokeStyle]);if(segment)segments.push([...segment,this.strokeStyle]);},fill(){if(segment)polygons.push([...segment,this.fillStyle]);},measureText(t){return {width:t.length*10};},fillText(t,x,y){labels.push(t);labelColors.push([t,this.fillStyle,x,y]);}},{
     get(obj,k){return k in obj?obj[k]:()=>{};}
   });
-  paint(ctx,slide,{width:600,height:440},{missionName:'Test'},.45);
+  paint(ctx,slide,{width:600,height:440},{missionName:'Test'},progress);
   return {rings:rings.filter(r=>r[3]!=='#101512'),segments,labels,polygons,labelColors};
 }
 const stages=timeline([prior,{...moved,side:'player'}],.5,.5).slides.slice(1);
@@ -345,4 +345,21 @@ for(const side of ['player','npo']){
   const inset=Math.hypot(tip[0]-shaft[2],tip[1]-shaft[3]);
   const head=Math.hypot(tip[0]-tip[2],tip[1]-tip[3]);
   assert.ok(inset>head*.6&&inset<head*.85,'shaft ends inside the arrowhead');
+}
+
+// At the last firing frame the tracer, glow and flame must stay behind the tip.
+for(const weapon of ['Bolt rifle','Gauss flayer','Plasma pistol','Flamer']){
+  for(const [side,actor,target] of [['player',{x:.2,y:.4},{x:.8,y:.4}],['npo',{x:.8,y:.4},{x:.2,y:.4}]]){
+    const {segments,polygons}=trace({...shotStages[2],frame:{...shot,side,actor},shots:[{target,weapon}]},1);
+    const arrow=polygons.find(p=>p.at(-1)==='#ff4545');
+    const direction=Math.sign(target.x-actor.x);
+    const behind=x=>direction*(arrow[0]-x)>0;
+    const shaft=segments.find(s=>s.at(-1)==='#ff4545'&&s.length===5);
+    assert.ok(behind(shaft[2])&&direction*(shaft[2]-arrow[2])>0,'red shaft ends inside head');
+    // Exclude the three-point target brackets and the arrowhead itself.
+    for(const shape of [...segments.filter(s=>s.length===5),...polygons]){
+      if(shape[0]===arrow[0]&&shape[1]===arrow[1])continue;
+      for(let i=0;i<shape.length-1;i+=2)assert.ok(behind(shape[i]),weapon+' stays behind arrow tip');
+    }
+  }
 }
