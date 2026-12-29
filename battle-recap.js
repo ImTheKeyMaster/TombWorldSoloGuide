@@ -461,11 +461,12 @@
         const t=d/gap(a,b);
         return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
       };
+      const shaftInset=head=>head*.72;
       const strokeArrow=(path,q,angle,color,dashed,head,curve)=>{
         // End the shaft underneath the filled head, even mid-turn on a short Dash.
-        const movement=slide.phase==='route';
-        if(movement){
-          const inset=head*.72;
+        const trimShaft=slide.phase==='route'||slide.phase==='fire';
+        if(trimShaft){
+          const inset=shaftInset(head);
           path=path.slice();
           while(path.length>2&&gap(path.at(-2),q)<=inset)path.pop();
           const from=curve||path.at(-2);
@@ -474,10 +475,10 @@
           path[path.length-1]=toward(q,from,inset);
         }
         const shaftEnd=path.at(-1);
-        ctx.save();ctx.lineCap=movement?'butt':'round';ctx.lineJoin='round';
+        ctx.save();ctx.lineCap=trimShaft?'butt':'round';ctx.lineJoin='round';
         if(dashed)ctx.setLineDash([12,7]);
         for(const [width,stroke] of [[8,'#0a0f0c'],[4,color]]){
-          ctx.lineWidth=movement?width*Math.min(1,head/10):width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
+          ctx.lineWidth=trimShaft?width*Math.min(1,head/10):width;ctx.strokeStyle=stroke;ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
           if(curve)ctx.quadraticCurveTo(curve.x,curve.y,shaftEnd.x,shaftEnd.y);
           else{
             for(let i=1;i<path.length-1;i++){
@@ -542,10 +543,15 @@
         const p=point(actor),q=point(shot.target),dx=q.x-p.x,dy=q.y-p.y,distance=Math.hypot(dx,dy);
         if(distance<2)return;
         const ux=dx/distance,uy=dy/distance,style=firingStyle(shot.weapon);
-        const start=Math.min(p.r,distance*.25),end=Math.max(start,distance-Math.min(q.r,distance*.25));
+        // The arrow and every weapon layer share one endpoint. Keep the
+        // original curved arrow when the bases leave no room for a beam.
+        const start=p.r,tipDistance=distance-q.r-3;
+        if(tipDistance-start<=1){line(actor,shot.target,red,false,true);return;}
+        const headSize=Math.min(19,(tipDistance-start)/2);
+        const end=tipDistance-shaftInset(headSize);
         const at=d=>({x:p.x+ux*d,y:p.y+uy*d});
-        const muzzle=at(start),tip=at(end);
-        ctx.save();ctx.lineCap='round';ctx.strokeStyle=style.glow;
+        const muzzle=at(start),tip=at(end),arrowTip=at(tipDistance);
+        ctx.save();ctx.lineCap='butt';ctx.strokeStyle=style.glow;
         // A coloured aura distinguishes energy weapons without changing the
         // direction or the red firing arrow common to every weapon.
         if(style.kind==='beam'||style.kind==='pulse'){
@@ -559,7 +565,7 @@
         ctx.globalAlpha=1;
         // Fixed red arrowhead at the target end; tracer pulses travel in
         // exactly the same shooter-to-target direction.
-        line(actor,shot.target,red,false,true);
+        strokeArrow([muzzle,arrowTip],arrowTip,Math.atan2(dy,dx),red,false,headSize,null);
         const pulseCount=style.kind==='tracer'?3:1;
         for(let i=0;i<pulseCount;i++){
           const t=Math.max(0,Math.min(1,amount*1.35-i*.14));
@@ -569,7 +575,7 @@
         }
         // Brief local muzzle flash, never at the defending miniature.
         const flash=Math.max(0,1-amount*2.5);
-        if(flash>0){
+        if(flash>0&&end-start>18){
           ctx.globalAlpha=.8*flash;ctx.strokeStyle='#fff0c4';ctx.lineWidth=3;
           for(let i=0;i<6;i++){
             const angle=i*Math.PI/3,cos=Math.cos(angle),sin=Math.sin(angle);
