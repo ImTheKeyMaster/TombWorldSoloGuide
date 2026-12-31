@@ -172,6 +172,19 @@ def test_difficulty():
           return [canvas.width,canvas.height,terrain.length,aligned];
         }""")
         assert result==[1070,930,7,True],result
+        # On 2025 Map 04, the corners of the old rectangular crops must
+        # match the bare board, including the area above Charlie 4.
+        assert page.evaluate("""async()=>{
+          const source=new Image();source.src='Assets/Maps/mission-02.png';
+          const maps=mapCore();
+          const bare={...maps,geometry:(...args)=>({...maps.geometry(...args),terrain:[]})};
+          const [full,floor]=await Promise.all([maps,bare].map(async m=>
+            (await renderBattlefield(m,'10',source)).getContext('2d')));
+          return [[167,301],[220,304],[881,225],[875,273],[228,497]].every(([x,y])=>{
+            const expected=floor.getImageData(x,y,4,4).data;
+            return full.getImageData(x,y,4,4).data.every((v,i)=>v===expected[i]);
+          });
+        }""")
         assert not errors,errors
         browser.close()
         server.shutdown()

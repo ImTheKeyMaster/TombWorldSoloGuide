@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.3.1
+# Tomb World Battle Guide v11.3.2
+
+## v11.3.2
+
+Cleaned up the outlines of terrain pieces and nameplates on the six Approved Ops 2025 diagrams. Camera coordinates are unchanged.
 
 ## v11.3.1
 
