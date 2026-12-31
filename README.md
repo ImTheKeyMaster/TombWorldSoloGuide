@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.3.0
+# Tomb World Battle Guide v11.3.1
+
+## v11.3.1
+
+Removed repeating dark bands from the six Approved Ops 2025 floors. Terrain placement and Solo camera coordinates are unchanged.
 
 ## v11.3.0
 
