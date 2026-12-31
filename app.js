@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.2.1';
+  const APP_VERSION = '11.2.2';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -367,6 +367,7 @@ document.addEventListener('touchend',function(e){
     return window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
   }
 
+  let checkForUpdates;
   function registerServiceWorker(){
     if(!('serviceWorker' in navigator))return;
     const standalonePwa=isStandalonePwa();
@@ -408,43 +409,90 @@ document.addEventListener('touchend',function(e){
         offlineInstallDismissTimer=setTimeout(()=>{offlineInstallStatus.hidden=true;},4000);
       }
     });
+    let registration,observed,lastCheck=0;
     const showUpdate=worker=>{
       waitingWorker=worker;
-      if(navigator.onLine)updateNotice.hidden=false;
+      updateNotice.hidden=false;
+      updateAppBtn.disabled=false;
+      const button=$('#checkForUpdates');
+      if(button)button.textContent='Update App';
     };
-    window.addEventListener('online',()=>{
-      if(waitingWorker)updateNotice.hidden=false;
-    });
-    updateAppBtn.addEventListener('click',()=>{
-      if(!waitingWorker)return;
+    const watchInstallation=()=>{
+      if(registration.waiting)showUpdate(registration.waiting);
+      const worker=registration.installing;
+      if(!worker||worker===observed)return;
+      observed=worker;
+      worker.addEventListener('statechange',()=>{
+        if(worker.state==='installed'&&navigator.serviceWorker.controller)showUpdate(worker);
+        if(worker.state==='redundant'&&worker===observed&&$('#checkForUpdates')){
+          showToast('Update download failed. Check your connection and try again.');
+        }
+      });
+    };
+    const applyUpdate=()=>{
+      if(updateRequested)return;
       updateRequested=true;
       updateAppBtn.disabled=true;
+      if(!waitingWorker||waitingWorker.state==='activated'){
+        window.location.reload();
+        return;
+      }
       waitingWorker.postMessage({type:'SKIP_WAITING'});
-    });
+      setTimeout(()=>{
+        if(!updateRequested)return;
+        updateRequested=false;
+        updateAppBtn.disabled=false;
+        showToast('Update has not finished. Please try again.');
+      },10000);
+    };
+    updateAppBtn.addEventListener('click',applyUpdate);
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
       if(updateRequested)window.location.reload();
+      else if(waitingWorker)showUpdate(null);
     });
-    // The HTML is parsed by the time app.js executes. Do not wait for the
-    // window load event: on a spotty network a CSS/image load can delay it.
-    navigator.serviceWorker.register('./service-worker.js',{scope:'./'})
-        .then(registration=>{
-          if(standalonePwa)navigator.serviceWorker.ready.then(readyRegistration=>{
-            // Large optional media downloads must never contend with boot scripts
-            // and game data during an unreliable cold start.
-            setTimeout(()=>readyRegistration.active?.postMessage({type:'ENSURE_OFFLINE_PACKAGE'}),12000);
-          });
-          if(registration.waiting)showUpdate(registration.waiting);
-          registration.addEventListener('updatefound',()=>{
-            const installingWorker=registration.installing;
-            if(!installingWorker)return;
-            installingWorker.addEventListener('statechange',()=>{
-              if(installingWorker.state==='installed'&&navigator.serviceWorker.controller){
-                showUpdate(installingWorker);
-              }
-            });
-          });
-        })
-        .catch(()=>{});
+    const connect=async()=>{
+      registration=await navigator.serviceWorker.register('./service-worker.js',{scope:'./',updateViaCache:'none'});
+      registration.addEventListener('updatefound',watchInstallation);
+      watchInstallation();
+      if(standalonePwa)navigator.serviceWorker.ready.then(readyRegistration=>{
+        setTimeout(()=>readyRegistration.active?.postMessage({type:'ENSURE_OFFLINE_PACKAGE'}),12000);
+      });
+    };
+    const check=async manual=>{
+      if(!navigator.onLine){
+        if(manual)showToast('Connect to the internet to check for updates.');
+        return;
+      }
+      if(!manual&&Date.now()-lastCheck<30000)return;
+      lastCheck=Date.now();
+      try{
+        if(!registration)await connect();
+        if(!registration.installing)await registration.update();
+        watchInstallation();
+        if(manual&&updateNotice.hidden)showToast(registration.installing?
+          'Downloading the update. You’ll be notified when it’s ready.':
+          'No new update found. Installed version '+APP_VERSION+'.');
+      }catch{
+        if(manual)showToast('Could not check for updates. Please try again.');
+      }
+    };
+    checkForUpdates=async button=>{
+      if(!updateNotice.hidden){closeModal();applyUpdate();return;}
+      button.disabled=true;
+      button.textContent='Checking…';
+      try{await check(true);}
+      finally{
+        button.disabled=false;
+        button.textContent=updateNotice.hidden?'Check for Updates':'Update App';
+      }
+    };
+    window.addEventListener('online',()=>{lastCheck=0;void check(false);});
+    window.addEventListener('pageshow',event=>{if(event.persisted)void check(false);});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible')void check(false);
+    });
+    // Never delay offline startup or wait for the window load event.
+    connect().then(()=>{if(navigator.serviceWorker.controller)void check(false);}).catch(()=>{});
   }
 
   registerServiceWorker();
@@ -3563,9 +3611,18 @@ document.addEventListener('touchend',function(e){
     if(stepId==='battlefield'){
       $$('[data-battlefield]').forEach(button=>button.onclick=()=>chooseBattlefield(button.dataset.battlefield));
       $('#randomMap').onclick=()=>chooseBattlefield(missions[Math.floor(Math.random()*missions.length)].number);
-      const preview=$('.battlefield-preview');
-      $('#previewMap').onclick=()=>preview.showModal();
-      preview.querySelector('button').onclick=()=>preview.close();
+      $('#previewMap').onclick=()=>{
+        // Keep the full-screen layer outside the scrolling setup card on iOS.
+        const preview=document.createElement('dialog');
+        const selected=battlefieldNumber();
+        preview.className='battlefield-preview';
+        preview.setAttribute('aria-label','Map '+selected+' preview');
+        preview.innerHTML=`<button type="button" class="btn ghost" autofocus>Close</button>${battlefieldImage(selected)}`;
+        preview.querySelector('button').onclick=()=>preview.close();
+        preview.onclose=()=>preview.remove();
+        document.body.append(preview);
+        preview.showModal();
+      };
     }
     $$('.mission-choice').forEach(button=>button.onclick=()=>{
       const missionId=button.dataset.mission;
@@ -11844,8 +11901,7 @@ function showPlayerActivation(){
             </svg>
           </button>`:''}
         </div>`).join('')}</div>
-      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use Map ${selected}</button></div>
-      <dialog class="battlefield-preview" aria-label="Map ${selected} preview"><button class="btn ghost">Close</button>${battlefieldImage(selected)}</dialog>`;
+      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use Map ${selected}</button></div>`;
   }
   function chooseBattlefield(number){
     if(number!==battlefieldNumber()){
@@ -12513,6 +12569,7 @@ function showPlayerActivation(){
           </div>
         </div>`:''}
       </div>
+      ${checkForUpdates?`<button class="btn secondary" id="checkForUpdates">${updateNotice.hidden?'Check for Updates':'Update App'}</button>`:''}
       ${homeSettings?'<button class="btn primary big-action" data-close>Done</button>':`<div class="game-menu-session">
         <button class="btn ghost" id="menuExportSave">Export Save</button>
         <button class="btn ghost" id="menuImportSave">Import Save</button>
@@ -12520,6 +12577,7 @@ function showPlayerActivation(){
       </div>`}`;
     if(homeSettings)showModal('Settings',content);
     else showModal('Game Menu',content);
+    $('#checkForUpdates')?.addEventListener('click',event=>checkForUpdates(event.currentTarget));
     $$('[data-game-view]',modal).forEach(button=>button.onclick=()=>{
       if(inGame){state.tab=button.dataset.gameView;save();}
       closeModal();

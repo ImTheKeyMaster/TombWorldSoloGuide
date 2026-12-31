@@ -76,7 +76,7 @@ def test_marker_retry_update_reuse_and_cleanup_contracts_are_present():
     assert "await archivedCacheMatch(path)" in WORKER
     assert "cache.addAll(CORE_PRECACHE_ASSETS)" in WORKER
     assert "cache.addAll(PRECACHE_ASSETS)" not in WORKER
-    assert "event.waitUntil(self.clients.claim());" in WORKER
+    assert "await self.clients.claim();" in WORKER
     assert "OFFLINE_INSTALL_ERROR" in WORKER
     assert "It will be retried next time." in APP
     assert "Keep previous caches as fallbacks" in WORKER

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.2.1
+# Tomb World Battle Guide v11.2.2
+
+## v11.2.2
+
+Full-screen battlefield previews stay inside the visible screen when opened from the bottom row. Installed apps check for updates on resume. Use Check for Updates in Settings or the Game Menu to check manually. Updates validate the cached start page before activation and keep offline saves.
 
 ## v11.2.1
 

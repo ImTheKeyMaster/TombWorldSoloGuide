@@ -4214,9 +4214,18 @@ html[data-ui="tomb"] .experimental-fight-choice-screen.is-duel-layout .experimen
 .battlefield-grid small{display:block;color:#f3cf81}
 .battlefield-image{display:block;position:relative}
 .battlefield-image svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.battlefield-preview{width:100vw;height:100dvh;max-width:none;max-height:none;padding:0;border:0;background:#030805}
-.battlefield-preview[open]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
-.battlefield-preview .battlefield-image{width:min(100%,calc((100dvh - 96px)*1.15))}
+html:has(.battlefield-preview[open]),body:has(.battlefield-preview[open]){overflow:hidden;overscroll-behavior:none}
+.battlefield-preview{
+  position:fixed;inset:0;margin:0;box-sizing:border-box;
+  width:100%;height:100vh;height:100dvh;max-width:none;max-height:none;
+  padding:calc(env(safe-area-inset-top,0px) + 10px) env(safe-area-inset-right,0px) calc(env(safe-area-inset-bottom,0px) + 10px) env(safe-area-inset-left,0px);
+  overflow:hidden;border:0;background:#030805;
+}
+.battlefield-preview::backdrop{background:#030805}
+.battlefield-preview[open]{display:grid;grid-template-rows:auto minmax(0,1fr);gap:10px}
+.battlefield-preview button{justify-self:center;min-height:44px}
+.battlefield-preview .battlefield-image{min-width:0;min-height:0}
+.battlefield-preview .official-map-image{height:100%;object-fit:contain;background:transparent}
 @media(min-width:720px){.battlefield-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .battlefield-tile .battlefield-image{width:100%}
 .battlefield-tile #previewMap{position:absolute;top:3px;right:3px;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;background:transparent;color:#9affce;cursor:pointer}

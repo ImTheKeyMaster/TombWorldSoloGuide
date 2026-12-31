@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '11.2.1';
+const APP_VERSION = '11.2.2';
 const CACHE_PREFIX = 'tomb-world-battle-guide-';
 const LEGACY_CACHE_PREFIXES = ['tomb-world-solo-guide-'];
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
@@ -139,7 +139,11 @@ async function archivedCacheMatch(request) {
 }
 async function cleanSupersededCaches() {
   const names=await caches.keys();
-  await Promise.all(names.filter(name=>isTombWorldCache(name)&&name!==CACHE_NAME).map(name=>caches.delete(name)));
+  // A waiting worker may already have downloaded the next release.
+  const older=name=>isTombWorldCache(name)&&name!==CACHE_NAME&&
+    (!name.startsWith(CACHE_PREFIX)||!/^\d+\.\d+\.\d+$/.test(name.slice(CACHE_PREFIX.length))||
+      name.slice(CACHE_PREFIX.length).localeCompare(APP_VERSION,'en',{numeric:true})<0);
+  await Promise.all(names.filter(older).map(name=>caches.delete(name)));
 }
 
 async function cacheJson(cache,path) {
@@ -264,20 +268,37 @@ async function ensureOfflinePackage() {
   await prepareOfflinePackage();
 }
 
+async function installCore(cache){
+  await cache.addAll(CORE_PRECACHE_ASSETS);
+  // Both unversioned launch URLs can still be fresh in the HTTP cache.
+  const matchesRelease=async response=>response?.ok&&
+    (await response.text()).includes('src="app.js?v='+APP_VERSION+'"');
+  const shell=await cache.match(APP_SHELL);
+  if(!shell?.headers.get('content-type')?.includes('text/html'))return;
+  if(await matchesRelease(shell)&&await matchesRelease(await cache.match('./')))return;
+  const fresh=await fetch(APP_SHELL+'?release='+APP_VERSION,{cache:'no-store'});
+  if(!await matchesRelease(fresh.clone()))throw new Error('Release page is not yet available.');
+  await cache.put(APP_SHELL,fresh.clone());
+  await cache.put('./',fresh);
+}
+
 self.addEventListener('install',event=>{
-  // A single failed large image must never prevent the offline app shell installing.
-  event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(CORE_PRECACHE_ASSETS)));
+  event.waitUntil(caches.open(CACHE_NAME).then(installCore));
 });
 
 self.addEventListener('activate',event=>{
-  // Keep previous caches as fallbacks until an offline package can be rebuilt.
-  // Deleting them here can strand an iPhone with a blank screen after an update.
-  event.waitUntil(self.clients.claim());
+  // Keep previous caches as fallbacks. Older workers sometimes removed the
+  // new cache while the update was waiting for approval.
+  event.waitUntil((async()=>{
+    const cache=await caches.open(CACHE_NAME);
+    if(!await cache.match(APP_SHELL))await installCore(cache);
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('message',event=>{
   if(event.data?.type==='SKIP_WAITING'){
-    self.skipWaiting();
+    event.waitUntil(self.skipWaiting());
     return;
   }
   if(event.data?.type!=='ENSURE_OFFLINE_PACKAGE')return;

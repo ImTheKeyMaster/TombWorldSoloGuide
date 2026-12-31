@@ -151,5 +151,57 @@ def test_saved_game_reopens_and_remains_playable_offline():
         server.server_close()
 
 
+def test_update_recovers_stale_html_and_missing_waiting_cache():
+    """Serve an older start page until the worker explicitly requests its release."""
+    version = re.search(r"const APP_VERSION = '([^']+)'", (ROOT/'app.js').read_text()).group(1)
+    newer = version.rsplit('.', 1)[0] + '.' + str(int(version.split('.')[-1])+1)
+
+    class UpgradeHandler(OfflineFixtureHandler):
+        def do_GET(self):
+            url = urlsplit(self.path)
+            name = url.path.lstrip('/') or 'index.html'
+            if self.server.upgrade and (name in ('service-worker.js', 'app.js') or
+                                       (name == 'index.html' and 'release=' in url.query)):
+                data = (ROOT/name).read_bytes().replace(version.encode(), newer.encode())
+                self.send_response(200)
+                self.send_header('Content-Type', self.guess_type(name))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            super().do_GET()
+
+    with OfflineFixtureServer(('127.0.0.1', 0), partial(UpgradeHandler, directory=str(ROOT))) as server:
+        server.upgrade = False
+        server.reject_portrait = False
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                context = browser.new_context(viewport={'width':390, 'height':665}, is_mobile=True)
+                page = context.new_page()
+                page.goto(f'http://127.0.0.1:{server.server_port}/')
+                page.wait_for_function('!!navigator.serviceWorker.controller')
+                for selector in ('#newGameBtn','[data-game-mode=solo]','[data-mission=destroy-sarcophagus]','#gameMenuBtn'):
+                    page.click(selector)
+                server.upgrade = True
+                page.click('#checkForUpdates')
+                page.wait_for_function("document.querySelector('#checkForUpdates').textContent==='Update App'")
+                assert page.evaluate('key=>caches.delete(key)', 'tomb-world-battle-guide-'+newer)
+                with page.expect_navigation():
+                    page.click('#checkForUpdates')
+                for offline in (False, True):
+                    if offline:
+                        context.set_offline(True)
+                        page.reload(wait_until='domcontentloaded')
+                    page.wait_for_function("v=>document.querySelector('.version')?.textContent.toLowerCase()==='v'+v", arg=newer)
+                    assert saved_battle(page)['missionId']=='destroy-sarcophagus'
+                browser.close()
+        finally:
+            server.shutdown()
+
+
 if __name__ == "__main__":
+    test_update_recovers_stale_html_and_missing_waiting_cache()
     test_saved_game_reopens_and_remains_playable_offline()
