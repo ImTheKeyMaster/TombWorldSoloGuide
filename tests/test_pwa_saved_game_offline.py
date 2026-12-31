@@ -185,12 +185,16 @@ def test_update_recovers_stale_html_and_missing_waiting_cache():
                 page.wait_for_function('!!navigator.serviceWorker.controller')
                 for selector in ('#newGameBtn','[data-game-mode=solo]','[data-mission=destroy-sarcophagus]','#gameMenuBtn'):
                     page.click(selector)
+                assert page.locator('#checkForUpdates').count()==0
+                page.click('#menuAbout')
+                assert page.locator('#aboutUpdate').is_hidden()
+                page.click('#aboutBack')
                 server.upgrade = True
-                page.click('#checkForUpdates')
-                page.wait_for_function("document.querySelector('#checkForUpdates').textContent==='Update App'")
+                page.click('#menuAbout')
+                page.wait_for_selector('#aboutUpdate',state='visible')
                 assert page.evaluate('key=>caches.delete(key)', 'tomb-world-battle-guide-'+newer)
                 with page.expect_navigation():
-                    page.click('#checkForUpdates')
+                    page.click('#aboutUpdate')
                 for offline in (False, True):
                     if offline:
                         context.set_offline(True)

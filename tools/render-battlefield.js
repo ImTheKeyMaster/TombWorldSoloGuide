@@ -96,7 +96,7 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
       ctx.font='14px Arial';ctx.textAlign='center';ctx.fillStyle='#23ffbf';
       const opening=group.find(d=>Math.hypot(d.x-x,d.y-y)<80);
       const shift=units[i]===2&&opening?Math.sign(vertical?y-opening.y:x-opening.x)*54:0;
-      ctx.fillText((part[0]==='A'?'Alpha ':'Beta ')+part[1],vertical?x+side*42:x+shift,vertical?y+5+shift:y+5-side*19);
+      ctx.fillText((part[0]==='A'?'Alpha ':'Beta ')+part[1],vertical?x+side*42:x+shift,vertical?y+5+shift+(number==='13'&&x===602&&part==='B3'?27:0):y+5-side*19);
       if(units[i]===2&&part!=='A2')joint(cursor+1);
       cursor+=units[i];joint(cursor);
     }
@@ -125,7 +125,7 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
     if(kind==='teleport'){
       masked(padMask,467,[493,626][pad++],86,85,x-43,y-42);
     }else if(r===51){
-      const upright=number>6&&number<11;
+      const upright=number>6&&number<11||number==='13';
       ctx.save();ctx.translate(x,y);
       if(upright)ctx.rotate(Math.PI/2);
       masked(coffin,597,427,124,79,-62,-39);
@@ -142,6 +142,21 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
       }
       masked(diamond,sx-39,sy-31,78,64,x-39,y-31);
     }
+  }
+  if(number==='13'){
+    const {x,y}=layout.objectives[0];
+    ctx.fillStyle='rgba(72,182,148,.12)';ctx.fillRect(750,343,248,244);
+    ctx.strokeStyle='#ffae57';ctx.lineWidth=3;ctx.setLineDash([9,7]);
+    ctx.beginPath();ctx.moveTo(134,263);ctx.lineTo(401,263);ctx.lineTo(401,533);
+    ctx.lineTo(x,533);ctx.lineTo(x,y);ctx.stroke();ctx.setLineDash([]);
+    ctx.textAlign='center';ctx.font='bold 27px Arial';
+    for(const [a,b,label] of [[134,263,'A'],[x,y,'1']]){
+      ctx.fillStyle='#171510';ctx.beginPath();ctx.arc(a,b,25,0,Math.PI*2);ctx.fill();ctx.stroke();
+      ctx.fillStyle='#ffd194';ctx.fillText(label,a,b+9);
+    }
+    ctx.font='bold 21px Arial';ctx.fillText('VAULT',x,411);
+    ctx.strokeStyle='#c6dedc';ctx.lineWidth=1.5;ctx.setLineDash([5,8]);
+    ctx.beginPath();ctx.moveTo(535,60);ctx.lineTo(535,870);ctx.stroke();
   }
   return canvas;
 }

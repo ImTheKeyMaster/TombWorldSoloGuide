@@ -1349,7 +1349,7 @@ function mapCore(){
       walls.push([...point(0),...point(cursor)]);
       panels[key].push(parts.map(p=>p.replace(/[<>]/,'')));
     }
-    const terrain=[3,2,1,4,0,5,6].map(i=>[...gridPoint(pieces[i]),...(i>=5?[40,'teleport']:[i===0?51:27])]);
+    const terrain=[3,2,1,4,0,5,6].filter(i=>pieces[i]).map(i=>[...gridPoint(pieces[i]),...(i>=5?[40,'teleport']:[i===0?51:27])]);
     layouts[key]={walls,doors,terrain};
     sites[+key]=objectives.map(gridPoint);
     // Flood half-grid cells with all thresholds closed. Start at C1 so
@@ -1389,6 +1389,11 @@ function mapCore(){
     [[2,2.0625],[4,4],[5,1],[1,4],[4.1875,3],[.5,3.5],[5.5,2.5]],[[1.45,2],[3.8125,3],[6,4]]);
   approved('12',['h 0 1 -B3 A2 A1> -A4>','v 1.5 2 -B4','v 3 1 -A1< B2 B3','h 3 3 -B2 -B4 -B1','v 5 3 -A3<','h 0 4 -A4> -B1','h 3 5 A2 A3>'],
     [[6.75,4],[.1875,2.75],[6,2],[4,2],[4.3125,4],[2,2.5],[5.5,4.5]],[[.7,3],[5,2],[3.925,4]]);
+  // Betrayal has a fixed path and vault. Keep it out of the random pool.
+  const battlefields=Object.freeze(Object.keys(layouts).sort());
+  approved('13',['v 1 0 -A3>','h 1 2 B1 -A4<','v 2 2 -A1>','h 1 4 B4 B4 -B2',
+    'v 1 4 -B3 -B1','v 4 0 A4> B2 B3 A3>','h 5 2 A2','v 5 2 A1>','h 5 4 -A2'],
+    [[5.9,5.5],[5.2,.79],[2.78,4.93],[2.8,1.06],[3,3]],[[5.9,3]]);
   const searchSites=number=>sites[Number(number)];
   function accessFeatures(number){
     const counts={breach:0,hatchway:0};
@@ -1397,9 +1402,10 @@ function mapCore(){
       return {id:type+'-'+index,label:(type==='breach'?'Breach point ':'Hatchway ')+index};
     });
   }
-  const leftDrop=number=>[1,2,6,7,8,9].includes(Number(number));
+  const leftDrop=number=>[1,2,6,7,8,9,13].includes(Number(number));
   function missionObjectives(number,scenario,l){
     const left=leftDrop(number);
+    if(Number(number)===13)return searchSites(13).map(([x,y])=>[x,y,'Vault']);
     switch(Number(scenario)){
       case 1:return [left?[1035,465,'Escape']:[540,45,'Escape']];
       case 3:return searchSites(number).map(([x,y])=>[x,y,'Search site']);
@@ -1755,7 +1761,7 @@ function mapCore(){
     }
     return selected;
   }
-  return {panels:key=>panels[key],leftDrop,battlefields:Object.freeze(Object.keys(layouts).sort()),accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  return {imagePoint,panels:key=>panels[key],leftDrop,battlefields,accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -2015,6 +2021,7 @@ function trackingUI(){
     if(!host||!config||document.documentElement.dataset.camera!=='on')return;
     if(config.models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
     if(!session||session.token!==config.token){session={token:config.token,board:null,positions:{},walls:[],objectives:[],mapped:false,frame:null,turn:null,activated:new Set(),ready:new Set(),mapRotation:0,mapFit:null,mapEdits:{},openDoors:[...(config.openDoors||[])],capture:null,expectedDoorChanges:[]};}
+    if(config.missionNumber==='13')session.openDoors=[...config.openDoors];
     preview=null;
     const s=session,models=config.models.map(m=>({...m}));
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
@@ -2785,7 +2792,16 @@ function trackingUI(){
       const snapshot=core.rangeSnapshot(board,positions,models);
       const control=config.controlCheck?core.enemyControlRange({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped,actorKey:config.controlCheck}):null;
       const targeting=config.targeting&&frame&&board?{frame,board:{...board},positions:{...positions},models:[...models],walls:[...walls],mapped}:null;
-      config.complete(snapshot,control,targeting);
+      if(config.missionNumber==='13'&&mapLayout){
+        // Measure territory in the same rotated and adjusted frame as the walls.
+        const projected=Object.fromEntries(Object.entries(positions).map(([k,p])=>[k,maps.imagePoint(mapLayout,board,p)]));
+        const blocked=[];
+        for(const from of models)for(const to of models){
+          if(from!==to&&core.targetingAssessment({board,positions,models,walls,mapped},from.key,to.key,Infinity).status!=='eligible')
+            blocked.push(from.key+'|'+to.key);
+        }
+        config.complete(snapshot,control,targeting,projected,blocked);
+      }else config.complete(snapshot,control,targeting);
     }
     function assess(){
       if(!live()||!board||models.some(m=>!positions[m.key]))return;

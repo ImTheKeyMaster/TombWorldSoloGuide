@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.3.3';
+  const APP_VERSION = '11.4.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -414,8 +414,8 @@ document.addEventListener('touchend',function(e){
       waitingWorker=worker;
       updateNotice.hidden=false;
       updateAppBtn.disabled=false;
-      const button=$('#checkForUpdates');
-      if(button)button.textContent='Update App';
+      const button=$('#aboutUpdate');
+      if(button)button.hidden=false;
     };
     const watchInstallation=()=>{
       if(registration.waiting)showUpdate(registration.waiting);
@@ -424,7 +424,7 @@ document.addEventListener('touchend',function(e){
       observed=worker;
       worker.addEventListener('statechange',()=>{
         if(worker.state==='installed'&&navigator.serviceWorker.controller)showUpdate(worker);
-        if(worker.state==='redundant'&&worker===observed&&$('#checkForUpdates')){
+        if(worker.state==='redundant'&&worker===observed&&$('#aboutUpdate')){
           showToast('Update download failed. Check your connection and try again.');
         }
       });
@@ -458,34 +458,18 @@ document.addEventListener('touchend',function(e){
         setTimeout(()=>readyRegistration.active?.postMessage({type:'ENSURE_OFFLINE_PACKAGE'}),12000);
       });
     };
-    const check=async manual=>{
-      if(!navigator.onLine){
-        if(manual)showToast('Connect to the internet to check for updates.');
-        return;
-      }
-      if(!manual&&Date.now()-lastCheck<30000)return;
+    const check=async force=>{
+      if(!navigator.onLine||(!force&&Date.now()-lastCheck<30000))return;
       lastCheck=Date.now();
       try{
         if(!registration)await connect();
         if(!registration.installing)await registration.update();
         watchInstallation();
-        if(manual&&updateNotice.hidden)showToast(registration.installing?
-          'Downloading the update. You’ll be notified when it’s ready.':
-          'No new update found. Installed version '+APP_VERSION+'.');
       }catch{
-        if(manual)showToast('Could not check for updates. Please try again.');
+        if(force&&$('#aboutUpdate'))showToast('Unable to reach the update service.');
       }
     };
-    checkForUpdates=async button=>{
-      if(!updateNotice.hidden){closeModal();applyUpdate();return;}
-      button.disabled=true;
-      button.textContent='Checking…';
-      try{await check(true);}
-      finally{
-        button.disabled=false;
-        button.textContent=updateNotice.hidden?'Check for Updates':'Update App';
-      }
-    };
+    checkForUpdates=()=>check(true);
     window.addEventListener('online',()=>{lastCheck=0;void check(false);});
     window.addEventListener('pageshow',event=>{if(event.persisted)void check(false);});
     document.addEventListener('visibilitychange',()=>{
@@ -1083,7 +1067,7 @@ document.addEventListener('touchend',function(e){
     return [...new Set(value.filter(id=>typeof id==='string'&&id&&(allowed?.has(id)??true)))];
   };
 
-  function missionDefinition(missionId=state?.missionId){return missions.find(item=>item.id===missionId)||null;}
+  function missionDefinition(missionId=state?.missionId){return missionId==='betrayal'?Betrayal.mission:missions.find(item=>item.id===missionId)||null;}
   function missionEngine(m=mission(),map=state?.battlefieldNumber){
     const engine=m?.missionEngine;
     if(engine?.type==='sabotage'&&map){
@@ -1880,7 +1864,7 @@ document.addEventListener('touchend',function(e){
         : null
     };
   }
-  function mission(){ return missions.find(m => m.id === state.missionId) || missions[0]; }
+  function mission(){ return missionDefinition()||missions[0]; }
   function missionSetup(m=mission()){return m?.startingNpos?.formula||'0';}
   function missionTracker(m=mission()){return m?.tracker?.label||'Mission progress';}
   function missionTrackerMax(m=mission()){return Number(m?.tracker?.max||0);}
@@ -2508,7 +2492,7 @@ document.addEventListener('touchend',function(e){
     return `<div class="operative-status-row${eliminated?' eliminated':''}${active?' active':''}${wounded?' wounded':''}"><strong>${escapeHtml(name)}</strong>${statusWoundsHtml(current,maximum)}<span class="operative-status-type">${escapeHtml(type)}</span><span class="operative-status-value">${status}</span></div>`;
   }
   function renderOperativeStatusPanel(activePlayerId=null){
-    const eligible=state.screen==='game'&&operativeStatusMedia.matches;
+    const eligible=state.screen==='game'&&!isBetrayal()&&operativeStatusMedia.matches;
     const visible=eligible&&showOperativeStatusPreference;
     operativeStatusToggle.hidden=!eligible;
     operativeStatusToggle.setAttribute('aria-pressed',String(visible));
@@ -3344,6 +3328,7 @@ document.addEventListener('touchend',function(e){
   }
 
   const setupStepDefinitions={
+    nemesis:{title:'Deploy for Betrayal',subtitle:'Nemesis Operatives · Solo'},
     battlefield:{title:'Select Battlefield',subtitle:'Choose a layout or roll for a random map.'},
     mission:{title:'Choose Mission',subtitle:'Select the mission the Guide will run.'},
     killzone:{title:'Build the Killzone',subtitle:'Follow the board checklist before deploying models.'},
@@ -3356,7 +3341,8 @@ document.addEventListener('touchend',function(e){
   function activeSetupSteps(){
     const steps=['mission','killzone'];
     if(hasMultiplePlayerTeams())steps.push('team');
-    steps.push('playerRoster','options','deploy','ready');
+    if(isBetrayal())steps.push('playerRoster','nemesis');
+    else steps.push('playerRoster','options','deploy','ready');
     return steps;
   }
   function currentSetupStepId(){
@@ -3460,7 +3446,10 @@ document.addEventListener('touchend',function(e){
   }
   function setupContent(stepId){
     if(stepId==='battlefield')return battlefieldPicker();
-    if(stepId==='mission') return `<h3>Which mission are you playing?</h3><p>You can review the objective before committing.</p><div class="mission-list">${missions.map(m=>`<button class="mission-choice ${state.missionId===m.id?'selected':''}" data-mission="${m.id}" aria-pressed="${state.missionId===m.id}"><div class="team-select-card-head"><div><small>${m.number}</small><strong>${m.name}</strong></div>${state.missionId===m.id?'<span>✓</span>':''}</div><span>${escapeHtml(presentSideTerminology(m.brief))}</span></button>`).join('')}</div><div class="wizard-actions"><button class="btn ghost" id="setupHome">Back</button><button class="btn primary" id="setupNext" ${state.missionId?'':'disabled'}>Next</button></div>`;
+    const nemesisEnabled=experimentalFeaturesEnabled()&&state.gameMode==='solo';
+    if(isBetrayal()&&stepId==='killzone')return vaultBoard();
+    if(isBetrayal()&&stepId==='nemesis')return vaultDeployment();
+    if(stepId==='mission') return `<h3>Which mission are you playing?</h3><p>You can review the objective before committing.</p>${nemesisEnabled?'<h4>Joint Ops</h4>':''}<div class="mission-list">${missions.map(m=>`<button class="mission-choice ${state.missionId===m.id?'selected':''}" data-mission="${m.id}" aria-pressed="${state.missionId===m.id}"><div class="team-select-card-head"><div><small>${m.number}</small><strong>${m.name}</strong></div>${state.missionId===m.id?'<span>✓</span>':''}</div><span>${escapeHtml(presentSideTerminology(m.brief))}</span></button>`).join('')}</div>${nemesisEnabled?nemesisChoice():''}<div class="wizard-actions"><button class="btn ghost" id="setupHome">Back</button><button class="btn primary" id="setupNext" ${state.missionId?'':'disabled'}>Next</button></div>`;
     if(stepId==='killzone'){
       const m=mission();
       const checks=missionSetupChecks('killzone');
@@ -3588,6 +3577,11 @@ document.addEventListener('touchend',function(e){
     if(currentSetupStepId()!==stepId)return;
     if(stepId==='team'&&!canBuildPlayerRoster()){showToast('Wait for the selected Kill Team to finish loading.');return;}
     setupNavigationInProgress=true;
+    if(stepId==='nemesis'){
+      setupNavigationInProgress=false;
+      startBetrayal();
+      return;
+    }
     if(stepId==='mission'&&!canChooseBattlefield()&&state.battlefieldNumber){
       chooseBattlefield(mission().number);
       state.battlefieldNumber=null;
@@ -3603,11 +3597,14 @@ document.addEventListener('touchend',function(e){
     if(stepId==='playerRoster')assignPlayerDisplayNumbers();
     if(stepId==='killzone')clearPendingBoardSetupMissionIntro();
     const steps=activeSetupSteps();state.setupStep=Math.min(steps.length-1,state.setupStep+1);save();render();
-    if(stepId==='mission'||stepId==='battlefield')enterBoardSetup();
+    if(!isBetrayal()&&(stepId==='mission'||stepId==='battlefield'))enterBoardSetup();
     setupNavigationInProgress=false;
   }
 
   function bindSetup(stepId){
+    if(stepId==='nemesis'){
+      $('#deployCheck').onchange=e=>$('#setupNext').disabled=!e.target.checked;
+    }
     if(stepId==='battlefield'){
       const buttons=$$('[data-battlefield]');
       const selectMap=button=>{
@@ -3647,6 +3644,7 @@ document.addEventListener('touchend',function(e){
         state.reconTerrain=null;
       }
       state.missionId=missionId;
+      state.betrayal=null;
       state.missionState=freshMissionState(mission());
       state.missionRuntime=null;
       state.tracker=0;
@@ -3669,7 +3667,7 @@ document.addEventListener('touchend',function(e){
         if(state.missionId===missionId)save();
       }),0);
     });
-    $('#setupHome')?.addEventListener('click',()=>{state.gameMode=null;save();render();});
+    $('#setupHome')?.addEventListener('click',()=>{if(isBetrayal())state.missionId=null;state.gameMode=null;save();render();});
     $('#setupBack')?.addEventListener('click',()=>{
       state.choosingBattlefield=stepId==='killzone'&&canChooseBattlefield();
       if(stepId==='killzone'){clearPendingBoardSetupMissionIntro();TombWorldNarration.stop();}state.setupStep=Math.max(0,state.setupStep-1);save();render();});
@@ -3761,6 +3759,7 @@ document.addEventListener('touchend',function(e){
   }
 
   function renderGame(){
+    if(isBetrayal()&&state.betrayal){renderBetrayal();return;}
     if(state.gameEnd){
       const victory=state.gameEnd==='victory';
       const resultLabel=victory?'Victory':'Defeat';
@@ -11893,7 +11892,272 @@ function showPlayerActivation(){
 
   function battlefieldLabel(number){return Number(number)>6?'2025 Map 0'+(Number(number)-6):'Map '+number;}
   function battlefieldNumber(){return state.battlefieldNumber||mission()?.number;}
-  function canChooseBattlefield(){return experimentalFeaturesEnabled()&&['solo','pvp'].includes(state.gameMode);}
+  function isBetrayal(){return state.gameMode==='solo'&&state.missionId==='betrayal';}
+  function nemesisChoice(){
+    const chosen=isBetrayal();
+    return `<h4>Nemesis Operatives</h4><div class="mission-list">
+      <button class="mission-choice ${chosen?'selected':''}" data-mission="betrayal" aria-pressed="${chosen}">
+        <div class="team-select-card-head"><div><small>01 · The Archivist</small><strong>Betrayal</strong></div>${chosen?'✓':''}</div>
+        <span>${Betrayal.mission.brief}</span></button></div>`;
+  }
+  function vaultMap(){
+    return `<img class="official-map-image" src="Assets/Maps/mission-13.png?v=${APP_VERSION}" width="1070" height="930" alt="Betrayal. Follow the orange path from A to the vault on the right.">`;
+  }
+  function vaultBoard(){
+    return `<h3>Betrayal · The Archivist</h3><p>${Betrayal.mission.objective}</p>${vaultMap()}
+      <p>Build the walls as shown with all access points closed. No teleport pads. Place the artefact at 1 in the vault. The dashed white line divides the territories.</p>
+      <p>The Archivist starts at A and follows the orange path. Starting in turn 2 it may turn on both forces. Betrayal is certain by turn 5 if it survives.</p>
+      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Board Ready</button></div>`;
+  }
+  function vaultDeployment(){
+    return `${vaultMap()}<ol>
+      <li>Choose up to four equipment options and place terrain equipment. Start with 2 CP.</li>
+      <li>Deploy 7 concealed Warriors in the right territory outside the vault. Keep 3 in reserve. One of 15 points carries over.</li>
+      <li>Place your team in the blue strip on Conceal and the allied Archivist at A on a 50 mm base.</li></ol>
+      <label>Warrior weapon <select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
+      <label class="check-row"><input type="checkbox" id="setupCameraEnabled" ${cameraEnabled?'checked':''}>Use Battlefield Camera</label>
+      <label class="check-row"><input type="checkbox" id="deployCheck">All operatives deployed</label>
+      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" disabled>Begin Battle</button></div>`;
+  }
+  function startBetrayal(){
+    const team=state.playerRoster.map(id=>({...playerDefinition(id),name:playerName(id)}));
+    state.betrayal=Betrayal.create(team,$('#gauss').value==='reaper');
+    Object.assign(state,{screen:'game',tab:'play',phase:'between',turningPoint:1,gameEnd:null,completed:false});
+    window.TombWorldReconTracking?.resetSession();
+    save();render();
+    if(reconTrackingEnabled())scanVault();
+  }
+  function scanVault(movingKey=null){
+    if(!reconTrackingEnabled())return;
+    const B=Betrayal,g=state.betrayal,token=state;
+    const models=B.alive(g).map(u=>({...u,key:u.id,side:B.side(g,u)==='player'?'player':'npo',wounds:u.hp,ready:!u.spent}));
+    showModal('Battlefield Recon','<div id="reconTrackingHost"></div>');
+    const host=$('#reconTrackingHost');
+    const valid=()=>state===token&&g===state.betrayal&&modal.open&&host.isConnected;
+    window.TombWorldReconTracking.open(host,{token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
+      missionNumber:'13',scenarioNumber:'13',setup:false,measure:true,identifyAll:!movingKey,movingKey,
+      activated:[],ready:models.filter(m=>m.ready).map(m=>m.key),changedKeys:movingKey?[movingKey]:[],
+      openDoors:g.open,valid,manual:()=>closeModal(),terrainChanged:ids=>{if(valid()){g.open=[...ids];save();}},
+      complete:(snapshot,control,targeting,projected,blocked=[])=>{
+        if(!valid())return;
+        g.positions=snapshot||{};g.projected=projected||{};g.blocked=blocked;
+        B.log(g,'Recon confirmed '+Object.keys(g.positions).length+' positions.');
+        closeModal();save();render();
+      }});
+  }
+  function renderBetrayal(){
+    const B=Betrayal,g=state.betrayal,a=B.boss(g),actor=B.unit(g,g.active);
+    const esc=escapeHtml,carrier=B.unit(g,g.carrier);
+    const button=(id,label,secondary=false)=>`<button type="button" class="btn ${secondary?'secondary':'primary'}" id="${id}">${label}</button>`;
+    const check=(id,label,on=false)=>`<label class="check-row"><input type="checkbox" id="${id}" ${on?'checked':''}>${label}</label>`;
+    const name=u=>esc(u.name);
+    const options=units=>units.map(u=>{
+      const d=actor?B.distance(g,actor,u):Infinity;
+      return `<option value="${esc(u.id)}">${name(u)} · ${u.hp}W${Number.isFinite(d)?' · '+d.toFixed(1)+'″':''}</option>`;
+    }).join('');
+    const picks=units=>units.map(u=>`<button class="btn secondary" data-vault-unit="${esc(u.id)}">${name(u)} · ${u.hp}W</button>`).join('');
+    const behind=a.hp&&g.projected.A&&B.fighters(g).filter(u=>g.projected[u.id]?.x<g.projected.A.x).length>=2;
+    const held=carrier?name(carrier):g.dropped?'Dropped on board':'In vault';
+    const movement=g.hostile?9:12;
+    const actions=[];
+    function activeControls(){
+      const allied=B.side(g,actor)==='player',boss=actor===a;
+      const targets=B.enemies(g,actor);
+      const remaining=boss?Math.max(0,movement-g.bossMoves):Infinity;
+      const add=(label,cost=1,limit=0)=>{
+        if(cost<=g.ap&&!g.used.includes(label))actions.push({label,cost,limit});
+      };
+      if(targets.length){add('Fight');if(!g.used.includes('Charge'))add('Shoot');}
+      const used=(...moves)=>moves.some(m=>g.used.includes(m));
+      if(remaining>0){
+        if(!used('Charge','Fall Back'))add('Reposition',1,Math.min(actor.move,remaining));
+        if(!used('Charge')&&actor!==carrier)add('Dash',1,Math.min(3,remaining));
+        if(!used('Reposition','Dash','Fall Back','Shoot'))add('Charge',1,Math.min(actor.move+2,remaining));
+        if(!used('Reposition','Charge'))add('Fall Back',2,Math.min(actor.move,remaining));
+      }
+      add('Operate Hatch');
+      if(allied||boss)add('Breach');
+      if(allied&&!carrier&&(g.dropped||g.open.includes(9)))add('Pick Up Marker');
+      if(actor===carrier)add('Drop Marker',0);
+      if(allied&&!boss)add('Other action');
+      return `<h3>${name(actor)} · ${g.ap} AP</h3>
+        <p>${esc(B.advice(g,actor))}</p>
+        ${boss?`<p>${g.bossMoves} / ${movement}″ moved this turn · Activation ${g.activations} of 2</p>`:''}
+        ${boss&&g.hostile?'<details><summary>Hostile priorities</summary><p>Fight, shoot nearest player, charge nearest operative below 10 wounds, reposition toward nearest player, shoot nearest Warrior, then dash toward nearest player. Prioritize the artefact when moving. Engage for attacks, otherwise Conceal.</p></details>':''}
+        <p>Confirm legal actions, cover and paths on the table.</p>
+        <div class="vault-buttons">${actions.map((v,i)=>`<button class="btn secondary" data-vault-action="${i}">${v.label} · ${v.cost}</button>`).join('')}</div>
+        ${button('vaultEnd','End Activation',true)}`;
+    }
+    function controls(){
+      switch(g.phase){
+        case 'player':return '<h3>Choose a friendly operative</h3>'+picks(B.available(g));
+        case 'draw':return '<h3>NPO activation</h3>'+button('drawCard','Draw Activation Card');
+        case 'warrior':return '<h3>Activate a Warrior</h3><p>Choose the ready Warrior posing the greatest threat.</p>'+picks(B.warriors(g));
+        case 'active':return activeControls();
+        case 'round':return `<h3>Ready for turn ${g.turn+1}</h3>
+          ${!g.hostile&&a.hp&&g.turn<4?check('behind','Two or more of your operatives are closer to your edge than the Archivist',behind)+'<p id="betrayalOdds"></p>':''}
+          ${!g.hostile&&a.hp&&g.turn===4?'<p>The Archivist will betray you this turn.</p>':''}
+          ${button('nextTurn','Begin Turn '+(g.turn+1))}`;
+        case 'strategy':return `<h3>Strategy · Turn ${g.turn}</h3>
+          <p>${g.arrivals.length?'Place '+esc(g.arrivals.join(', '))+' in enemy territory outside the vault. Reuse eliminated models.':'No new Warriors to place.'} ${g.pool} points banked.</p>
+          <p>Roll off for initiative. The NPOs take it if they win. Resolve strategy ploys and adjust CP below.</p>
+          ${button('playerFirst','Player First')}${button('enemyFirst','NPOs First',true)}`;
+        case 'score':return `<h3>End of turn 5</h3><p>Artefact · ${held}</p>
+          ${check('homeMarker','Marker in your territory',carrier&&g.projected[carrier.id]?.x<540)}
+          ${g.hostile&&a.hp?check('contested','Archivist contests the marker'):''}${button('scoreVault','Resolve Battle')}`;
+        case 'end':return `<h2>${esc(g.result.toUpperCase())}</h2><p>Artefact · ${held}</p>${button('newVault','New Game')}`;
+      }
+    }
+    const done=g.phase==='end';
+    app.innerHTML=`<section class="wizard-card vault">
+      <p class="eyebrow">NEMESIS OPERATIVES · TURN ${g.turn} / 5</p><h2>Betrayal</h2>
+      <div class="vault-boss ${g.hostile?'hostile':''}"><strong>Archivist · ${!a.hp?'Eliminated':g.hostile?'Hostile':'Allied'}</strong>
+      <span>${a.hp} / 35 W</span><progress value="${a.hp}" max="35"></progress></div>
+      <p>Artefact · ${held} &nbsp; | &nbsp; ${g.cp} CP</p>
+      <div class="vault-event" role="status">${g.history.slice(0,2).map(esc).join('<br>')}</div>
+      <div class="vault-controls">${controls()}</div>
+      ${!done&&reconTrackingEnabled()?button('scanVault','Scan Battlefield',true):''}
+      <details><summary>Vault map &amp; access points</summary>${vaultMap()}
+        <p>Carry the marker home by the end of turn 5. The carrier cannot Dash or teleport. A1 is the vault access point. Treat it as a hatch for the mission or breach it.</p>
+        <p>Open · ${g.open.map(i=>B.access[i]).join(', ')||'None'}</p></details>
+      <details><summary>Operatives &amp; command points</summary>
+        ${B.alive(g).map(u=>`<p>${name(u)} · ${u.hp}/${u.max}W · ${u.move}″ · Save ${u.save}+</p>`).join('')}
+        ${done?'':`<label>Command points <input type="number" id="vaultCP" min="0" max="99" value="${g.cp}"></label>${button('editVault','Adjust Wounds',true)}`}</details>
+      <details><summary>Activation deck · ${g.deck.length} remaining</summary><p>Discarded · ${g.discard.join(', ')||'None'}</p></details>
+      <details><summary>Battle journal</summary>${g.history.map(t=>'<p>'+esc(t)+'</p>').join('')}</details></section>`;
+    const commit=()=>{
+      state.turningPoint=g.turn;
+      if(g.result){state.gameEnd=g.result;state.completed=true;state.phase='end';}
+      save();render();
+    };
+    const bind=(id,fn)=>{const el=$('#'+id);if(el)el.onclick=fn;};
+    for(const el of $$('[data-vault-unit]'))el.onclick=()=>{B.start(g,B.unit(g,el.dataset.vaultUnit));commit();};
+    bind('drawCard',()=>{B.draw(g);commit();});
+    bind('vaultEnd',()=>{B.finish(g);commit();});
+    bind('nextTurn',()=>{B.round(g,!!$('#behind')?.checked);commit();});
+    bind('playerFirst',()=>{B.next(g,true);commit();});
+    bind('enemyFirst',()=>{B.next(g,false);commit();});
+    bind('scoreVault',()=>{B.score(g,$('#homeMarker').checked,$('#contested')?.checked);commit();});
+    bind('newVault',()=>confirmNewGame());
+    bind('scanVault',()=>scanVault());
+    if($('#vaultCP'))$('#vaultCP').onchange=e=>{g.cp=Math.max(0,Math.min(99,Math.floor(Number(e.target.value))));save();};
+    if($('#behind')){
+      const odds=()=>$('#betrayalOdds').textContent='Betrayal chance · '+Math.round(B.modifier(g,$('#behind').checked)*100/6)+'%';
+      $('#behind').onchange=odds;odds();
+    }
+    bind('editVault',()=>{
+      showModal('Adjust Wounds',`<label>Operative<select id="editUnit">${options(B.alive(g))}</select></label>
+        <label>Wounds remaining<input id="editHP" type="number" min="0"></label>${button('editApply','Apply')}`);
+      const current=()=>B.unit(g,$('#editUnit').value);
+      const update=()=>{$('#editHP').value=current().hp;$('#editHP').max=current().max;};
+      $('#editUnit').onchange=update;update();
+      bind('editApply',()=>{
+        const u=current(),hp=$('#editHP');
+        if(!hp.value||!hp.reportValidity())return;
+        B.wound(g,u,u.hp-Number(hp.value));
+        if(!u.hp&&u===actor)B.finish(g);
+        else if(g.phase==='player'||g.phase==='warrior'&&!B.warriors(g).length)B.next(g,true);
+        closeModal();commit();
+      });
+    });
+    for(const el of $$('[data-vault-action]'))el.onclick=()=>{
+      const {label,cost,limit}=actions[el.dataset.vaultAction];
+      const complete=(distance=0)=>{
+        if(modal.open)closeModal();
+        B.spend(g,label,cost,distance);
+        if(distance){delete g.positions[actor.id];delete g.projected[actor.id];}
+        commit();
+        if(distance&&reconTrackingEnabled())scanVault(actor.id);
+      };
+      if(limit){
+        showModal(label,`<p>${name(actor)} · Up to ${limit}″. ${actor===a?(g.hostile?'Prioritize the marker.':'Follow the path toward the vault.'):''}</p>
+          <label>Distance moved (inches)<input type="number" id="vaultDistance" min="0.01" step="any" max="${limit}" value="${limit}"></label>${button('moveVault','Confirm Move')}`);
+        bind('moveVault',()=>{const field=$('#vaultDistance');if(field.value&&field.reportValidity())complete(Number(field.value));});
+      }else if(label==='Operate Hatch'||label==='Breach'){
+        const ids=B.access.map((_,i)=>i).filter(i=>label==='Breach'?B.breaches.includes(i)&&!g.open.includes(i):!B.breaches.includes(i)||i===9&&!g.breached);
+        showModal(label,vaultMap()+ids.map(i=>button('door'+i,(g.open.includes(i)?'Close ':'Open ')+B.access[i],true)).join(''));
+        for(const i of ids)bind('door'+i,()=>{
+          if(i===9&&label==='Breach')g.breached=true;
+          g.blocked=[];
+          g.open=g.open.includes(i)?g.open.filter(v=>v!==i):[...g.open,i];
+          B.log(g,B.access[i]+(g.open.includes(i)?' opened':' closed'));complete();
+        });
+      }else if(label==='Fight'||label==='Shoot'){
+        vaultCombat(actor,label,B.enemies(g,actor),options,button,complete);
+      }else{
+        if(label==='Pick Up Marker'){g.carrier=actor.id;g.dropped=false;}
+        if(label==='Drop Marker'){g.carrier=null;g.dropped=true;}
+        complete();
+      }
+    };
+  }
+  function vaultCombat(actor,label,targets,options,button,complete){
+    const g=state.betrayal,B=Betrayal,shoot=label==='Shoot';
+    const profile=(name,attacks,hit,damage,...rules)=>({name,attacks,hit,damage,rules});
+    function weapons(u,ranged){
+      if(u.id==='A')return [ranged?profile('Atomic disassembler',5,4,'4/2','Range 8″','Devastating 3','Piercing 2'):profile('Eradicator glove',4,4,'5/7','Brutal','Shock','Stun')];
+      if(u.side==='warrior')return [ranged?(g.reaper?profile('Gauss reaper',4,3,'3/4','Range 8″','Piercing 1'):profile('Gauss flayer',4,4,'3/4','Piercing 1')):profile('Combat attachment',3,4,'3/4')];
+      return (playerDefinition(u.id.slice(2))?.weapons||[]).filter(w=>w.type===(ranged?'ranged':'melee'));
+    }
+    const list=weapons(actor,shoot);
+    const description=w=>escapeHtml(w.name+' · '+w.attacks+' dice · '+w.hit+'+ · '+w.damage+' · '+(w.rules||[]).join(', '));
+    const choice=items=>items.map((w,i)=>`<option value="${i}">${description(w)}</option>`).join('');
+    const suggested=actor.id==='A'&&shoot?targets.find(u=>u.side==='player'):targets[0];
+    showModal(label+' · '+escapeHtml(actor.name),`<div class="vault-combat">
+      <label>Legal target<select id="vaultTarget">${options(targets)}</select></label>
+      <label>Weapon<select id="vaultWeapon">${choice(list)}</select></label>
+      <div id="vaultDefence"></div>
+      ${button('vaultRoll','Roll Dice',true)}<div id="vaultDice"></div>
+      <p>${shoot?'Review calculated damage and adjust for other effects.':'Resolve strikes, blocks and weapon effects on the table. Enter final damage.'}</p>
+      <label>Damage to target<input id="dealt" type="number" value="0" min="0" max="99"></label>
+      <label>Damage to attacker<input id="taken" type="number" value="0" min="0" max="99"></label>
+      ${button('applyCombat','Confirm Exchange')}</div>`);
+    if(suggested)$('#vaultTarget').value=suggested.id;
+    const target=()=>B.unit(g,$('#vaultTarget').value);
+    function refresh(){
+      $('#vaultDice').textContent='';$('#dealt').value=$('#taken').value=0;
+      const u=target();
+      $('#vaultDefence').innerHTML=shoot?`<p>Save ${u.save}+ · ${u.id==='A'?'Xenotech Shielding · 4 defence dice even when injured. Ignore Piercing. Reduce normal and critical damage of 4+ by 1 per hit.':'3 defence dice before Piercing.'}</p><label><input type="checkbox" id="vaultCover"> Retain a cover save</label>
+        ${actor.side==='warrior'?'<label><input type="checkbox" id="accurateVault"> Closest valid target · Accurate 1</label>':''}`:
+        `<label>Retaliation<select id="vaultMelee">${choice(weapons(u,false))}</select></label>
+        ${actor.id==='A'?'<label><input type="checkbox" id="vaultStun"> Stun applies</label>':''}`;
+    }
+    $('#vaultTarget').onchange=refresh;$('#vaultWeapon').onchange=refresh;refresh();
+    $('#vaultRoll').onclick=()=>{
+      const u=target(),w=list[Number($('#vaultWeapon').value)];
+      if(!w)return;
+      const roll=n=>Array.from({length:n},()=>B.die()).sort((a,b)=>b-a).join(' · ');
+      if(!shoot){
+        const retaliation=weapons(u,false)[Number($('#vaultMelee').value)];
+        $('#vaultDice').innerHTML=`<p>Attack · ${roll(w.attacks)}</p><p>Retaliation · ${roll(retaliation?.attacks||0)}</p>`;
+        return;
+      }
+      const shot=canonicalAttackProfile(w);
+      if(typeof w.damage==='string')Object.assign(shot,parseWeaponDamage(w.damage));
+      shot.accurate=$('#accurateVault')?.checked?1:weaponRuleValue(shot,'accurate');
+      const attack=rolledAttackDiceForProfile(shot);
+      const count=u.id==='A'?4:effectiveDefenseDiceCount(shot,attack);
+      if(u.id==='A'){
+        for(const key of ['normal','crit'])if(shot[key]>=4)shot[key]--;
+      }
+      const cover=count&&$('#vaultCover').checked?1:0;
+      const defence=retainSuccessfulDice(rolledCombatDice(count-cover,u.save));
+      if(cover)defence.push({kind:'hit',retained:true,automatic:'Cover'});
+      const damage=resolveRetainedCombat(attack,defence,shot).damage+devastatingDamageForAttack(attack,shot);
+      const show=dice=>dice.map(d=>d.automatic||d.value).join(' · ')||'None';
+      $('#vaultDice').innerHTML=`<p>Attack · ${show(attack)}</p><p>Defence · ${show(defence)}</p>`;
+      $('#dealt').value=damage;
+    };
+    $('#applyCombat').onclick=()=>{
+      if(!['dealt','taken'].every(id=>$('#'+id).value&&$('#'+id).reportValidity()))return;
+      const u=target(),dealt=Number($('#dealt').value),taken=Number($('#taken').value);
+      if($('#vaultStun')?.checked)u.stun=true;
+      B.wound(g,u,dealt);B.wound(g,actor,taken);
+      B.log(g,u.name+' took '+dealt+' damage · '+u.hp+'W remaining. '+actor.name+' took '+taken+'.');
+      complete();
+    };
+  }
+  function canChooseBattlefield(){return !isBetrayal()&&experimentalFeaturesEnabled()&&['solo','pvp'].includes(state.gameMode);}
   function battlefieldImage(number){
     const markers=window.TombWorldReconTracking.searchSites(number);
     const showSites=mission().number==='03';
@@ -12546,14 +12810,14 @@ function showPlayerActivation(){
     const content=`${homeSettings?'':'<p>Open a reference screen without changing the guided play sequence, or begin a completely new game.</p>'}
       <div class="game-menu-grid">
         ${homeSettings?'':`<button class="btn primary" data-game-view="play">Return to Guided Play</button>
-        ${inGame?`${deadlyEncountersActive()?'<button class="btn secondary" id="menuDeadlyEncounters">Deadly Encounters</button>':''}
+        ${inGame&&!isBetrayal()?`${deadlyEncountersActive()?'<button class="btn secondary" id="menuDeadlyEncounters">Deadly Encounters</button>':''}
         <button class="btn secondary" data-game-view="mission">Mission & Map</button>
         <button class="btn secondary" data-game-view="roster">${escapeHtml(opponentSingularLabel())} Roster</button>
         <button class="btn secondary" data-game-view="player-roster">${escapeHtml(playerSideLabel())} Roster</button>
         <button class="btn secondary" data-game-view="journal">Battle Journal</button>`:''}
-        ${canOpenHelp()?'<button class="btn secondary" id="menuHelp" type="button">Help</button>':''}
-        <button class="btn secondary" id="menuAbout" type="button">About</button>
+        ${canOpenHelp()&&!isBetrayal()?'<button class="btn secondary" id="menuHelp" type="button">Help</button>':''}
         <button class="btn secondary" id="menuRecoverRecap" type="button">Recover Last Battle Recap</button>`}
+        <button class="btn secondary" id="menuAbout" type="button">About</button>
         <div class="ambient-toggle-row">
           <span id="narrationLabel">Narration</span>
           <button class="ambient-toggle" id="narrationToggle" type="button" role="switch" aria-labelledby="narrationLabel" aria-checked="${TombWorldNarration.isPreferenceEnabled()}">
@@ -12587,7 +12851,6 @@ function showPlayerActivation(){
           </div>
         </div>`:''}
       </div>
-      ${checkForUpdates?`<button class="btn secondary" id="checkForUpdates">${updateNotice.hidden?'Check for Updates':'Update App'}</button>`:''}
       ${homeSettings?'<button class="btn primary big-action" data-close>Done</button>':`<div class="game-menu-session">
         <button class="btn ghost" id="menuExportSave">Export Save</button>
         <button class="btn ghost" id="menuImportSave">Import Save</button>
@@ -12595,14 +12858,14 @@ function showPlayerActivation(){
       </div>`}`;
     if(homeSettings)showModal('Settings',content);
     else showModal('Game Menu',content);
-    $('#checkForUpdates')?.addEventListener('click',event=>checkForUpdates(event.currentTarget));
+    $('#menuAbout').onclick=showAbout;
     $$('[data-game-view]',modal).forEach(button=>button.onclick=()=>{
       if(inGame){state.tab=button.dataset.gameView;save();}
       closeModal();
       render();
     });
-    if(inGame&&deadlyEncountersActive())$('#menuDeadlyEncounters').onclick=showDeadlyEncountersPanel;
-    if(!homeSettings&&canOpenHelp())$('#menuHelp').onclick=openHelpFromGameMenu;
+    if(inGame&&!isBetrayal()&&deadlyEncountersActive())$('#menuDeadlyEncounters').onclick=showDeadlyEncountersPanel;
+    if(!homeSettings&&!isBetrayal()&&canOpenHelp())$('#menuHelp').onclick=openHelpFromGameMenu;
     $('#narrationToggle').onclick=()=>{
       TombWorldNarration.setPreferenceEnabled(!TombWorldNarration.isPreferenceEnabled());
       syncNarrationControls();
@@ -12655,7 +12918,7 @@ function showPlayerActivation(){
       else syncNarrationControls();
     };
     if(!homeSettings){
-      $('#menuAbout').onclick=showAbout;
+
       $('#menuRecoverRecap').onclick=showRecoveredBattleRecap;
       $('#menuExportSave').onclick=exportSave;
       $('#menuImportSave').onclick=()=>importInput.click();
@@ -12666,7 +12929,7 @@ function showPlayerActivation(){
   function showAbout(){
     showModal('About',`<div class="about-intro">
         <p class="about-app-name">Tomb World Battle Guide</p>
-        <p class="screen-version">Version ${APP_VERSION}</p>
+        <div class="about-version"><span class="screen-version">Version ${APP_VERSION}</span><button id="aboutUpdate" class="btn primary compact" ${updateNotice.hidden?'hidden':''}>Update App</button></div>
         <p><strong>Created by J.R. Benning</strong></p>
         <p>Tomb World Battle Guide is a free, unofficial, fan-created companion for managing solo and two-player tabletop play. It is not a replacement for the official rules, publications, miniatures, terrain, cards, or other materials required to play.</p>
       </div>
@@ -12682,6 +12945,8 @@ function showPlayerActivation(){
         <section><h3>Contact</h3><p>Questions, corrections, attribution concerns, or rights-holder requests may be submitted through the project’s GitHub repository.</p><p>The author intends to address good-faith attribution, ownership, or rights-holder concerns promptly.</p><a class="btn secondary external-link" href="https://github.com/ImTheKeyMaster/TombWorldSoloGuide" target="_blank" rel="noopener noreferrer">Open Project Repository <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a></section>
       </div>
       <div class="wizard-actions about-footer"><button class="btn primary" id="aboutBack" type="button">Back</button></div>`);
+    $('#aboutUpdate').onclick=()=>{closeModal();updateAppBtn.click();};
+    void checkForUpdates?.();
     $('#aboutBack').onclick=()=>{
       showGameMenu();
       requestAnimationFrame(()=>$('#menuAbout')?.focus({preventScroll:true}));
@@ -12759,13 +13024,13 @@ function showPlayerActivation(){
       state=normalizeState(candidate);state.screen=report.requiresRegeneration?'setup':'game';await loadObjectiveMission();ensureGameBackgroundSelection();if(!save())throw new Error('Browser storage rejected the migrated save.');
       render();
       if(state.pendingDice)await resumePendingDiceWorkflow();
-      else await resumeCheckpointedGameplayContext();
+      else if(!isBetrayal())await resumeCheckpointedGameplayContext();
       return true;
     }
     catch(error){
       state=previous;await loadObjectiveMission();render();
       if(state.pendingDice)await resumePendingDiceWorkflow();
-      else await resumeCheckpointedGameplayContext();
+      else if(!isBetrayal())await resumeCheckpointedGameplayContext();
       console.warn('[Persistence] Migrated import was not committed.',error);showToast('The imported save could not be committed; the current game is unchanged.');return false;
     }
   }
@@ -12813,6 +13078,7 @@ function showPlayerActivation(){
     }
     if(state.screen==='setup'){
       if(!enabled)state.choosingBattlefield=false;
+      if(!enabled&&isBetrayal()){state.missionId=null;state.setupStep=0;}
       save();render();
     }
     else if(state.screen==='game'&&state.phase==='firefight'&&!modal.open)render();
@@ -12881,7 +13147,7 @@ function showPlayerActivation(){
       state.missionState=normalizeMissionState(state.missionState,missionDefinition(state.missionId),state.tracker);
       render();
       if(state.pendingDice)await resumePendingDiceWorkflow();
-      else await resumeCheckpointedGameplayContext();
+      else if(!isBetrayal())await resumeCheckpointedGameplayContext();
       if(pendingStoredMigration)showRegenerationNotice(pendingStoredMigration,'storage');
       else if(!storedMigrationNoticeShown&&hasMeaningfulMigrationChanges(loadedSave?.report)){
         if(save()){storedMigrationNoticeShown=true;showMigrationNotice(loadedSave.report);}
