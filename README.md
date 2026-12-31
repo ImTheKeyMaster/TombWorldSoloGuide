@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.1
+# Tomb World Battle Guide v11.4.2
+
+## v11.4.2
+
+Betrayal groups the Warrior weapon, camera toggle and deployment confirmation in one panel with space between each control.
 
 ## v11.4.1
 

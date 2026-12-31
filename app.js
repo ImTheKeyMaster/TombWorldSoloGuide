@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.4.1';
+  const APP_VERSION = '11.4.2';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -11914,9 +11914,11 @@ function showPlayerActivation(){
       <li>Choose up to four equipment options and place terrain equipment. Start with 2 CP.</li>
       <li>Deploy 7 concealed Necron Warriors in the right territory outside the vault. Keep 3 in reserve. One of 15 points carries over.</li>
       <li>Place your team in the blue strip on Conceal and the allied Archivist at A on a 50 mm base.</li></ol>
-      <label>Weapon for all Necron Warriors<br><select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
-      <label class="check-row"><input type="checkbox" id="setupCameraEnabled" ${cameraEnabled?'checked':''}>Use Battlefield Camera</label>
-      <label class="check-row"><input type="checkbox" id="deployCheck">All operatives deployed</label>
+      <div class="vault-deployment" role="group" aria-label="Deployment settings">
+        <label class="vault-weapon">Weapon for all Necron Warriors<select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
+        <label class="check-row"><input type="checkbox" id="setupCameraEnabled" ${cameraEnabled?'checked':''}>Use Battlefield Camera</label>
+        <label class="check-row"><input type="checkbox" id="deployCheck">All operatives deployed</label>
+      </div>
       <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" disabled>Begin Battle</button></div>`;
   }
   function startBetrayal(){

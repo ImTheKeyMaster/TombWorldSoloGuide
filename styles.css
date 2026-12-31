@@ -4246,3 +4246,9 @@ html:has(.battlefield-preview[open]),body:has(.battlefield-preview[open]){overfl
 .vault summary{padding:12px 0;cursor:pointer;color:#8df2c3;font-weight:700}
 .vault details{border-top:1px solid #31483d}
 .vault-combat select,.vault-combat input[type=number],.vault input[type=number]{display:block;width:100%;min-width:0;max-width:100%;margin-top:6px}
+
+.vault-deployment{display:grid;gap:16px;margin:20px 0;padding:16px;border:1px solid var(--line);border-radius:14px;background:#091912}
+.vault-deployment .vault-weapon{display:grid;gap:8px}
+.vault-deployment select{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#07140f;color:var(--text)}
+.vault-deployment .check-row{align-items:center;min-height:44px;padding:0;border:0;background:transparent}
+.vault-deployment input{margin:0}
