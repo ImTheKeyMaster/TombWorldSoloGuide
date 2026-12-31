@@ -32,6 +32,21 @@ hook=r"""
     // Strategy fixture avoids dice and narration, exercising retry without advancing game state.
     strategy:()=>{Object.assign(state,{turningPoint:1,phase:'strategy',strategyStage:'summary',strategyData:{viewStep:'actions',reinforcements:[],grade:0},strategyPipeline:{current:'complete',completed:['ready','initiative','event','reinforcement']}});render();},
     state:()=>({phase:state.phase,turn:state.turningPoint,players:state.playerRoster.length,npos:state.roster.length}),
+    pvpCamera:()=>{
+      const initial=window.TombWorldReconTracking.open;
+      const seen=[];
+      window.TombWorldReconTracking.open=(host,config)=>{seen.push([config.missionNumber,config.scenarioNumber,config.guidePlacement]);initial(host,config);};
+      try{
+        state.battlefieldNumber='02';
+        showReconTracking(null,true);
+        const planned=tryAutoRecon();
+        return {seen,planned};
+      }finally{
+        state.battlefieldNumber=null;
+        window.TombWorldReconTracking.open=initial;
+        closeModal();
+      }
+    },
     launch:()=>showReconTracking(null,true),
     setExperimental:setExperimentalFeatures,
     setCamera:setCameraEnabled,
@@ -306,6 +321,11 @@ try:
         page.evaluate("__reconFixture.options('pvp')")
         assert checkbox.count()==0
         assert not page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.setExperimental(true)")
+        assert checkbox.is_checked()
+        assert page.evaluate("__reconFixture.cameraEnabled()")
+        assert page.evaluate("__reconFixture.pvpCamera()")==dict(seen=[['02','01',False]],planned=False)
+        page.evaluate("__reconFixture.setExperimental(false)")
         page.evaluate("__reconFixture.options()")
         assert checkbox.is_checked()
         # Game Menu camera settings during setup also change in place.

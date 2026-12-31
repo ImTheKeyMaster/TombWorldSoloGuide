@@ -1692,7 +1692,7 @@ function mapCore(){
     }
     return selected;
   }
-  return {accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  return {leftDrop,battlefields:Object.freeze(Object.keys(layouts).sort()),accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -3335,7 +3335,7 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {battlefields:maps.battlefields,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

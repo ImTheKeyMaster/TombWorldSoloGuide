@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.2.2
+# Tomb World Battle Guide v11.3.0
+
+## v11.3.0
+
+Experimental PvP supports independent battlefield selection and camera tracking. Both players deploy their models and choose their own actions. The map picker, saved layout and camera share one layout catalog.
 
 ## v11.2.2
 
