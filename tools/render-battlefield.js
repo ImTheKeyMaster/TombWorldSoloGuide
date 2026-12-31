@@ -102,25 +102,45 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
     }
   }
   for(const [x,y] of joints.values())tile(427,312,38,38,x-19,y-19);
-  const details=[[607,79],[756,233],[311,467],[448,737]];
+  // Clip in source-local pixels so the floor, frame shadows and adjacent
+  // grid lines from Map 02 never travel with a terrain piece.
+  const masked=(path,sx,sy,w,h,x,y)=>{
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.clip(path);
+    tile(sx,sy,w,h,0,0);
+    ctx.restore();
+  };
+  const diamond=new Path2D('M39 1 L70 32 L39 63 L8 32 Z');
+  const coffin=new Path2D('M21 2 H103 L121 20 V56 L105 74 H20 L4 58 V19 Z');
+  const padMask=new Path2D();
+  padMask.arc(42,42,42,0,Math.PI*2);
+  const plaque=(left,top,right,bottom)=>new Path2D(
+    `M${left+7} ${top} H${right-7} l7 7 V${bottom-7} l-7 7 H${left+7} l-7 -7 V${top+7} Z`);
+  const c1Label=plaque(5,1,80,26);
+  // Each label has a slightly different horizontal offset in the source.
+  const details=[[607,79,2],[756,233,3],[311,467,3],[448,737,1]];
   let scatter=0,pad=0;
-  for(const t of layout.terrain){
-    const {x,y}=t;
-    if(t.kind==='teleport')tile(467,[493,626][pad++],86,85,x-43,y-42);
-    else if(t.r===51&&number>6){
+  for(const {x,y,kind,r} of layout.terrain){
+    if(kind==='teleport'){
+      masked(padMask,467,[493,626][pad++],86,85,x-43,y-42);
+    }else if(r===51){
+      const upright=number>6&&number<11;
       ctx.save();ctx.translate(x,y);
-      const upright=number<11;
       if(upright)ctx.rotate(Math.PI/2);
-      tile(597,427,124,79,-62,-39);
+      masked(coffin,597,427,124,79,-62,-39);
       ctx.restore();
-      tile(618,504,82,27,Math.min(x-41,937),y+(upright?61:38));
-    }else if(t.r===51)tile(597,427,124,106,x-62,y-39);
-    else{
-      const [sx,sy]=details[scatter++];
+      masked(c1Label,618,504,82,27,Math.min(x-41,937),y+(upright?61:38));
+    }else{
+      const [sx,sy,left]=details[scatter++];
+      const label=plaque(left,57,left+75,83);
       if(y>830){
-        tile(sx-39,sy-31,78,60,x-39,y-31);
-        tile(sx-39,sy+29,78,24,x+29,y-12);
-      }else tile(sx-39,sy-31,78,84,x-39,y-31);
+        // Place the name beside the marker at the bottom rim.
+        masked(label,sx-39,sy-31,78,84,x+29,y-72);
+      }else{
+        masked(label,sx-39,sy-31,78,84,x-39,y-31);
+      }
+      masked(diamond,sx-39,sy-31,78,64,x-39,y-31);
     }
   }
   return canvas;
