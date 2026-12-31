@@ -21,6 +21,11 @@ def test_betrayal():
         for selector in ['#newGameBtn','[data-game-mode=solo]','[data-mission=betrayal]','#setupNext','#setupNext','[data-player-team=deathwatch]','#setupNext','#randomPlayerTeam','#setupNext']:
             page.click(selector)
         assert 'Weapon for all Necron Warriors' in page.locator('#gauss').locator('..').inner_text()
+        rows=page.locator('.vault-deployment > label')
+        assert rows.count()==3
+        bounds=[row.bounding_box() for row in rows.all()]
+        assert all(b['y']-a['y']-a['height']>=12 for a,b in zip(bounds,bounds[1:]))
+        page.select_option('#gauss','reaper')
         page.check('#setupCameraEnabled')
         page.check('#deployCheck')
         page.evaluate("""()=>{
