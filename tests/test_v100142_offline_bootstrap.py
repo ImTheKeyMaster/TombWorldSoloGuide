@@ -112,7 +112,7 @@ def test_static_contract_version_and_no_saved_game_changes():
     assert "cache.addAll(CORE_PRECACHE_ASSETS)" in WORKER
     assert "cache.addAll(PRECACHE_ASSETS)" not in WORKER
     assert "archivedCacheMatch(request)" in WORKER
-    assert "event.waitUntil(self.clients.claim());" in WORKER
+    assert "await self.clients.claim();" in WORKER
     assert "V" + CURRENT_APP_VERSION in HTML
     assert f"styles.css?v={CURRENT_APP_VERSION}" in HTML
     assert f"app.js?v={CURRENT_APP_VERSION}" in HTML

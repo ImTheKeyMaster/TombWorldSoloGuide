@@ -103,7 +103,7 @@ def test_fetch_listener_routes_navigation_and_code_offline_first():
     assert "event.respondWith(networkFirst(request));" not in fetch_handler
     assert "async function fetchWithStartupTimeout(request,timeoutMs=4500)" in SW
     assert "controller.abort()" in SW
-    assert "event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(CORE_PRECACHE_ASSETS)))" in SW
+    assert "event.waitUntil(caches.open(CACHE_NAME).then(installCore))" in SW
     assert "Keep previous caches as fallbacks" in SW
 
 

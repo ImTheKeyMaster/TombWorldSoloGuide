@@ -121,6 +121,17 @@ def test_difficulty():
                 assert page.evaluate('document.documentElement.scrollWidth<=390')
                 assert page.get_by_role('button',name='Expand Map 04').count()==1
                 page.locator('#randomMap').click()
+                page.set_viewport_size({'width':390,'height':665})
+                page.locator('[data-battlefield="06"]').click()
+                page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
+                page.get_by_role('button',name='Expand Map 06').click()
+                preview=page.locator('body > dialog.battlefield-preview[open]')
+                assert preview.bounding_box()==dict(x=0,y=0,width=390,height=665)
+                assert preview.locator('button').bounding_box()['y']>=0
+                assert 'mission-06.png' in preview.locator('img').get_attribute('src')
+                preview.locator('button').click()
+                assert page.locator('[data-battlefield="06"]').get_attribute('aria-pressed')=='true'
+                page.set_viewport_size({'width':390,'height':844})
                 page.locator('[data-battlefield="02"]').click()
                 assert page.locator('#previewMap').count()==1
                 expand=page.get_by_role('button',name='Expand Map 02')
