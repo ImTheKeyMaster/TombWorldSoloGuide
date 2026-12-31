@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.2.0
+# Tomb World Battle Guide v11.2.1
+
+## v11.2.1
+
+Tap the expand icon on the selected battlefield thumbnail to preview the map full screen.
 
 ## v11.2.0
 

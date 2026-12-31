@@ -119,9 +119,18 @@ def test_difficulty():
             if experimental:
                 assert page.locator('[data-battlefield]').count()==6
                 assert page.evaluate('document.documentElement.scrollWidth<=390')
+                assert page.get_by_role('button',name='Expand Map 04').count()==1
                 page.locator('#randomMap').click()
                 page.locator('[data-battlefield="02"]').click()
-                page.locator('#previewMap').click()
+                assert page.locator('#previewMap').count()==1
+                expand=page.get_by_role('button',name='Expand Map 02')
+                icon=expand.bounding_box()
+                thumb=page.locator('[data-battlefield="02"] img').bounding_box()
+                assert icon['width']>=44 and icon['height']>=44
+                assert abs(icon['y']-thumb['y'])<8
+                assert abs(icon['x']+icon['width']-thumb['x']-thumb['width'])<8
+                expand.click()
+                assert 'mission-02.png' in page.locator('.battlefield-preview img').get_attribute('src')
                 assert page.locator('.battlefield-preview').is_visible()
                 page.locator('.battlefield-preview button').click()
                 page.locator('#setupNext').click()
