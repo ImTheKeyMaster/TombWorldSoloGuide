@@ -2,7 +2,7 @@
 'use strict';
 const Betrayal=(()=>{
   const mission={id:'betrayal',number:'13',name:'Betrayal',
-    brief:'Escort the Archivist to the vault, then bring the artefact home before it turns on you.',
+    brief:'Escort the Archivist to the vault, then bring the artifact home before it turns on you.',
     objective:'At the end of turning point 5, have a player operative carrying the marker in your territory.'};
   const die=(sides=6)=>1+Math.floor(Math.random()*sides);
   function deck(){
@@ -122,7 +122,7 @@ const Betrayal=(()=>{
       if(!g.used.includes('Shoot')&&within(shot,8))return 'Shoot '+shot.name+' if visible.';
       const weak=targets.find(t=>t.hp<10);
       if(weak&&!g.used.includes('Charge')&&within(weak,Math.min(8,9-g.bossMoves)+1))return 'Charge '+weak.name+' if reachable.';
-      if(player&&!g.used.includes('Reposition')&&g.bossMoves<9)return 'Reposition toward '+player.name+' in cover, prioritizing the artefact.';
+      if(player&&!g.used.includes('Reposition')&&g.bossMoves<9)return 'Reposition toward '+player.name+' in cover, prioritizing the artifact.';
       const other=clear.find(t=>t.side==='warrior');
       if(!g.used.includes('Shoot')&&within(other,8))return 'Shoot '+other.name+' if visible.';
       return 'Dash toward the nearest player and the marker if possible.';

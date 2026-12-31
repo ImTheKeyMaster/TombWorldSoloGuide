@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.4.0';
+  const APP_VERSION = '11.4.1';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -11905,16 +11905,16 @@ function showPlayerActivation(){
   }
   function vaultBoard(){
     return `<h3>Betrayal · The Archivist</h3><p>${Betrayal.mission.objective}</p>${vaultMap()}
-      <p>Build the walls as shown with all access points closed. No teleport pads. Place the artefact at 1 in the vault. The dashed white line divides the territories.</p>
+      <p>Build the walls as shown with all access points closed. No teleport pads. Place the artifact at 1 in the vault. The dashed white line divides the territories.</p>
       <p>The Archivist starts at A and follows the orange path. Starting in turn 2 it may turn on both forces. Betrayal is certain by turn 5 if it survives.</p>
       <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Board Ready</button></div>`;
   }
   function vaultDeployment(){
     return `${vaultMap()}<ol>
       <li>Choose up to four equipment options and place terrain equipment. Start with 2 CP.</li>
-      <li>Deploy 7 concealed Warriors in the right territory outside the vault. Keep 3 in reserve. One of 15 points carries over.</li>
+      <li>Deploy 7 concealed Necron Warriors in the right territory outside the vault. Keep 3 in reserve. One of 15 points carries over.</li>
       <li>Place your team in the blue strip on Conceal and the allied Archivist at A on a 50 mm base.</li></ol>
-      <label>Warrior weapon <select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
+      <label>Weapon for all Necron Warriors<br><select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
       <label class="check-row"><input type="checkbox" id="setupCameraEnabled" ${cameraEnabled?'checked':''}>Use Battlefield Camera</label>
       <label class="check-row"><input type="checkbox" id="deployCheck">All operatives deployed</label>
       <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" disabled>Begin Battle</button></div>`;
@@ -11983,7 +11983,7 @@ function showPlayerActivation(){
       return `<h3>${name(actor)} · ${g.ap} AP</h3>
         <p>${esc(B.advice(g,actor))}</p>
         ${boss?`<p>${g.bossMoves} / ${movement}″ moved this turn · Activation ${g.activations} of 2</p>`:''}
-        ${boss&&g.hostile?'<details><summary>Hostile priorities</summary><p>Fight, shoot nearest player, charge nearest operative below 10 wounds, reposition toward nearest player, shoot nearest Warrior, then dash toward nearest player. Prioritize the artefact when moving. Engage for attacks, otherwise Conceal.</p></details>':''}
+        ${boss&&g.hostile?'<details><summary>Hostile priorities</summary><p>Fight, shoot nearest player, charge nearest operative below 10 wounds, reposition toward nearest player, shoot nearest Warrior, then dash toward nearest player. Prioritize the artifact when moving. Engage for attacks, otherwise Conceal.</p></details>':''}
         <p>Confirm legal actions, cover and paths on the table.</p>
         <div class="vault-buttons">${actions.map((v,i)=>`<button class="btn secondary" data-vault-action="${i}">${v.label} · ${v.cost}</button>`).join('')}</div>
         ${button('vaultEnd','End Activation',true)}`;
@@ -12002,10 +12002,10 @@ function showPlayerActivation(){
           <p>${g.arrivals.length?'Place '+esc(g.arrivals.join(', '))+' in enemy territory outside the vault. Reuse eliminated models.':'No new Warriors to place.'} ${g.pool} points banked.</p>
           <p>Roll off for initiative. The NPOs take it if they win. Resolve strategy ploys and adjust CP below.</p>
           ${button('playerFirst','Player First')}${button('enemyFirst','NPOs First',true)}`;
-        case 'score':return `<h3>End of turn 5</h3><p>Artefact · ${held}</p>
+        case 'score':return `<h3>End of turn 5</h3><p>Artifact · ${held}</p>
           ${check('homeMarker','Marker in your territory',carrier&&g.projected[carrier.id]?.x<540)}
           ${g.hostile&&a.hp?check('contested','Archivist contests the marker'):''}${button('scoreVault','Resolve Battle')}`;
-        case 'end':return `<h2>${esc(g.result.toUpperCase())}</h2><p>Artefact · ${held}</p>${button('newVault','New Game')}`;
+        case 'end':return `<h2>${esc(g.result.toUpperCase())}</h2><p>Artifact · ${held}</p>${button('newVault','New Game')}`;
       }
     }
     const done=g.phase==='end';
@@ -12013,7 +12013,7 @@ function showPlayerActivation(){
       <p class="eyebrow">NEMESIS OPERATIVES · TURN ${g.turn} / 5</p><h2>Betrayal</h2>
       <div class="vault-boss ${g.hostile?'hostile':''}"><strong>Archivist · ${!a.hp?'Eliminated':g.hostile?'Hostile':'Allied'}</strong>
       <span>${a.hp} / 35 W</span><progress value="${a.hp}" max="35"></progress></div>
-      <p>Artefact · ${held} &nbsp; | &nbsp; ${g.cp} CP</p>
+      <p>Artifact · ${held} &nbsp; | &nbsp; ${g.cp} CP</p>
       <div class="vault-event" role="status">${g.history.slice(0,2).map(esc).join('<br>')}</div>
       <div class="vault-controls">${controls()}</div>
       ${!done&&reconTrackingEnabled()?button('scanVault','Scan Battlefield',true):''}
