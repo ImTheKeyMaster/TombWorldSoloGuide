@@ -9,9 +9,9 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """
 window.difficultyTest = {
-  selectMission:()=>{
+  selectMission:(mode="solo")=>{
     state=initialState();
-    Object.assign(state,{screen:'setup',gameMode:'solo'});
+    Object.assign(state,{screen:'setup',gameMode:mode});
     setGameAudioEnabled(false);
     render();
   },
@@ -111,13 +111,13 @@ def test_difficulty():
         page.evaluate("difficultyTest.options('pvp')")
         page.evaluate('difficultyTest.toggle(true)')
         assert not control.count()
-        for experimental in (False, True):
+        for mode,experimental in [('solo',False),('pvp',False),('solo',True),('pvp',True)]:
             page.evaluate('difficultyTest.toggle',experimental)
-            page.evaluate('difficultyTest.selectMission()')
+            page.evaluate('difficultyTest.selectMission',mode)
             page.locator('[data-mission="destroy-sarcophagus"]').click()
             page.locator('#setupNext').click()
             if experimental:
-                assert page.locator('[data-battlefield]').count()==6
+                assert page.locator('[data-battlefield]').count()==12
                 assert page.evaluate('document.documentElement.scrollWidth<=390')
                 assert page.get_by_role('button',name='Expand Map 04').count()==1
                 page.locator('#randomMap').click()
@@ -144,10 +144,34 @@ def test_difficulty():
                 assert 'mission-02.png' in page.locator('.battlefield-preview img').get_attribute('src')
                 assert page.locator('.battlefield-preview').is_visible()
                 page.locator('.battlefield-preview button').click()
+                page.locator('[data-battlefield="12"]').click()
+                page.get_by_role('button',name='Expand 2025 Map 06').click()
+                assert 'mission-12.png' in preview.locator('img').get_attribute('src')
+                preview.locator('button').click()
                 page.locator('#setupNext').click()
-            number='02' if experimental else '04'
+            number='12' if experimental else '04'
             assert page.evaluate('difficultyTest.resume()')==['04',number,'killzone']
             assert f'mission-{number}.png' in page.locator('.official-map-card img').get_attribute('src')
+        # Feed the existing Map 02 camera coordinates into the diagram renderer.
+        page.add_script_tag(path=str(ROOT/'tools/render-battlefield.js'))
+        result=page.evaluate("""async()=>{
+          const source=new Image();source.src='Assets/Maps/mission-02.png';
+          const maps=mapCore();
+          const canvas=await renderBattlefield(maps,'02',source,[
+            ['-A1'],['A4','B1','-B2'],['B1','B2','-B3','A2'],['-B4','-B3'],
+            ['B4','-A2','-A4'],['-A1'],['-A3','-A3']
+          ]);
+          const ctx=canvas.getContext('2d');
+          const terrain=maps.geometry('02',{x0:45,y0:45,x1:1035,y1:885,width:30,height:22}).terrain;
+          const before=terrain.map(t=>ctx.getImageData(t.x-10,t.y-10,20,20).data);
+          ctx.drawImage(source,0,0);
+          const aligned=terrain.every((t,i)=>{
+            const pixels=ctx.getImageData(t.x-10,t.y-10,20,20).data;
+            return pixels.every((v,j)=>Math.abs(v-before[i][j])<=1);
+          });
+          return [canvas.width,canvas.height,terrain.length,aligned];
+        }""")
+        assert result==[1070,930,7,True],result
         assert not errors,errors
         browser.close()
         server.shutdown()

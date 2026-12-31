@@ -304,6 +304,10 @@ try:
         page.evaluate("__reconFixture.setExperimental(false)")
         assert page.evaluate("__reconFixture.cameraEnabled()")
         page.evaluate("__reconFixture.options('pvp')")
+        page.evaluate("__reconFixture.setExperimental(true)")
+        assert checkbox.count()==0
+        assert not page.evaluate("__reconFixture.cameraEnabled()")
+        page.evaluate("__reconFixture.setExperimental(false)")
         assert checkbox.count()==0
         assert not page.evaluate("__reconFixture.cameraEnabled()")
         page.evaluate("__reconFixture.options()")

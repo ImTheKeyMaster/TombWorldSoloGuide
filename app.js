@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.2.2';
+  const APP_VERSION = '11.3.0';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -1375,8 +1375,8 @@ document.addEventListener('touchend',function(e){
       if(!validation.valid)throw new Error(`Saved NPO roster is invalid: ${validation.errors.join(' ')}`);
     }
     const base=initialState(), merged={...base,...raw};
-    merged.battlefieldNumber=/^0[1-6]$/.test(raw.battlefieldNumber)?raw.battlefieldNumber:null;
-    merged.choosingBattlefield=raw.choosingBattlefield===true&&raw.setupStep===0&&!!raw.missionId&&experimentalFeaturesEnabled()&&raw.gameMode==='solo';
+    merged.battlefieldNumber=window.TombWorldReconTracking?.battlefields?.includes(raw.battlefieldNumber)?raw.battlefieldNumber:null;
+    merged.choosingBattlefield=raw.choosingBattlefield===true&&raw.setupStep===0&&!!raw.missionId&&experimentalFeaturesEnabled()&&['solo','pvp'].includes(raw.gameMode);
     merged.recapId=typeof raw.recapId==='string'&&/^[a-zA-Z0-9-]{1,100}$/.test(raw.recapId)?raw.recapId:null;
     merged.reconTerrain=raw.reconTerrain?.missionId===raw.missionId&&Array.isArray(raw.reconTerrain?.openDoors)?{missionId:raw.missionId,openDoors:[...new Set(raw.reconTerrain.openDoors.filter(id=>Number.isInteger(id)&&id>=0&&id<20))]}:null;
     merged.gameMode=raw.gameMode===null?null:(raw.gameMode==='pvp'?'pvp':'solo');
@@ -3423,7 +3423,7 @@ document.addEventListener('touchend',function(e){
     state.setupChecks=Object.fromEntries(Object.entries(state.setupChecks||{}).filter(([id])=>currentIds.has(id)));
     checks.forEach(check=>{if(typeof state.setupChecks[check.id]!=='boolean')state.setupChecks[check.id]=false;});
     return checks.filter(check=>check.stage===stage).map(check=>({...check,label:check.label
-      .replace(/the Mission [1-6] map/g,'Map '+battlefieldNumber())
+      .replace(/the Mission [1-6] map/g,battlefieldLabel(battlefieldNumber()))
       .replace('the two breach points','the breach points')}));
   }
   function clearMissionSetupChecks(stage){
@@ -3610,13 +3610,16 @@ document.addEventListener('touchend',function(e){
   function bindSetup(stepId){
     if(stepId==='battlefield'){
       $$('[data-battlefield]').forEach(button=>button.onclick=()=>chooseBattlefield(button.dataset.battlefield));
-      $('#randomMap').onclick=()=>chooseBattlefield(missions[Math.floor(Math.random()*missions.length)].number);
+      $('#randomMap').onclick=()=>{
+        const numbers=window.TombWorldReconTracking.battlefields;
+        chooseBattlefield(numbers[Math.floor(Math.random()*numbers.length)]);
+      };
       $('#previewMap').onclick=()=>{
         // Keep the full-screen layer outside the scrolling setup card on iOS.
         const preview=document.createElement('dialog');
         const selected=battlefieldNumber();
         preview.className='battlefield-preview';
-        preview.setAttribute('aria-label','Map '+selected+' preview');
+        preview.setAttribute('aria-label',battlefieldLabel(selected)+' preview');
         preview.innerHTML=`<button type="button" class="btn ghost" autofocus>Close</button>${battlefieldImage(selected)}`;
         preview.querySelector('button').onclick=()=>preview.close();
         preview.onclose=()=>preview.remove();
@@ -11875,33 +11878,35 @@ function showPlayerActivation(){
   </section>`;}
 
 
+  function battlefieldLabel(number){return Number(number)>6?'2025 Map 0'+(Number(number)-6):'Map '+number;}
   function battlefieldNumber(){return state.battlefieldNumber||mission()?.number;}
-  function canChooseBattlefield(){return experimentalFeaturesEnabled()&&state.gameMode==='solo';}
+  function canChooseBattlefield(){return experimentalFeaturesEnabled()&&['solo','pvp'].includes(state.gameMode);}
   function battlefieldImage(number){
     const markers=window.TombWorldReconTracking.searchSites(number);
     const showSites=mission().number==='03';
     const overlay=showSites||number==='03'?markers.map(([x,y],i)=>
       `<circle cx="${x}" cy="${y}" r="30" fill="#101b18"/>`+(showSites?
         `<circle cx="${x}" cy="${y}" r="26" fill="#06251b" stroke="#5cffac" stroke-width="5"/><text x="${x}" y="${y+13}" text-anchor="middle" fill="white" font-size="39" font-weight="bold">${i+1}</text>`:'' )).join(''):'';
-    return `<span class="battlefield-image"><img class="official-map-image" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="Battlefield ${number}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
+    return `<span class="battlefield-image"><img class="official-map-image" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="${battlefieldLabel(number)}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
   }
   function battlefieldPicker(){
     const selected=battlefieldNumber();
     return `<h3>${escapeHtml(mission().name)}</h3>
       <div class="battlefield-tools"><button class="btn secondary" id="randomMap">Random Map</button></div>
-      <div class="battlefield-grid">${missions.map(({number})=>`
+      <div class="battlefield-grid">${window.TombWorldReconTracking.battlefields.map(number=>`
+        ${number==='07'?'</div><h4>Approved Ops 2025</h4><div class="battlefield-grid">':''}
         <div class="battlefield-tile">
           <button type="button" data-battlefield="${number}" aria-pressed="${number===selected}">
-            ${battlefieldImage(number)}<strong>Map ${number}</strong>
+            ${battlefieldImage(number)}<strong>${battlefieldLabel(number)}</strong>
             ${number===mission().number?'<small>Recommended</small>':''}
           </button>
-          ${number===selected?`<button type="button" id="previewMap" aria-label="Expand Map ${number}" aria-haspopup="dialog">
+          ${number===selected?`<button type="button" id="previewMap" aria-label="Expand ${battlefieldLabel(number)}" aria-haspopup="dialog">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/>
             </svg>
           </button>`:''}
         </div>`).join('')}</div>
-      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use Map ${selected}</button></div>`;
+      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use ${battlefieldLabel(selected)}</button></div>`;
   }
   function chooseBattlefield(number){
     if(number!==battlefieldNumber()){
@@ -11919,7 +11924,7 @@ function showPlayerActivation(){
     return `<figure class="official-map-card">
       <div class="official-map-heading">
         <div><span>MISSION MAP</span><strong>${escapeHtml(currentMission.number)} · ${escapeHtml(currentMission.name)}</strong></div>
-        <small>Battlefield ${missionNumber}</small>
+        <small>${battlefieldLabel(missionNumber)}</small>
       </div>
       ${battlefieldImage(missionNumber)}
     </figure>`;
