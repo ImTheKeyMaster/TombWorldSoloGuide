@@ -1024,3 +1024,23 @@ console.log('The Maze Reforms selects distinct open features across all six miss
   a.deepEqual(c.recapRoute({...move,walls:[],terrain:[],planned:[move.origin,bend,{x:300,y:350}]}).bends,[]);
   a(c.recapRoute({...move,walls:[],terrain:[{x:120,y:150,r:12}]}).bends.length);
 }
+
+for(let map=1;map<=6;map++){
+  const original=c.maps.geometry(map,landscape);
+  a.equal(c.maps.accessFeatures(map).length,original.doors.length);
+  for(let scenario=1;scenario<=6;scenario++){
+    const layout=c.maps.geometry(map,landscape,0,[],identityFit,{},scenario);
+    a.deepEqual(layout.walls,original.walls);
+    a.deepEqual(layout.doors,original.doors);
+    a.equal(layout.objectives.length,[0,1,0,3,1,0,1][scenario]);
+    if(scenario===4){
+      a(c.maps.insideSarcophagusRoom(layout,landscape,layout.objectives[0]));
+      const roster=Array.from({length:10},(_,i)=>({key:'n:'+i,side:'npo',base:i%2?32:40}));
+      const targets=Object.values(c.maps.placementTargets(map,landscape,layout,roster,{}));
+      a.equal(targets.length,10);
+      a.equal(targets.filter(p=>c.maps.insideSarcophagusRoom(layout,landscape,p)).length,5);
+    }
+    if(scenario===5)a.deepEqual(c.maps.placementTargets(map,landscape,layout,models,{}),{});
+  }
+}
+console.log('All 36 mission and battlefield pairings passed.');

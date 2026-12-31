@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.1.11
+# Tomb World Battle Guide v11.2.0
+
+## v11.2.0
+
+Solo difficulty and camera-guided starting placement are standard. Experimental solo setup supports independent battlefield selection, full-screen previews and a random map. The recommended layout is the previous default pairing.
 
 ## v11.1.11
 

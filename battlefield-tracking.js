@@ -1314,13 +1314,59 @@ function mapCore(){
   // Digitized from Assets/Maps/mission-01..06.png, not the legacy schematic JSON.
   // Coordinates are in the map image's playable area (45,45)-(1035,885).
   const layouts={
-    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331,'breach'],[380,331],[648,331,'breach'],[716,130],[716,533,'breach'],[380,601,'breach'],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40,'teleport'],[578,811,40,'teleport']],objectives:[[1035,465,'Escape']]},
-    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130,'breach'],[850,265],[381,331,'breach'],[514,331],[178,537],[578,403],[850,536,'breach'],[650,601],[312,668,'breach'],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40,'teleport'],[510,668,40,'teleport']],objectives:[]},
-    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525,'breach'],[267,591],[738,523,'breach'],[945,455],[679,726],[945,726,'breach']],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40,'teleport'],[810,665,40,'teleport']],objectives:[[134,525,'Search site'],[467,455,'Search site'],[807,391,'Search site']]},
-    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118,'breach'],[675,185],[945,185],[470,385],[135,455,'breach'],[675,455],[945,455],[202,525,'breach'],[740,525,'breach'],[406,727]],terrain:[[272,266,27],[401,271,40,'teleport'],[655,323,51],[882,289,27],[809,392,40,'teleport'],[406,589,27],[598,588,27]],objectives:[[655,323,'Sarcophagus']]},
-    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254,'breach'],[740,148],[673,322,'breach'],[812,322],[877,391,'breach'],[945,458,'breach'],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40,'teleport'],[943,532,40,'teleport']],objectives:[]},
-    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264,'breach'],[588,128],[648,332],[588,401],[451,533,'breach'],[524,604],[657,604,'breach'],[928,604],[178,804],[451,806,'breach']],terrain:[[454,131,27],[727,196,27],[510,261,40,'teleport'],[649,539,40,'teleport'],[727,472,27],[312,730,27],[671,740,51]],objectives:[[105,465,'Regroup zone']]}
+    '01':{walls:[[178,62,178,331],[178,331,716,331],[312,331,312,870],[444,196,444,331],[580,196,580,331],[716,62,716,601],[312,601,851,601],[851,601,851,870],[447,736,716,736]],doors:[[178,130],[242,331,'breach'],[380,331],[648,331,'breach'],[716,130],[716,533,'breach'],[380,601,'breach'],[650,601],[312,805],[851,805]],terrain:[[282,162,27],[511,89,27],[853,200,27],[408,469,27],[599,460,51],[511,263,40,'teleport'],[578,811,40,'teleport']]},
+    '02':{walls:[[446,62,446,331],[850,62,850,601],[178,331,850,331],[178,331,178,601],[178,601,850,601],[312,601,312,870],[578,331,578,870]],doors:[[446,130,'breach'],[850,265],[381,331,'breach'],[514,331],[178,537],[578,403],[850,536,'breach'],[650,601],[312,668,'breach'],[578,806]],terrain:[[607,79,27],[756,233,27],[311,467,27],[659,466,51],[448,737,27],[510,535,40,'teleport'],[510,668,40,'teleport']]},
+    '03':{walls:[[66,185,1011,185],[336,185,336,726],[738,185,738,726],[738,455,1011,455],[67,591,336,591],[336,726,1011,726]],doors:[[533,185],[945,185],[336,257],[336,525,'breach'],[267,591],[738,523,'breach'],[945,455],[679,726],[945,726,'breach']],terrain:[[211,461,27],[462,322,27],[535,454,51],[613,592,27],[942,322,27],[810,247,40,'teleport'],[810,665,40,'teleport']]},
+    '04':{walls:[[607,51,607,185],[470,185,1011,185],[470,185,470,455],[740,185,740,726],[67,455,1011,455],[202,455,202,727],[202,727,740,727]],doors:[[607,118,'breach'],[675,185],[945,185],[470,385],[135,455,'breach'],[675,455],[945,455],[202,525,'breach'],[740,525,'breach'],[406,727]],terrain:[[272,266,27],[401,271,40,'teleport'],[655,323,51],[882,289,27],[809,392,40,'teleport'],[406,589,27],[598,588,27]]},
+    '05':{walls:[[66,185,470,185],[470,185,470,725],[740,78,740,322],[470,322,877,322],[877,322,877,592],[877,458,1011,458],[470,592,877,592],[202,318,202,585],[202,585,338,585],[67,725,470,725]],doors:[[268,185],[470,254,'breach'],[740,148],[673,322,'breach'],[812,322],[877,391,'breach'],[945,458,'breach'],[810,592],[470,391],[272,725]],terrain:[[605,201,27],[607,450,27],[742,454,27],[718,710,27],[285,385,51],[134,385,40,'teleport'],[943,532,40,'teleport']]},
+    '06':{walls:[[312,62,312,466],[588,62,588,604],[312,332,998,332],[178,466,178,870],[178,604,998,604],[451,466,451,870]],doors:[[312,264,'breach'],[588,128],[648,332],[588,401],[451,533,'breach'],[524,604],[657,604,'breach'],[928,604],[178,804],[451,806,'breach']],terrain:[[454,131,27],[727,196,27],[510,261,40,'teleport'],[649,539,40,'teleport'],[727,472,27],[312,730,27],[671,740,51]]}
   };
+  // Joint Ops marker positions (mission pack pp. 17-19), in schematic pixels.
+  const sites={
+    1:[[607,77],[500,465],[540,665]],2:[[540,195],[742,465],[471,735]],
+    3:[[134,525],[467,455],[807,391]],4:[[270,390],[540,320],[945,320]],
+    5:[[245,465],[541,531],[811,391]],6:[[448,195],[515,465],[587,735]]
+  };
+  const searchSites=number=>sites[Number(number)];
+  function accessFeatures(number){
+    const counts={breach:0,hatchway:0};
+    return layouts[String(number).padStart(2,'0')].doors.map(([, ,kind])=>{
+      const type=kind==='breach'?'breach':'hatchway',index=++counts[type];
+      return {id:type+'-'+index,label:(type==='breach'?'Breach point ':'Hatchway ')+index};
+    });
+  }
+  const leftDrop=number=>[1,2,6].includes(Number(number));
+  function missionObjectives(number,scenario,l){
+    const left=leftDrop(number);
+    switch(Number(scenario)){
+      case 1:return [left?[1035,465,'Escape']:[540,45,'Escape']];
+      case 3:return searchSites(number).map(([x,y])=>[x,y,'Search site']);
+      case 4:{
+        const [x,y]=l.terrain.find(t=>t[2]===51);
+        return [[x,y,'Sarcophagus']];
+      }
+      case 6:return [left?[965,465,'Regroup zone']:[540,115,'Regroup zone']];
+      default:return [];
+    }
+  }
+  // Room 0 contains C1. Closed panels and open thresholds bound the same rooms.
+  function roomAt(number,x,y){
+    switch(Number(number)){
+      case 1:return x>716&&y<601?1:y<331&&x>178?2:x<312?3:y>601?(x<851?4:1):0;
+      case 2:return x>850?1:y<331?(x<446?2:3):x<178?2:y<601?(x<578?4:0):x<312?2:x<578?5:6;
+      case 3:return y<185?1:x<336?(y<591?2:3):y>726?3:x<738?0:y<455?4:5;
+      case 4:return y<185&&x>607?5:y<185||x<470&&y<455?1:y>455?(x<202||y>727?3:x<740?2:4):x<740?0:4;
+      case 5:return x<470?(y<185?1:y>725?2:0):y<322?(x<740?1:3):y>592?2:x<877?4:y<458?3:2;
+      case 6:return y>604?(x<178?1:x<451?2:0):x<312&&y<466||x<178?1:x>588?(y<332?3:4):y>466&&x<451?5:6;
+    }
+  }
+  function imagePoint(layout,board,p){
+    const {fit,rotation}=layout;
+    let u=((p.x-board.x0)/(board.x1-board.x0)-.5-fit.dx)/fit.sx+.5;
+    let v=((p.y-board.y0)/(board.y1-board.y0)-.5-fit.dy)/fit.sy+.5;
+    for(let i=0;i<rotation;i++)[u,v]=[v,1-u];
+    return {x:45+990*u,y:45+840*v};
+  }
   // A connected room network is fixed; disconnected wall components can
   // move as a unit. Determine connections in the original mission coordinates.
   const distanceToSegment=(x,y,[a,b,c,d])=>{
@@ -1342,7 +1388,7 @@ function mapCore(){
   }
   const wallMetadata=Object.fromEntries(Object.entries(layouts).map(([key,l])=>[key,wallGroups(l)]));
   const rotateDelta=(u,v,rotation)=>{for(let k=0;k<(rotation%4+4)%4;k++)[u,v]=[-v,u];return {u,v};};
-  function geometry(number,board,rotation=0,open=[],fit={sx:1,sy:1,dx:0,dy:0},edits={}){
+  function geometry(number,board,rotation=0,open=[],fit={sx:1,sy:1,dx:0,dy:0},edits={},scenario=number){
     const key=String(number).padStart(2,'0'),l=layouts[key];if(!l||!board)return null;
     const W=board.x1-board.x0,H=board.y1-board.y0,meta=wallMetadata[key];
     // Per-piece translation is stored in unrotated, unfitted mission space.
@@ -1370,11 +1416,11 @@ function mapCore(){
       for(const t of [...gaps,len+half]){const end=Math.min(len,t-half);if(end>start)walls.push([{x:a.x+dx*start/len,y:a.y+dy*start/len},{x:a.x+dx*end/len,y:a.y+dy*end/len}]);start=Math.max(start,t+half);}
     }
     const terrain=l.terrain.map(([x,y,r,kind='obstacle'],id)=>({...point(x,y,edits.terrain?.[id]),id,r:r/990*W,kind}));
-    const objectives=l.objectives.map(([x,y,label])=>{
+    const objectives=missionObjectives(number,scenario,l).map(([x,y,label])=>{
       const id=l.terrain.findIndex(([tx,ty])=>Math.hypot(x-tx,y-ty)<=3);
       return {...point(x,y,id>=0?edits.terrain?.[id]:null),label};
     });
-    return {walls,wallPieces,doors,terrain,objectives,rotation,fit};
+    return {number:Number(number),scenario:Number(scenario),walls,wallPieces,doors,terrain,objectives,rotation,fit};
   }
   function dragPiece(board,layout,edits,kind,id,dx,dy){
     let points;
@@ -1548,7 +1594,7 @@ function mapCore(){
   }
   // Work in the same fitted, rotated coordinate system as the mission walls.
   function placementTargets(number,board,layout,models,positions,wave=null,random=Math.random,hatchRolls={}){
-    const mission=Number(number),targets={},occupied=[],players=[];
+    const mission=layout?.scenario??Number(number),targets={},occupied=[],players=[];
     if(!layout||!mission||(!wave&&mission===5))return targets;
     const px=(board.x1-board.x0)/board.width;
     const incoming=models.filter(m=>wave?wave.includes(m.key):m.side==='npo');
@@ -1566,30 +1612,29 @@ function mapCore(){
     const ends=layout.wallPieces.flatMap(w=>[w.a,w.b].filter(p=>!layout.wallPieces.some(other=>
       other!==w&&distance(p,other.a,other.b)<.25*px)));
     const access=layout.doors.filter(d=>d.kind==='hatch');
-    const horizontal=[1,2,6].includes(mission);
+    const horizontal=leftDrop(number);
+    const searchRooms=searchSites(number).map(([x,y])=>roomAt(Number(number),x,y));
     function zone(p,r){
-      let u=((p.x-board.x0)/(board.x1-board.x0)-.5-fit.dx)/fit.sx+.5;
-      let v=((p.y-board.y0)/(board.y1-board.y0)-.5-fit.dy)/fit.sy+.5;
-      for(let i=0;i<rotation;i++)[u,v]=[v,1-u];
-      const x=45+990*u,y=45+840*v;
+      const {x,y}=imagePoint(layout,board,p);
       const rx=990*r/(rotation%2?(board.y1-board.y0)*fit.sy:(board.x1-board.x0)*fit.sx);
       const ry=840*r/(rotation%2?(board.x1-board.x0)*fit.sx:(board.y1-board.y0)*fit.sy);
       if(horizontal?x-rx<178:y+ry>725)return -1;
-      if(mission===3&&!wave)return y-ry<185||x<336&&y+ry>591||x>738&&y+ry>455?-1:x<336?0:x<738?1:2;
-      if(mission===4)return y<185||x<470&&y<455?1:y>455?(x<202?3:2):x<740?0:4;
+      const room=roomAt(Number(number),x,y);
+      if(mission===3)return searchRooms.indexOf(room);
+      if(mission===4)return room;
       return 0;
     }
     const drop=horizontal?{x:110,y:465}:{x:540,y:805};
     let u=(drop.x-45)/990,v=(drop.y-45)/840;
     for(let i=0;i<rotation;i++)[u,v]=[1-v,u];
     const source={x:board.x0+(board.x1-board.x0)*(.5+(u-.5)*fit.sx+fit.dx),y:board.y0+(board.y1-board.y0)*(.5+(v-.5)*fit.sy+fit.dy)};
-    const counts=[0,0,0,0,0],half=Math.floor(incoming.length/2);
+    const counts=Array(7).fill(0),half=Math.floor(incoming.length/2);
     for(const [i,m] of incoming.entries()){
       const awakened=wave&&hatchRolls[m.key]==='wall-end';
       const r=m.base/50.8*px,door=wave&&!awakened&&access[hatchRolls[m.key]?hatchRolls[m.key]-1:Math.floor(random()*access.length)];
       if(wave&&!door&&!awakened)break;
       let best=null,score=-Infinity,bestGap=Infinity;
-      const step=wave?px/8:px/3;
+      const step=wave?px/8:mission===4&&i<half?px/6:px/3;
       // Keep full bases clear of the board rim and the physical width of
       // wall panels and pillars, even with small alignment errors.
       const edge=r+.5*px;
@@ -1625,17 +1670,12 @@ function mapCore(){
     return targets;
   }
   function insideSarcophagusRoom(layout,board,p){
-    // Mission 4's central room is bounded by the two vertical panels
-    // and both cross walls. Opening a hatch doesn't merge rooms.
-    const left=layout.wallPieces[2],right=layout.wallPieces[3];
-    const corners=[left.a,left.b,right.a,right.b];
-    const margin=.12*(board.x1-board.x0)/board.width;
-    const gaps=['x','y'].flatMap(axis=>{
-      const values=corners.map(q=>q[axis]);
-      return [p[axis]-Math.min(...values),Math.max(...values)-p[axis]];
-    });
-    const nearest=Math.min(...gaps);
-    return Math.abs(nearest)<=margin?null:nearest>0;
+    const {x,y}=imagePoint(layout,board,p);
+    const inRoom=(u,v)=>roomAt(layout.number,u,v)===0;
+    const inside=inRoom(x,y);
+    const dx=.12*990/board.width,dy=.12*840/board.height;
+    if([[dx,0],[-dx,0],[0,dy],[0,-dy]].some(([a,b])=>inRoom(x+a,y+b)!==inside))return null;
+    return inside;
   }
   function mazeClosures(number,open,limit,random=Math.random){
     const layout=layouts[String(number).padStart(2,'0')];
@@ -1652,7 +1692,7 @@ function mapCore(){
     }
     return selected;
   }
-  return {mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  return {accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -2327,7 +2367,7 @@ function trackingUI(){
     function refreshMap(realign=false,forcedRotation=null){
       if(!config.missionNumber||!frame||!board)return;
       if(realign||!mapFit){const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;const found=maps.alignment(config.missionNumber,board,data,frame.width,frame.height,forcedRotation);if(!found)return;rotation=found.rotation;mapFit=found.fit;}
-      mapLayout=maps.geometry(config.missionNumber,board,rotation,openDoors,mapFit,mapEdits);
+      mapLayout=maps.geometry(config.missionNumber,board,rotation,openDoors,mapFit,mapEdits,config.scenarioNumber);
       if(mapLayout){walls=mapLayout.walls;objectives=mapLayout.objectives;mapped=false;}
     }
     function update(){
@@ -3129,7 +3169,7 @@ function trackingUI(){
   }
   function sarcophagusRoom(token,number,turn,activation,key){
     const s=session,p=s?.positions?.[key];
-    if(Number(number)!==4||!p||s.token!==token||!s.mapped||!s.board||s.turn!==turn||Number(s.scanKey?.split(':')[1])!==activation)return null;
+    if(!p||s.token!==token||!s.mapped||!s.board||s.turn!==turn||Number(s.scanKey?.split(':')[1])!==activation)return null;
     const layout=maps.geometry(number,s.board,s.mapRotation,[],s.mapFit||undefined,s.mapEdits);
     return maps.insideSarcophagusRoom(layout,s.board,p);
   }
@@ -3165,7 +3205,7 @@ function trackingUI(){
     if(breachDetails){
       let target=breachDetails.target;
       if(breachDetails.kind==='sarcophagus'&&s?.mapped&&board&&s.mapFit){
-        const layout=maps.geometry(missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
+        const layout=maps.geometry(missionNumber,board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits,4);
         const objective=layout?.objectives.find(p=>p.label==='Sarcophagus');
         if(objective){
           const terrain=layout.terrain.find(p=>core.dist(p,objective)<.01);
@@ -3295,7 +3335,7 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

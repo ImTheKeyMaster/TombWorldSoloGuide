@@ -73,8 +73,8 @@ function fixture({experimental=true,scan='ok',turn=0,playerTeamLoadStatus='loade
     const stage={playerOperativeId:'p1'},calls={scan:0,clear:0,save:0,render:0,toast:0};
     const ctx={state,reconTrackingEnabled:()=>experimental,reconBreachChecks:new WeakMap(),
       activeNpos:()=>enemies?[{id:'n1',type:'Warrior'}]:[],playerDefinition:()=>({baseSize:32}),npoDefinition:()=>({baseSize:32}),
-      mission:()=>({number:'04'}),missionActivationId:()=>context.activationId,
-      window:{TombWorldReconTracking:{confirmedEnemyControlRange:(input)=>{assert.equal(input.token,state);assert.equal(input.actorKey,'p:p1');assert.equal(input.activationNumber,4);assert.equal(input.models.length,2);return known;}}},
+      battlefieldNumber:()=>'02',mission:()=>({number:'04'}),missionActivationId:()=>context.activationId,
+      window:{TombWorldReconTracking:{confirmedEnemyControlRange:(input)=>{assert.equal(input.missionNumber,'02');assert.equal(input.token,state);assert.equal(input.actorKey,'p:p1');assert.equal(input.activationNumber,4);assert.equal(input.models.length,2);return known;}}},
       clearPendingBreach:()=>{calls.clear++;state.missionActionContext=null;},showToast:()=>calls.toast++,
       save:()=>calls.save++,renderBreachSarcophagusStep:()=>calls.render++,
       showReconTracking:(_a,_b,_c,measurement)=>{calls.scan++;calls.measurement=measurement;return scan;},recordReconLaunchError:()=>{}};
