@@ -9,6 +9,17 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """
 window.difficultyTest = {
+  selectMission:()=>{
+    state=initialState();
+    Object.assign(state,{screen:'setup',gameMode:'solo'});
+    setGameAudioEnabled(false);
+    render();
+  },
+  resume:()=>{
+    state=normalizeState(JSON.parse(localStorage.getItem(STORAGE_KEY)));
+    render();
+    return [mission().number,battlefieldNumber(),currentSetupStepId()];
+  },
   ready:()=>window.fixtureLoaded && missions?.length && playerManifest?.teams?.length,
   options:async(mode='solo')=>{
     state=initialState();
@@ -77,7 +88,7 @@ def test_difficulty():
         page.wait_for_function('window.difficultyTest?.ready()')
         page.evaluate('difficultyTest.options()')
         control=page.locator('#battleDifficulty')
-        assert not control.count()
+        assert control.input_value()=='normal'
         page.evaluate('difficultyTest.toggle(true)')
         assert control.input_value()=='normal'
         for level,expected in [('normal',[7,7,0,1,2]),('hard',[11,7,0,1,2]),('extreme',[11,8,1,2,3])]:
@@ -96,10 +107,27 @@ def test_difficulty():
         control.select_option('hard')
         assert page.evaluate('difficultyTest.roster()')==0
         page.evaluate('difficultyTest.toggle(false)')
-        assert not control.count()
+        assert control.input_value()=='hard'
         page.evaluate("difficultyTest.options('pvp')")
         page.evaluate('difficultyTest.toggle(true)')
         assert not control.count()
+        for experimental in (False, True):
+            page.evaluate('difficultyTest.toggle',experimental)
+            page.evaluate('difficultyTest.selectMission()')
+            page.locator('[data-mission="destroy-sarcophagus"]').click()
+            page.locator('#setupNext').click()
+            if experimental:
+                assert page.locator('[data-battlefield]').count()==6
+                assert page.evaluate('document.documentElement.scrollWidth<=390')
+                page.locator('#randomMap').click()
+                page.locator('[data-battlefield="02"]').click()
+                page.locator('#previewMap').click()
+                assert page.locator('.battlefield-preview').is_visible()
+                page.locator('.battlefield-preview button').click()
+                page.locator('#setupNext').click()
+            number='02' if experimental else '04'
+            assert page.evaluate('difficultyTest.resume()')==['04',number,'killzone']
+            assert f'mission-{number}.png' in page.locator('.official-map-card img').get_attribute('src')
         assert not errors,errors
         browser.close()
         server.shutdown()
