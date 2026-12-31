@@ -2,7 +2,7 @@
 
 ## v11.3.0
 
-Experimental PvP supports independent battlefield selection and camera tracking. Both players deploy their models and choose their own actions. The map picker, saved layout and camera share one layout catalog.
+Experimental Solo and PvP can pair any Joint Ops mission with the original six battlefields or six Approved Ops 2025 layouts. Solo camera alignment uses the same terrain coordinates as the new diagrams. PvP keeps manual play. The new layouts use the supplied KTCards references, with Player A on the left or bottom and the three objective locations used for search sites. Joint Ops mission rules still apply.
 
 ## v11.2.2
 

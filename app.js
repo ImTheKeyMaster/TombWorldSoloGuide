@@ -3423,7 +3423,7 @@ document.addEventListener('touchend',function(e){
     state.setupChecks=Object.fromEntries(Object.entries(state.setupChecks||{}).filter(([id])=>currentIds.has(id)));
     checks.forEach(check=>{if(typeof state.setupChecks[check.id]!=='boolean')state.setupChecks[check.id]=false;});
     return checks.filter(check=>check.stage===stage).map(check=>({...check,label:check.label
-      .replace(/the Mission [1-6] map/g,'Map '+battlefieldNumber())
+      .replace(/the Mission [1-6] map/g,battlefieldLabel(battlefieldNumber()))
       .replace('the two breach points','the breach points')}));
   }
   function clearMissionSetupChecks(stage){
@@ -3542,7 +3542,7 @@ document.addEventListener('touchend',function(e){
       const variantOptions=Object.values(TOMB_WORLD_VARIANTS).filter(variant=>variant.available).map(variant=>`<label class="variant-card"><input type="radio" name="tombWorldVariant" value="${escapeHtml(variant.id)}" aria-describedby="variant-${escapeHtml(variant.id)}-description" ${state.tombWorldVariant===variant.id?'checked':''}><span><strong>${escapeHtml(variant.name)}</strong>${variant.id==='standard'?'':`<span class="rule-classification official">Official Expansion - White Dwarf 517</span>`}<small id="variant-${escapeHtml(variant.id)}-description">${escapeHtml(variant.summary)}</small></span></label>`).join('');
       const deadlyOption=isPvpMode()?''
         : `<label class="check-row deadly-encounters-option"><input id="deadlyEncountersEnabled" type="checkbox" aria-label="Enable Deadly Encounters: Tomb Worlds official expansion" ${state.deadlyEncountersEnabled?'checked':''}><span><strong>Deadly Encounters: Tomb Worlds</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Official expansion. Reveal persistent Room and Objective Features using the official D33 tables when Player operatives explore the tomb. PvE Player actions reveal features; NPOs never reveal them, but revealed features can affect NPOs. This independent expansion increases battlefield complexity and danger.</small></span></label>`;
-      const cameraOption=!cameraModeSupported()?'':`<label class="check-row camera-option"><input id="setupCameraEnabled" type="checkbox" ${cameraEnabled?'checked':''}><span><strong>Use Battlefield Camera</strong><small>Overhead camera tracking and automatic battle recap recording. Your preference is saved on this device.</small></span></label>`;
+      const cameraOption=isPvpMode()?'':`<label class="check-row camera-option"><input id="setupCameraEnabled" type="checkbox" ${cameraEnabled?'checked':''}><span><strong>Use Battlefield Camera</strong><small>Overhead camera tracking and automatic battle recap recording. Your preference is saved on this device.</small></span></label>`;
       const optionalRuleCount=Number(state.restlessTombEnabled)+Number(!isPvpMode()&&state.deadlyEncountersEnabled);
       const selectedCount=optionalRuleCount?`<span class="optional-rules-count">${optionalRuleCount} selected</span>`:'';
       return `<h3>Choose optional game content</h3><p>Choose one variant for this battle. The starting Necron roster is generated after this step.</p>${difficultySelector()}<fieldset class="variant-selector"><legend>Tomb World Variant</legend><div class="variant-card-grid">${variantOptions}</div></fieldset><details class="other-optional-rules" ${optionalRulesExpanded?'open':''}><summary><span>Other Optional Rules${selectedCount}</span><span class="optional-rules-chevron" aria-hidden="true"></span></summary><div class="checklist optional-rules"><label class="check-row restless-tomb-option"><input id="restlessTombEnabled" type="checkbox" aria-label="Enable Restless Tomb official expansion" ${state.restlessTombEnabled?'checked':''}><span><strong>Restless Tomb</strong><span class="rule-classification official">Official Expansion - White Dwarf 521</span><small>Beginning with Turning Point 2, resolve at least one Tomb World event during each Strategy Phase, regardless of Threat Grade. Turning Point 1 is unaffected, and standard event rules may require additional events at higher Threat. This optional official expansion increases activity and difficulty.</small></span></label>${deadlyOption}</div></details>${cameraOption}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Continue</button></div>`;
@@ -3557,8 +3557,7 @@ document.addEventListener('touchend',function(e){
       const placementChecks=missionSetupChecks('deploy');
       const deploymentCheck=placementChecks.find(check=>check.id==='starting-npos');
       const otherPlacementChecks=placementChecks.filter(check=>check.id!=='starting-npos');
-      const guideSetup=reconTrackingEnabled()&&!isPvpMode();
-      const deploymentInstruction=guideSetup?`Set aside the ${generation.deployedNpoIds.length} starting ${opponentPluralLabel()} for camera placement after terrain alignment.`:`Deploy the ${generation.deployedNpoIds.length} selected starting ${opponentPluralLabel()}.`;
+      const deploymentInstruction=reconTrackingEnabled()?`Set aside the ${generation.deployedNpoIds.length} starting ${opponentPluralLabel()} for camera placement after terrain alignment.`:`Deploy the ${generation.deployedNpoIds.length} selected starting ${opponentPluralLabel()}.`;
       const deployedNpoRoster=inlineOperativeList(sortedNposForDisplay(generation.deployedNpoIds.map(id=>state.roster.find(npo=>npo.id===id)).filter(Boolean)).map(npo=>escapeHtml(npoName(npo))));
       const playerRoster=inlineOperativeList((state.playerRoster||[]).map(id=>escapeHtml(playerName(id))));
       const playerRosterHtml=playerRoster?`<span class="deployment-roster">${playerRoster}</span>`:'';
@@ -3573,7 +3572,7 @@ document.addEventListener('touchend',function(e){
       const allPlacementChecked=requiredPlacementChecks.every(check=>state.setupChecks[check.id]);
       const {minRoster,maxRoster}=playerRosterLimits();
       const playerValid=playerRosterValidation().valid;
-      return `<h3>Deploy Kill Teams</h3><p>The Guide automatically generated the starting ${escapeHtml(opponentSingularLabel())} roster. ${guideSetup&&hasStartingNpos?'Deploy your operatives first. Leave the NPOs off the board until the camera shows their positions.':`Place that roster and the selected ${escapeHtml(playerSideLabel())} roster, then confirm every mission deployment requirement.`}</p>${missionRoll}${rerollControl}${hasStartingNpos?`<div class="setup-bulk-row"><button class="btn secondary" id="checkAllDeployment" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'disabled':''}>Check All</button></div>`:''}<div class="checklist deployment-checklist">${deploymentRow}${setupChecklistHtml(otherPlacementChecks)}<label class="check-row deployment-check"><input id="playerDeployed" type="checkbox" ${state.playerDeployed?'checked':''} ${playerValid?'':'disabled'}><span><strong>Deploy ${escapeHtml(playerTeamData?.teamName||playerTeamEntry()?.name||(isPvpMode()?'Kill Team':'Player'))} Kill Team</strong>${playerRosterHtml}<small>All selected ${escapeHtml(playerSideLabel())} operatives are on the battlefield.</small></span></label></div>${factionGuidanceHtml()}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'':'disabled'}>Deployment Complete</button></div>`;
+      return `<h3>Deploy Kill Teams</h3><p>The Guide automatically generated the starting ${escapeHtml(opponentSingularLabel())} roster. ${reconTrackingEnabled()&&hasStartingNpos?'Deploy your operatives first. Leave the NPOs off the board until the camera shows their positions.':`Place that roster and the selected ${escapeHtml(playerSideLabel())} roster, then confirm every mission deployment requirement.`}</p>${missionRoll}${rerollControl}${hasStartingNpos?`<div class="setup-bulk-row"><button class="btn secondary" id="checkAllDeployment" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'disabled':''}>Check All</button></div>`:''}<div class="checklist deployment-checklist">${deploymentRow}${setupChecklistHtml(otherPlacementChecks)}<label class="check-row deployment-check"><input id="playerDeployed" type="checkbox" ${state.playerDeployed?'checked':''} ${playerValid?'':'disabled'}><span><strong>Deploy ${escapeHtml(playerTeamData?.teamName||playerTeamEntry()?.name||(isPvpMode()?'Kill Team':'Player'))} Kill Team</strong>${playerRosterHtml}<small>All selected ${escapeHtml(playerSideLabel())} operatives are on the battlefield.</small></span></label></div>${factionGuidanceHtml()}<div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" ${playerValid&&state.playerDeployed&&npoDeploymentSatisfied&&allPlacementChecked?'':'disabled'}>Deployment Complete</button></div>`;
     }
     const m=mission();
     const rules=(m.rules||[]).map(rule=>`<div class="mission-rule"><strong>${escapeHtml(presentSideTerminology(rule.name||'Special Rule'))}</strong>${rule.timing?`<small>${escapeHtml(presentSideTerminology(rule.timing))}</small>`:''}<p>${escapeHtml(presentSideTerminology(rule.summary||''))}</p></div>`).join('');
@@ -3620,7 +3619,7 @@ document.addEventListener('touchend',function(e){
         const preview=document.createElement('dialog');
         const selected=battlefieldNumber();
         preview.className='battlefield-preview';
-        preview.setAttribute('aria-label','Map '+selected+' preview');
+        preview.setAttribute('aria-label',battlefieldLabel(selected)+' preview');
         preview.innerHTML=`<button type="button" class="btn ghost" autofocus>Close</button>${battlefieldImage(selected)}`;
         preview.querySelector('button').onclick=()=>preview.close();
         preview.onclose=()=>preview.remove();
@@ -5467,8 +5466,7 @@ document.addEventListener('touchend',function(e){
   }
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
-  function reconTrackingEnabled(){return cameraModeSupported()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
-  function cameraModeSupported(){return !isPvpMode()||experimentalFeaturesEnabled();}
+  function reconTrackingEnabled(){return !isPvpMode()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
   function setCameraEnabled(enabled){
     cameraEnabled=Boolean(enabled);
     document.documentElement.dataset.camera=cameraEnabled?'on':'off';
@@ -5656,7 +5654,6 @@ document.addEventListener('touchend',function(e){
     reconCombatMeasurement=null;
   }
   function tryAutoRecon(actor=null){
-    if(isPvpMode())return false;
     // A resumed game can render while its asynchronous team load is in flight.
     // Do not record an attempt until the roster is available; the loader renders again.
     if(!reconTrackingEnabled()||!canBuildPlayerRoster()||reconManualForActivation())return false;
@@ -5765,8 +5762,6 @@ document.addEventListener('touchend',function(e){
     invalidate();return false;
   }
   function showReconTracking(actor=null,setup=false,reusePrevious=false,measurement=null){
-    // A second player chooses Necron actions. Only setup and measurements use Recon.
-    if(isPvpMode()&&!setup&&!measurement)return false;
     if(!reconTrackingEnabled())return;
     if(!canBuildPlayerRoster())throw Error('Operative definitions are not loaded yet.');
     reconCombatMeasurement=null;
@@ -5790,7 +5785,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:(setup&&!isPvpMode())||Boolean(measurement?.guidedWave),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:battlefieldNumber(),scenarioNumber:mission().number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:setup||Boolean(measurement?.guidedWave),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:battlefieldNumber(),scenarioNumber:mission().number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -10658,13 +10653,7 @@ function showPlayerActivation(){
     const record={sequence:activation.actionSequence,id:actionId,name:actionName,apCost,apBefore:before,apRemaining:activation.remainingAp,result,
       ...(allAttackSummaries.length?{attackSummary:attackSummary||allAttackSummaries.at(-1),attackSummaries:allAttackSummaries}:{})};
     activation.resolvedActions=[...(activation.resolvedActions||[]),record];
-    let hatchOpen=null;
-    if(actionId==='operate-hatch'&&isPvpMode()&&reconTrackingEnabled()){
-      const ids=window.TombWorldReconTracking.recordTerrainAction(state,battlefieldNumber(),'n:'+n.id,
-        Number(npoDefinition(n.type)?.baseSize),'hatch',door=>{hatchOpen=!door.open;});
-      state.reconTerrain=ids?{missionId:state.missionId,openDoors:ids}:null;
-    }
-    recordBattleRecap('npo',activation,record,n.id,npoName(n),['reposition','dash','charge','fall-back','fallBack'].includes(actionId),null,hatchOpen);
+    recordBattleRecap('npo',activation,record,n.id,npoName(n),['reposition','dash','charge','fall-back','fallBack'].includes(actionId));
     activation.attackPerformed=activation.attackPerformed||actionId==='shoot'||actionId==='fight';
     activation.fightPerformed=activation.fightPerformed||actionId==='fight';
     activation.pendingAction=null;activation.combatDraft=null;activation.attackResolved=false;activation.attackRequired=false;
@@ -11889,6 +11878,7 @@ function showPlayerActivation(){
   </section>`;}
 
 
+  function battlefieldLabel(number){return Number(number)>6?'2025 Map 0'+(Number(number)-6):'Map '+number;}
   function battlefieldNumber(){return state.battlefieldNumber||mission()?.number;}
   function canChooseBattlefield(){return experimentalFeaturesEnabled()&&['solo','pvp'].includes(state.gameMode);}
   function battlefieldImage(number){
@@ -11897,25 +11887,26 @@ function showPlayerActivation(){
     const overlay=showSites||number==='03'?markers.map(([x,y],i)=>
       `<circle cx="${x}" cy="${y}" r="30" fill="#101b18"/>`+(showSites?
         `<circle cx="${x}" cy="${y}" r="26" fill="#06251b" stroke="#5cffac" stroke-width="5"/><text x="${x}" y="${y+13}" text-anchor="middle" fill="white" font-size="39" font-weight="bold">${i+1}</text>`:'' )).join(''):'';
-    return `<span class="battlefield-image"><img class="official-map-image" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="Battlefield ${number}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
+    return `<span class="battlefield-image"><img class="official-map-image" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="${battlefieldLabel(number)}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
   }
   function battlefieldPicker(){
     const selected=battlefieldNumber();
     return `<h3>${escapeHtml(mission().name)}</h3>
       <div class="battlefield-tools"><button class="btn secondary" id="randomMap">Random Map</button></div>
       <div class="battlefield-grid">${window.TombWorldReconTracking.battlefields.map(number=>`
+        ${number==='07'?'</div><h4>Approved Ops 2025</h4><div class="battlefield-grid">':''}
         <div class="battlefield-tile">
           <button type="button" data-battlefield="${number}" aria-pressed="${number===selected}">
-            ${battlefieldImage(number)}<strong>Map ${number}</strong>
+            ${battlefieldImage(number)}<strong>${battlefieldLabel(number)}</strong>
             ${number===mission().number?'<small>Recommended</small>':''}
           </button>
-          ${number===selected?`<button type="button" id="previewMap" aria-label="Expand Map ${number}" aria-haspopup="dialog">
+          ${number===selected?`<button type="button" id="previewMap" aria-label="Expand ${battlefieldLabel(number)}" aria-haspopup="dialog">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/>
             </svg>
           </button>`:''}
         </div>`).join('')}</div>
-      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use Map ${selected}</button></div>`;
+      <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use ${battlefieldLabel(selected)}</button></div>`;
   }
   function chooseBattlefield(number){
     if(number!==battlefieldNumber()){
@@ -11933,7 +11924,7 @@ function showPlayerActivation(){
     return `<figure class="official-map-card">
       <div class="official-map-heading">
         <div><span>MISSION MAP</span><strong>${escapeHtml(currentMission.number)} · ${escapeHtml(currentMission.name)}</strong></div>
-        <small>Battlefield ${missionNumber}</small>
+        <small>${battlefieldLabel(missionNumber)}</small>
       </div>
       ${battlefieldImage(missionNumber)}
     </figure>`;
@@ -12568,7 +12559,7 @@ function showPlayerActivation(){
             <span class="ambient-toggle-state">${TombWorldDiceSfx.isPreferenceEnabled()?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>
           </button>
         </div>
-        ${homeSettings||cameraModeSupported()?`<div class="ambient-toggle-row">
+        ${homeSettings||!isPvpMode()?`<div class="ambient-toggle-row">
           <span id="cameraEnabledLabel">Battlefield Camera</span>
           <button class="ambient-toggle" id="cameraEnabledToggle" type="button" role="switch" aria-labelledby="cameraEnabledLabel" aria-checked="${cameraEnabled}">
             <span class="ambient-toggle-state">${cameraEnabled?'On':'Off'}</span><span class="ambient-toggle-track" aria-hidden="true"><span></span></span>

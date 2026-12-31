@@ -5,7 +5,7 @@
  */
 // List panel IDs along each wall, from a to b. A prefix "-" puts the
 // label on the other side of the wall. Art never defines the collision mesh.
-async function renderBattlefield(maps,number,source,panels){
+async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
   await source.decode();
   const board={x0:45,y0:45,x1:1035,y1:885,width:30,height:22};
   const layout=maps.geometry(number,board);
@@ -20,11 +20,11 @@ async function renderBattlefield(maps,number,source,panels){
   // The original floor repeats every 135px. Keep its grid phase continuous.
   for(let y=-44;y<880;y+=135)for(let x=-70;x<1021;x+=135)tile(875,631,135,135,x,y);
   if(maps.leftDrop(number)){
-    ctx.fillStyle='rgba(0,34,69,.55)';ctx.fillRect(59,64,119,797);
-    ctx.strokeStyle='#154261';ctx.lineWidth=4;ctx.strokeRect(59,64,119,797);
+    ctx.fillStyle='rgba(0,34,69,.55)';ctx.fillRect(59,64,138,797);
+    ctx.strokeStyle='#154261';ctx.lineWidth=4;ctx.strokeRect(59,64,138,797);
   }else{
-    ctx.fillStyle='rgba(0,34,69,.55)';ctx.fillRect(64,725,943,136);
-    ctx.strokeStyle='#154261';ctx.lineWidth=4;ctx.strokeRect(64,725,943,136);
+    ctx.fillStyle='rgba(0,34,69,.55)';ctx.fillRect(64,735,943,126);
+    ctx.strokeStyle='#154261';ctx.lineWidth=4;ctx.strokeRect(64,735,943,126);
     ctx.font='bold 34px Arial';ctx.fillStyle='#8cdcff';ctx.textAlign='center';
     ctx.fillText('PLAYER A DROP ZONE',535,810);
   }
@@ -46,8 +46,13 @@ async function renderBattlefield(maps,number,source,panels){
     for(let j=0;j<count;j++)tile(194,323,101,17,j*length/count,-9,length/count,18);
     for(const d of group){
       const offset=Math.hypot(d.x-a.x,d.y-a.y);
+      let end=0;
+      const part=parts.find((_,i)=>(end+=units[i]*length/count)>offset);
+      ctx.save();
+      if(part.startsWith('-')===(d.kind==='breach'))ctx.scale(1,-1);
       if(d.kind==='breach')tile(355,330,54,23,offset-27,0);
       else tile(487,310,54,22,offset-27,-21);
+      ctx.restore();
     }
     ctx.restore();
     const point=i=>[Math.round(a.x+(b.x-a.x)*i/count),Math.round(a.y+(b.y-a.y)*i/count)];
@@ -57,10 +62,13 @@ async function renderBattlefield(maps,number,source,panels){
     for(const [i,code] of parts.entries()){
       if(!/^-?[AB][1-4]$/.test(code))throw Error('Unknown panel '+code);
       const [x,y]=point(cursor+units[i]/2);
-      const side=code.startsWith('-')?-1:1;
+      const side=number==='07'&&code==='-B2'?1:code.startsWith('-')?-1:1;
       const part=code.replace('-','');
       ctx.font='14px Arial';ctx.textAlign='center';ctx.fillStyle='#23ffbf';
-      ctx.fillText((part[0]==='A'?'Alpha ':'Beta ')+part[1],vertical?x+side*40:x,vertical?y+5:y+5-side*18);
+      const opening=group.find(d=>Math.hypot(d.x-x,d.y-y)<80);
+      const shift=units[i]===2&&opening?Math.sign(vertical?y-opening.y:x-opening.x)*54:0;
+      ctx.fillText((part[0]==='A'?'Alpha ':'Beta ')+part[1],vertical?x+side*42:x+shift,vertical?y+5+shift:y+5-side*19);
+      if(units[i]===2&&part!=='A2')joint(cursor+1);
       cursor+=units[i];joint(cursor);
     }
   }
@@ -70,10 +78,20 @@ async function renderBattlefield(maps,number,source,panels){
   for(const t of layout.terrain){
     const {x,y}=t;
     if(t.kind==='teleport')tile(467,[493,626][pad++],86,85,x-43,y-42);
-    else if(t.r===51)tile(597,427,124,106,x-62,y-39);
+    else if(t.r===51&&number>6){
+      ctx.save();ctx.translate(x,y);
+      const upright=number<11;
+      if(upright)ctx.rotate(Math.PI/2);
+      tile(597,427,124,79,-62,-39);
+      ctx.restore();
+      tile(618,504,82,27,Math.min(x-41,937),y+(upright?61:38));
+    }else if(t.r===51)tile(597,427,124,106,x-62,y-39);
     else{
       const [sx,sy]=details[scatter++];
-      tile(sx-39,sy-31,78,84,x-39,y-31);
+      if(y>830){
+        tile(sx-39,sy-31,78,60,x-39,y-31);
+        tile(sx-39,sy+29,78,24,x+29,y-12);
+      }else tile(sx-39,sy-31,78,84,x-39,y-31);
     }
   }
   return canvas;

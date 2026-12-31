@@ -1327,6 +1327,68 @@ function mapCore(){
     3:[[134,525],[467,455],[807,391]],4:[[270,390],[540,320],[945,320]],
     5:[[245,465],[541,531],[811,391]],6:[[448,195],[515,465],[587,735]]
   };
+  // Approved Ops 2025. Each run starts at a grid intersection and travels
+  // right or down. < and > locate the opening in the first or second half.
+  // Minus flips the printed label. Positions are C1 through C5, then pads.
+  const panels={},rooms={};
+  const gridPoint=([x,y])=>[62+135*x,60+135*y];
+  function approved(key,runs,pieces,objectives){
+    const walls=[],doors=[];
+    panels[key]=[];
+    for(const run of runs){
+      const [axis,u,v,...parts]=run.split(' ');
+      const point=d=>gridPoint([+u+(axis==='h'?d:0),+v+(axis==='v'?d:0)]);
+      let cursor=0;
+      for(const code of parts){
+        const [,part,end]=code.match(/^-?([AB][1-4])([<>]?)$/);
+        if(['A1','A3','A4','B2','B3'].includes(part)){
+          doors.push([...point(cursor+(end==='>'?1.5:.5)),part==='A1'||part==='B2'?'breach':'hatch']);
+        }
+        cursor+=part[0]==='A'?2:1;
+      }
+      walls.push([...point(0),...point(cursor)]);
+      panels[key].push(parts.map(p=>p.replace(/[<>]/,'')));
+    }
+    const terrain=[3,2,1,4,0,5,6].map(i=>[...gridPoint(pieces[i]),...(i>=5?[40,'teleport']:[i===0?51:27])]);
+    layouts[key]={walls,doors,terrain};
+    sites[+key]=objectives.map(gridPoint);
+    // Flood half-grid cells with all thresholds closed. Start at C1 so
+    // its room is always zero, including layouts with freestanding walls.
+    const ids=Array(168).fill(-1);
+    const cell=(x,y)=>Math.max(0,Math.min(13,Math.floor((x-62)/67.5)))+
+      14*Math.max(0,Math.min(11,Math.floor((y-60)/67.5)));
+    let room=0;
+    for(const start of [cell(...gridPoint(pieces[0])),...ids.keys()]){
+      if(ids[start]!==-1)continue;
+      const queue=[start];
+      ids[start]=room;
+      for(const i of queue){
+        const x=i%14,y=Math.floor(i/14);
+        for(const [dx,dy] of [[0,1],[0,-1],[1,0],[-1,0]]){
+          if(x+dx<0||x+dx>=14||y+dy<0||y+dy>=12)continue;
+          const j=i+dx+14*dy;
+          if(ids[j]!==-1)continue;
+          const [a,b]=gridPoint([(2*x+1+dx)/4,(2*y+1+dy)/4]);
+          if(walls.some(([l,t,r,bottom])=>a>=l&&a<=r&&b>=t&&b<=bottom))continue;
+          ids[j]=room;queue.push(j);
+        }
+      }
+      room++;
+    }
+    rooms[+key]=(x,y)=>ids[cell(x,y)];
+  }
+  approved('07',['v 3 0 B4 -A3<','v 4 0 -A1< -B2','v 6 1 A3> A1< B3','h 1 3 -B4 B3 -A4> B1','v 1 3 B1 A4<','h 2.5 5 A2'],
+    [[1.3125,1.625],[5,4],[5,.125],[2,4],[2.1875,1.1875],[3.5,2.5],[3.5,5.5]],[[2.5,.5],[4.5,1.5],[3.5,4]]);
+  approved('08',['v 2 0 B2','h 1 1 B1 A1>','v 4 0 B3 A1> B4','v 1 1 -A3<','v 3 2 B2 -A2 B3','h 1 3 -A4>','h 4 3 -A2','v 6 2 B1 -A4>','h 3 5 A3> B4'],
+    [[1.3125,5],[5,2],[1.75,2],[5.75,1],[4,5.9375],[2.5,2],[4.5,3.5]],[[3,.5],[3.5,3],[4,5.45]]);
+  approved('09',['v 2 0 A3>','v 6 0 -A3<','h 3 1 B1','h 1 2 B1 -B2 A2 -B3','v 1 2 A4< A1>','v 5 2 A1> -A4>','h 1 4 B3 -A2 -B2','h 3 5 B4'],
+    [[5,1],[2.25,3],[1.25,.75],[6,5],[2,5],[2.5625,1],[4.4375,5]],[[4.3125,1],[3.5,3],[2.6875,5]]);
+  approved('10',['h 0 1 B3 B1 B4 -A3<','v 2 1 A4< -A2','v 5 1 A2 -A4>','h 0 3 -A1< -B2','h 4 3 -B2 A3>','h 0 5 B3 B1 A1> B4'],
+    [[6.3125,1.625],[6,4],[4.25,2],[1,2],[2.8125,4],[1.5,3.5],[5.5,2.5]],[[1.45,2],[3.5,3],[5.5,4]]);
+  approved('11',['h 1 1 -A1<','v 3 1 -B3 A2 B2','h 3 2 -A3< A3>','v 5 2 -B1 B2 B1','h 0 3 -A4>','v 2 3 -A2','h 5 3 -B4','h 0 5 A4<','h 3 5 B3 -B4 -A1<'],
+    [[2,2.0625],[4,4],[5,1],[1,4],[4.1875,3],[.5,3.5],[5.5,2.5]],[[1.45,2],[3.8125,3],[6,4]]);
+  approved('12',['h 0 1 -B3 A2 A1> -A4>','v 1.5 2 -B4','v 3 1 -A1< B2 B3','h 3 3 -B2 -B4 -B1','v 5 3 -A3<','h 0 4 -A4> -B1','h 3 5 A2 A3>'],
+    [[6.75,4],[.1875,2.75],[6,2],[4,2],[4.3125,4],[2,2.5],[5.5,4.5]],[[.7,3],[5,2],[3.925,4]]);
   const searchSites=number=>sites[Number(number)];
   function accessFeatures(number){
     const counts={breach:0,hatchway:0};
@@ -1335,7 +1397,7 @@ function mapCore(){
       return {id:type+'-'+index,label:(type==='breach'?'Breach point ':'Hatchway ')+index};
     });
   }
-  const leftDrop=number=>[1,2,6].includes(Number(number));
+  const leftDrop=number=>[1,2,6,7,8,9].includes(Number(number));
   function missionObjectives(number,scenario,l){
     const left=leftDrop(number);
     switch(Number(scenario)){
@@ -1351,6 +1413,7 @@ function mapCore(){
   }
   // Room 0 contains C1. Closed panels and open thresholds bound the same rooms.
   function roomAt(number,x,y){
+    if(rooms[number])return rooms[number](x,y);
     switch(Number(number)){
       case 1:return x>716&&y<601?1:y<331&&x>178?2:x<312?3:y>601?(x<851?4:1):0;
       case 2:return x>850?1:y<331?(x<446?2:3):x<178?2:y<601?(x<578?4:0):x<312?2:x<578?5:6;
@@ -1618,7 +1681,7 @@ function mapCore(){
       const {x,y}=imagePoint(layout,board,p);
       const rx=990*r/(rotation%2?(board.y1-board.y0)*fit.sy:(board.x1-board.x0)*fit.sx);
       const ry=840*r/(rotation%2?(board.x1-board.x0)*fit.sx:(board.y1-board.y0)*fit.sy);
-      if(horizontal?x-rx<178:y+ry>725)return -1;
+      if(horizontal?x-rx<(number>6?197:178):y+ry>(number>6?735:725))return -1;
       const room=roomAt(Number(number),x,y);
       if(mission===3)return searchRooms.indexOf(room);
       if(mission===4)return room;
@@ -1692,7 +1755,7 @@ function mapCore(){
     }
     return selected;
   }
-  return {leftDrop,battlefields:Object.freeze(Object.keys(layouts).sort()),accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
+  return {panels:key=>panels[key],leftDrop,battlefields:Object.freeze(Object.keys(layouts).sort()),accessFeatures,searchSites,mazeClosures,insideSarcophagusRoom,placementTargets,geometry,alignment,recapSarcophagus,fitBounds,fitRect,dragFit,dragPiece};
 }
 function snapCore(){
   const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);

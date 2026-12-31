@@ -1025,8 +1025,16 @@ console.log('The Maze Reforms selects distinct open features across all six miss
   a(c.recapRoute({...move,walls:[],terrain:[{x:120,y:150,r:12}]}).bends.length);
 }
 
-for(let map=1;map<=6;map++){
+for(let map=1;map<=12;map++){
   const original=c.maps.geometry(map,landscape);
+  if(map>6){
+    const parts=c.maps.panels(String(map).padStart(2,"0")).flat();
+    a.equal(parts.length,[14,16,15,16,16,16][map-7]);
+    a.equal(original.doors.filter(d=>d.kind==="hatch").length,6);
+    a.equal(original.doors.filter(d=>d.kind==="breach").length,map===7?3:4);
+    a(original.doors.every(d=>d.wallIds.length===1));
+    a.equal(original.terrain.length,7);
+  }
   a.equal(c.maps.accessFeatures(map).length,original.doors.length);
   for(let scenario=1;scenario<=6;scenario++){
     const layout=c.maps.geometry(map,landscape,0,[],identityFit,{},scenario);
@@ -1043,4 +1051,4 @@ for(let map=1;map<=6;map++){
     if(scenario===5)a.deepEqual(c.maps.placementTargets(map,landscape,layout,models,{}),{});
   }
 }
-console.log('All 36 mission and battlefield pairings passed.');
+console.log('All 72 mission and battlefield pairings passed.');

@@ -71,6 +71,8 @@ const PRECACHE_ASSETS = [
   './Assets/Audio/Narration/SFX/dice-roll-flem0527-750ms-50.mp3',
   `./Assets/Maps/mission-01.png?v=${APP_VERSION}`, `./Assets/Maps/mission-02.png?v=${APP_VERSION}`, `./Assets/Maps/mission-03.png?v=${APP_VERSION}`,
   `./Assets/Maps/mission-04.png?v=${APP_VERSION}`, `./Assets/Maps/mission-05.png?v=${APP_VERSION}`, `./Assets/Maps/mission-06.png?v=${APP_VERSION}`,
+  `./Assets/Maps/mission-07.png?v=${APP_VERSION}`, `./Assets/Maps/mission-08.png?v=${APP_VERSION}`, `./Assets/Maps/mission-09.png?v=${APP_VERSION}`,
+  `./Assets/Maps/mission-10.png?v=${APP_VERSION}`, `./Assets/Maps/mission-11.png?v=${APP_VERSION}`, `./Assets/Maps/mission-12.png?v=${APP_VERSION}`,
   './Missions/manifest.json',
   './Missions/mission.schema.json', './Missions/definition-01-shifting-labyrinth.json', './Missions/definition-02-demolition-protocol.json', './Missions/definition-03-recover-transponder.json', './Missions/definition-04-destroy-sarcophagus.json', './Missions/definition-05-scout-sub-crypt.json',
   './Missions/01-shifting-labyrinth.json', './Missions/02-demolition-protocol.json',
