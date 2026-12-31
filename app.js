@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.2.0';
+  const APP_VERSION = '11.2.1';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -11831,14 +11831,21 @@ function showPlayerActivation(){
   function battlefieldPicker(){
     const selected=battlefieldNumber();
     return `<h3>${escapeHtml(mission().name)}</h3>
-      <div class="battlefield-tools"><button class="btn secondary" id="randomMap">Random Map</button><button class="btn secondary" id="previewMap">Preview ${selected}</button></div>
+      <div class="battlefield-tools"><button class="btn secondary" id="randomMap">Random Map</button></div>
       <div class="battlefield-grid">${missions.map(({number})=>`
-        <button type="button" data-battlefield="${number}" aria-pressed="${number===selected}">
-          ${battlefieldImage(number)}<strong>Map ${number}</strong>
-          ${number===mission().number?'<small>Recommended</small>':''}
-        </button>`).join('')}</div>
+        <div class="battlefield-tile">
+          <button type="button" data-battlefield="${number}" aria-pressed="${number===selected}">
+            ${battlefieldImage(number)}<strong>Map ${number}</strong>
+            ${number===mission().number?'<small>Recommended</small>':''}
+          </button>
+          ${number===selected?`<button type="button" id="previewMap" aria-label="Expand Map ${number}" aria-haspopup="dialog">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/>
+            </svg>
+          </button>`:''}
+        </div>`).join('')}</div>
       <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext">Use Map ${selected}</button></div>
-      <dialog class="battlefield-preview"><button class="btn ghost">Close</button>${battlefieldImage(selected)}</dialog>`;
+      <dialog class="battlefield-preview" aria-label="Map ${selected} preview"><button class="btn ghost">Close</button>${battlefieldImage(selected)}</dialog>`;
   }
   function chooseBattlefield(number){
     if(number!==battlefieldNumber()){
