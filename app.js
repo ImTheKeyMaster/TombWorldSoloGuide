@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.3.2';
+  const APP_VERSION = '11.3.3';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -3609,10 +3609,23 @@ document.addEventListener('touchend',function(e){
 
   function bindSetup(stepId){
     if(stepId==='battlefield'){
-      $$('[data-battlefield]').forEach(button=>button.onclick=()=>chooseBattlefield(button.dataset.battlefield));
+      const buttons=$$('[data-battlefield]');
+      const selectMap=button=>{
+        const number=button.dataset.battlefield;
+        chooseBattlefield(number);
+        // Keep the grid mounted so a first tap cannot collapse unloaded rows.
+        for(const tile of buttons)tile.setAttribute('aria-pressed',String(tile===button));
+        const expand=$('#previewMap');
+        expand.setAttribute('aria-label','Expand '+battlefieldLabel(number));
+        button.after(expand);
+        $('#setupNext').textContent='Use '+battlefieldLabel(number);
+      };
+      for(const button of buttons)button.onclick=()=>selectMap(button);
       $('#randomMap').onclick=()=>{
-        const numbers=window.TombWorldReconTracking.battlefields;
-        chooseBattlefield(numbers[Math.floor(Math.random()*numbers.length)]);
+        const button=buttons[Math.floor(Math.random()*buttons.length)];
+        selectMap(button);
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        button.scrollIntoView({block:'center',inline:'nearest',behavior:reduced?'instant':'smooth'});
       };
       $('#previewMap').onclick=()=>{
         // Keep the full-screen layer outside the scrolling setup card on iOS.
@@ -11887,7 +11900,7 @@ function showPlayerActivation(){
     const overlay=showSites||number==='03'?markers.map(([x,y],i)=>
       `<circle cx="${x}" cy="${y}" r="30" fill="#101b18"/>`+(showSites?
         `<circle cx="${x}" cy="${y}" r="26" fill="#06251b" stroke="#5cffac" stroke-width="5"/><text x="${x}" y="${y+13}" text-anchor="middle" fill="white" font-size="39" font-weight="bold">${i+1}</text>`:'' )).join(''):'';
-    return `<span class="battlefield-image"><img class="official-map-image" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="${battlefieldLabel(number)}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
+    return `<span class="battlefield-image"><img class="official-map-image" width="1070" height="930" src="Assets/Maps/mission-${number}.png?v=${APP_VERSION}" alt="${battlefieldLabel(number)}">${overlay?`<svg viewBox="0 0 1070 930" aria-hidden="true">${overlay}</svg>`:''}</span>`;
   }
   function battlefieldPicker(){
     const selected=battlefieldNumber();
@@ -11915,7 +11928,7 @@ function showPlayerActivation(){
       invalidateStartingNpoSetup();
       window.TombWorldReconTracking.resetSession();
     }
-    save();render();
+    save();
   }
 
   function boardSvg(id){

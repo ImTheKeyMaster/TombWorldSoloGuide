@@ -120,7 +120,33 @@ def test_difficulty():
                 assert page.locator('[data-battlefield]').count()==12
                 assert page.evaluate('document.documentElement.scrollWidth<=390')
                 assert page.get_by_role('button',name='Expand Map 04').count()==1
-                page.locator('#randomMap').click()
+                # First manual pick keeps the tile and its screen position.
+                last=page.locator('[data-battlefield="12"]')
+                page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
+                original=last.element_handle()
+                top=original.bounding_box()['y']
+                last.click()
+                page.wait_for_function('Array.from(document.querySelectorAll("[data-battlefield] img")).every(i=>i.complete)')
+                assert abs(original.bounding_box()['y']-top)<1
+                assert last.get_attribute('aria-pressed')=='true'
+                # Force the bottom row, including a repeat pick, from the top.
+                if mode=='pvp':
+                    page.locator('[data-battlefield="11"]').click()
+                page.emulate_media(reduced_motion='reduce' if mode=='pvp' else 'no-preference')
+                page.evaluate("""()=>{
+                  window.scrollTo(0,0);
+                  const random=Math.random;
+                  try{Math.random=()=>.999;document.querySelector('#randomMap').click();}
+                  finally{Math.random=random;}
+                }""")
+                page.wait_for_function("""()=>{
+                  const selected=document.querySelector('[data-battlefield="12"][aria-pressed="true"]');
+                  const footer=document.querySelector('#setupNext').parentElement;
+                  const rect=selected?.getBoundingClientRect();
+                  return rect?.top>=0 && rect.bottom<=Math.min(innerHeight,footer.getBoundingClientRect().top);
+                }""")
+                assert page.locator('#setupNext').inner_text()=='Use 2025 Map 06'
+                assert page.get_by_role('button',name='Expand 2025 Map 06').count()==1
                 page.set_viewport_size({'width':390,'height':665})
                 page.locator('[data-battlefield="06"]').click()
                 page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.3.2
+# Tomb World Battle Guide v11.3.3
+
+## v11.3.3
+
+Random Map scrolls the selected thumbnail into view. Tapping a map keeps the grid in place, including while thumbnails load.
 
 ## v11.3.2
 
