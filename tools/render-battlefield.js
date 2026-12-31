@@ -1,3 +1,33 @@
+// Sample the unobstructed floor between the lower walls and the frame.
+// Blend samples four columns and two rows apart to keep grout lines sharp.
+function floorPattern(ctx){
+  const left=654,top=641,width=270,height=135,overlapX=45,overlapY=63;
+  const sample=ctx.getImageData(left,top,width+overlapX,height+overlapY);
+  const floor=document.createElement('canvas');
+  floor.width=width;floor.height=height;
+  const target=floor.getContext('2d'),pixels=target.createImageData(width,height);
+  const mix=(a,b,t)=>a+(b-a)*t;
+  for(let y=0;y<height;y++){
+    const v=Math.min(1,y/overlapY);
+    for(let x=0;x<width;x++){
+      const u=Math.min(1,x/overlapX);
+      const offset=4*(y*width+x);
+      for(let c=0;c<3;c++){
+        const row=j=>{
+          const i=4*(j*sample.width+x)+c;
+          return u===1?sample.data[i]:mix(sample.data[i+4*width],sample.data[i],u);
+        };
+        pixels.data[offset+c]=v===1?row(y):mix(row(y+height),row(y),v);
+      }
+      pixels.data[offset+3]=255;
+    }
+  }
+  target.putImageData(pixels,0,0);
+  const pattern=ctx.createPattern(floor,'repeat');
+  pattern.setTransform(new DOMMatrix().translate(left,top));
+  return pattern;
+}
+
 /*
  * Render a 1070 × 930 setup diagram from the same geometry used by Recon.
  * Run in a local browser with battlefield-tracking.js loaded. The source
@@ -17,8 +47,7 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
   ctx.drawImage(source,0,0);
   ctx.save();
   ctx.beginPath();ctx.roundRect(49,46,972,834,23);ctx.clip();
-  // The original floor repeats every 135px. Keep its grid phase continuous.
-  for(let y=-44;y<880;y+=135)for(let x=-70;x<1021;x+=135)tile(875,631,135,135,x,y);
+  ctx.fillStyle=floorPattern(ctx);ctx.fillRect(0,0,1070,930);
   if(maps.leftDrop(number)){
     ctx.fillStyle='rgba(0,34,69,.55)';ctx.fillRect(59,64,138,797);
     ctx.strokeStyle='#154261';ctx.lineWidth=4;ctx.strokeRect(59,64,138,797);
