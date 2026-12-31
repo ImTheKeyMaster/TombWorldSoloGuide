@@ -73,7 +73,7 @@
     const started = global.performance?.now?.() ?? Date.now();
     const step = now => {
       const current = now ?? global.performance?.now?.() ?? Date.now();
-      const progress = Math.min(1, (current - started) / duration);
+      const progress = Math.max(0, Math.min(1, (current - started) / duration));
       audio.volume = startVolume + (target - startVolume) * progress;
       if (progress < 1) rampFrame = global.requestAnimationFrame(step);
       else { rampFrame = null; onComplete?.(); }

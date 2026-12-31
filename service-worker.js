@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '11.3.3';
+const APP_VERSION = '11.4.0';
 const CACHE_PREFIX = 'tomb-world-battle-guide-';
 const LEGACY_CACHE_PREFIXES = ['tomb-world-solo-guide-'];
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
@@ -23,7 +23,7 @@ const PRECACHE_ASSETS = [
   './Assets/Audio/Recap/v2/O2-Energy-open.mp3',
   './Assets/Audio/Recap/v2/B1-Breach-charge.mp3',
 
-  './', APP_SHELL, `./analytics.js?release=${APP_VERSION}`, `./event-effects.js?v=${APP_VERSION}`, `./audio-capabilities.js?v=${APP_VERSION}`, `./narration.js?v=${APP_VERSION}`, `./narration-transcript.js?v=${APP_VERSION}`, `./ambient.js?v=${APP_VERSION}`, `./dice-sfx.js?v=${APP_VERSION}`, `./app.js?v=${APP_VERSION}`, `./camera-webrtc.js?v=${APP_VERSION}`, `./camera-feed.js?v=${APP_VERSION}`, `./battlefield-recon.js?v=${APP_VERSION}`, `./battlefield-tracking.js?v=${APP_VERSION}`, `./battle-recap.js?v=${APP_VERSION}`, `./battlefield-tracking.css?v=${APP_VERSION}`, `./battlefield-recon.css?v=${APP_VERSION}`, `./fight-portrait-scale.js?v=${APP_VERSION}`, `./mission-engine.js?v=${APP_VERSION}`, `./persistence.js?v=${APP_VERSION}`, `./deadly-encounters.js?v=${APP_VERSION}`, `./styles.css?v=${APP_VERSION}`,
+  './', APP_SHELL, `./analytics.js?release=${APP_VERSION}`, `./event-effects.js?v=${APP_VERSION}`, `./audio-capabilities.js?v=${APP_VERSION}`, `./narration.js?v=${APP_VERSION}`, `./narration-transcript.js?v=${APP_VERSION}`, `./ambient.js?v=${APP_VERSION}`, `./dice-sfx.js?v=${APP_VERSION}`, `./betrayal.js?v=${APP_VERSION}`, `./app.js?v=${APP_VERSION}`, `./camera-webrtc.js?v=${APP_VERSION}`, `./camera-feed.js?v=${APP_VERSION}`, `./battlefield-recon.js?v=${APP_VERSION}`, `./battlefield-tracking.js?v=${APP_VERSION}`, `./battle-recap.js?v=${APP_VERSION}`, `./battlefield-tracking.css?v=${APP_VERSION}`, `./battlefield-recon.css?v=${APP_VERSION}`, `./fight-portrait-scale.js?v=${APP_VERSION}`, `./mission-engine.js?v=${APP_VERSION}`, `./persistence.js?v=${APP_VERSION}`, `./deadly-encounters.js?v=${APP_VERSION}`, `./styles.css?v=${APP_VERSION}`,
   './Assets/camera-corner-markers.svg', './manifest.webmanifest', './Assets/favicon.ico', './Assets/icon-180.png', './Assets/icon-192.png', './Assets/icon-512.png', './Assets/icon-1024.png', './Assets/icon-maskable-192.png', './Assets/icon-maskable-512.png', './Assets/Icons/move-to-shoot.svg', './Assets/Images/eliminated-necron-skull.png',
   './Assets/Images/defeat.png', './Assets/Images/victory.png', './Assets/Images/recap-intro.jpg',
   './Assets/Images/TombUI/Deathwatch/Deathwatch_aegis.png',
@@ -73,6 +73,7 @@ const PRECACHE_ASSETS = [
   `./Assets/Maps/mission-04.png?v=${APP_VERSION}`, `./Assets/Maps/mission-05.png?v=${APP_VERSION}`, `./Assets/Maps/mission-06.png?v=${APP_VERSION}`,
   `./Assets/Maps/mission-07.png?v=${APP_VERSION}`, `./Assets/Maps/mission-08.png?v=${APP_VERSION}`, `./Assets/Maps/mission-09.png?v=${APP_VERSION}`,
   `./Assets/Maps/mission-10.png?v=${APP_VERSION}`, `./Assets/Maps/mission-11.png?v=${APP_VERSION}`, `./Assets/Maps/mission-12.png?v=${APP_VERSION}`,
+  `./Assets/Maps/mission-13.png?v=${APP_VERSION}`,
   './Missions/manifest.json',
   './Missions/mission.schema.json', './Missions/definition-01-shifting-labyrinth.json', './Missions/definition-02-demolition-protocol.json', './Missions/definition-03-recover-transponder.json', './Missions/definition-04-destroy-sarcophagus.json', './Missions/definition-05-scout-sub-crypt.json',
   './Missions/01-shifting-labyrinth.json', './Missions/02-demolition-protocol.json',
