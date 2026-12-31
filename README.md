@@ -1,10 +1,14 @@
-# Tomb World Battle Guide v11.4.0
+# Tomb World Battle Guide v11.4.1
+
+## v11.4.1
+
+Betrayal now uses the American spelling of “artifact” and identifies the weapon choice as applying to all Necron Warriors.
 
 ## v11.4.0
 
 Open About to check automatically. Update App appears beside the installed version when a newer release is available.
 
-With Experimental enabled, start a Solo game and choose Nemesis Operatives → Betrayal. The dedicated Tomb World board shows the allied Archivist’s route to the vault. Track five turns, the activation deck, reinforcements, betrayal checks, wounds and the artefact. Optional Recon measures positions. Confirm visibility, movement, melee exchanges, special effects and final objective status on the tabletop. Use Scan Battlefield after placing reinforcements.
+With Experimental enabled, start a Solo game and choose Nemesis Operatives → Betrayal. The dedicated Tomb World board shows the allied Archivist’s route to the vault. Track five turns, the activation deck, reinforcements, betrayal checks, wounds and the artifact. Optional Recon measures positions. Confirm visibility, movement, melee exchanges, special effects and final objective status on the tabletop. Use Scan Battlefield after placing reinforcements.
 
 This scenario uses seven two-point Necron Warriors, banks one initial point and reuses casualties within a ten-model pool. The mission text names a hatch at the vault while the diagram shows A1. The guide allows either a hatch interaction or a breach there. The mission has its own journal and does not generate a video recap.
 

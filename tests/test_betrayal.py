@@ -20,6 +20,7 @@ def test_betrayal():
         page.goto(f'http://127.0.0.1:{server.server_port}/')
         for selector in ['#newGameBtn','[data-game-mode=solo]','[data-mission=betrayal]','#setupNext','#setupNext','[data-player-team=deathwatch]','#setupNext','#randomPlayerTeam','#setupNext']:
             page.click(selector)
+        assert 'Weapon for all Necron Warriors' in page.locator('#gauss').locator('..').inner_text()
         page.check('#setupCameraEnabled')
         page.check('#deployCheck')
         page.evaluate("""()=>{
@@ -30,6 +31,7 @@ def test_betrayal():
         }""")
         page.click('#setupNext')
         assert page.evaluate('window.scan')==['13',13,50],errors
+        assert 'Artifact' in page.inner_text('.vault')
         page.click('[data-vault-unit=A]')
         page.click('[data-vault-action]:has-text("Shoot")')
         page.click('#vaultRoll')
