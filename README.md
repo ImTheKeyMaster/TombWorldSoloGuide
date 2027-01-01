@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.2
+# Tomb World Battle Guide v11.4.3
+
+## v11.4.3
+
+The Betrayal setup map now shows the western Alpha 3 hatch and Alpha 1 breach on the left side of their walls. Camera alignment and saved access states are unchanged.
 
 ## v11.4.2
 

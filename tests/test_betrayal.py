@@ -18,6 +18,36 @@ def test_betrayal():
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.add_init_script("localStorage.setItem('tombWorldSolo.experimentalFeatures.v1','on')")
         page.goto(f'http://127.0.0.1:{server.server_port}/')
+        # Compare the green marker outlines with the ten access sides on the mission card.
+        page.add_script_tag(path=str(ROOT/'tools/render-battlefield.js'))
+        sides=page.evaluate("""async()=>{
+          const maps=mapCore(), source=new Image(), shipped=new Image();
+          source.src='Assets/Maps/mission-02.png';
+          shipped.src='Assets/Maps/mission-13.png';
+          await shipped.decode();
+          const canvas=await renderBattlefield(maps,'13',source);
+          const ctx=canvas.getContext('2d');
+          function readSides(){
+            return maps.geometry('13',{x0:45,y0:45,x1:1035,y1:885,width:30,height:22}).doors.map(({x,y},i)=>{
+              const horizontal=i===1||i===3;
+              const offsets=horizontal?[[0,-19],[0,19]]:[[-19,0],[19,0]];
+              const scores=offsets.map(([dx,dy])=>{
+                const data=ctx.getImageData(Math.round(x+dx)-4,Math.round(y+dy)-4,9,horizontal?9:16).data;
+                let score=0;
+                for(let i=0;i<data.length;i+=4)if(data[i+1]>data[i+2]*1.45&&data[i+1]>45)score++;
+                return score;
+              });
+              if(scores[0]===scores[1])return "ambiguous";
+              return (horizontal?['top','bottom']:['left','right'])[scores[0]>scores[1]?0:1];
+            });
+          }
+          const generated=readSides();
+          ctx.drawImage(shipped,0,0);
+          return [generated,readSides()];
+        }""")
+        expected=['left','top','left','top','right','left','left','left','left','left']
+        assert sides==[expected,expected],sides
+        assert page.evaluate("document.documentElement.scrollWidth<=390")
         for selector in ['#newGameBtn','[data-game-mode=solo]','[data-mission=betrayal]','#setupNext','#setupNext','[data-player-team=deathwatch]','#setupNext','#randomPlayerTeam','#setupNext']:
             page.click(selector)
         assert 'Weapon for all Necron Warriors' in page.locator('#gauss').locator('..').inner_text()
