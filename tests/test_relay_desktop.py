@@ -22,6 +22,41 @@ import usb_camera
 CODE = "0123456789abcdef0123456789abcdef"
 
 class DesktopTests(unittest.TestCase):
+    def test_mac_only_restart_and_address_change(self):
+        mac = "001122334455"
+        ip = "192.168.1.43"
+        events = []
+        with tempfile.TemporaryDirectory() as folder, patch.object(relay, "sys", platform="win32"), \
+             patch.object(relay, "ping"), patch.object(relay, "neighbors") as neighbors, \
+             patch.object(relay, "resolve", return_value="192.168.1.85") as resolve:
+            with self.assertRaisesRegex(ValueError, "IPEVO"):
+                controller.validated_config(dict(mac=mac, code=CODE))
+            cfg = controller.save_config(dict(source="ipevo", mac="00:11:22:33:44:55", code=CODE), folder)
+            self.assertEqual(cfg["url"], "")
+            camera = controller.make_camera(controller.load_config(folder), emit=lambda *e: events.append(e))
+            jpeg = b"\xff\xd8frame\xff\xd9"
+            with patch.object(camera.opener, "open") as op:
+                response = op.return_value.__enter__.return_value
+                response.headers.get_content_type.return_value = "image/jpeg"
+                response.read.return_value = jpeg
+                neighbors.side_effect = [{}, {ip: mac}, {ip: mac}]
+                self.assertEqual(camera.snapshot(), jpeg)
+                self.assertEqual(op.call_args.args[0].full_url, "http://192.168.1.43:8080/?action=snapshot&n=21")
+                neighbors.side_effect = None
+                neighbors.return_value = {ip: "002233445566", "192.168.1.55": mac}
+                self.assertEqual(camera.snapshot(), jpeg)
+                self.assertEqual(camera.last_ip, "192.168.1.55")
+                self.assertEqual(resolve.call_count, 1)
+                neighbors.return_value = {ip: "002233445566"}
+                with self.assertRaisesRegex(RuntimeError, "MAC not found"):
+                    camera.snapshot()
+                self.assertEqual(op.call_count, 2)
+            self.assertFalse(events)
+            self.assertEqual(controller.load_config(folder), cfg)
+            for bad in ("", "ff:ff:ff:ff:ff:ff", "000000000000", "abc"):
+                with self.assertRaises(ValueError):
+                    controller.validated_config(dict(cfg, mac=bad))
+
     def test_migration_and_validation(self):
         old = {"url": "192.168.1.42", "mac": "01:02:03:04:05:06", "code": CODE, "future": True}
         with tempfile.TemporaryDirectory() as folder:
