@@ -21,7 +21,7 @@ router port forwarding or dedicated computer are needed.
    traffic on the public Windows firewall profile. Do not port-forward.
 4. The relay window displays the PC relay name and a private 32-character pairing code. Copy it
    securely to the iPhone once (do not publish it or share it with others).
-5. Open your existing Tomb World Solo PWA, update to 10.2.9 or later, enable
+5. Open your existing Tomb World Solo PWA, update to 11.4.5 or later, enable
    Experimental mode, and open Camera Connection. Confirm **JR-Mini-PC** (or the name shown in the relay window), enter the pairing code and
    tap **Connect WebRTC Relay** once. The app stores both locally and connects
    automatically as new captures are needed. A transient transport failure gets one automatic retry; no re-pairing is needed. Stay on the same home Wi-Fi.
