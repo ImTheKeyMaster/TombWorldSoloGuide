@@ -35,7 +35,7 @@ function floorPattern(ctx){
  */
 // List panel IDs along each wall, from a to b. A prefix "-" puts the
 // label on the other side of the wall. Art never defines the collision mesh.
-const betrayalAccessSides = ["left","top","left","top","right","left","left","left","left","left"];
+const betrayalAccessSides = ["left","top","right","top","left","left","left","left","left","right"];
 async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
   await source.decode();
   const board={x0:45,y0:45,x1:1035,y1:885,width:30,height:22};

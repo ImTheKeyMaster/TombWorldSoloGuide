@@ -18,7 +18,7 @@ def test_betrayal():
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.add_init_script("localStorage.setItem('tombWorldSolo.experimentalFeatures.v1','on')")
         page.goto(f'http://127.0.0.1:{server.server_port}/')
-        # Compare the green marker outlines with the ten access sides on the mission card.
+        # Compare the green marker outlines with the ten confirmed access sides on the setup map.
         page.add_script_tag(path=str(ROOT/'tools/render-battlefield.js'))
         sides=page.evaluate("""async()=>{
           const maps=mapCore(), source=new Image(), shipped=new Image();
@@ -45,7 +45,7 @@ def test_betrayal():
           ctx.drawImage(shipped,0,0);
           return [generated,readSides()];
         }""")
-        expected=['left','top','left','top','right','left','left','left','left','left']
+        expected=['left','top','right','top','left','left','left','left','left','right']
         assert sides==[expected,expected],sides
         assert page.evaluate("document.documentElement.scrollWidth<=390")
         for selector in ['#newGameBtn','[data-game-mode=solo]','[data-mission=betrayal]','#setupNext','#setupNext','[data-player-team=deathwatch]','#setupNext','#randomPlayerTeam','#setupNext']:

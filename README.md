@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.3
+# Tomb World Battle Guide v11.4.4
+
+## v11.4.4
+
+Both Alpha 1 breaches on Betrayal now face right. The lower-left Beta 3 hatch faces left.
 
 ## v11.4.3
 
