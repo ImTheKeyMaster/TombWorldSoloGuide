@@ -106,6 +106,32 @@ def firewall(allow):
         marker.unlink(missing_ok=True)
 
 
+def settings_entry(parent, variable):
+    entry = ttk.Entry(parent, textvariable=variable)
+    menu = tk.Menu(entry, tearoff=False)
+
+    def edit(action):
+        entry.event_generate(action)
+        return "break"  # Do not run the class shortcut a second time.
+
+    for label, key in (("Cut", "x"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a")):
+        action = "<<" + label.replace(" ", "") + ">>"
+        menu.add_command(label=label, accelerator="Ctrl+" + key.upper(),
+                         command=lambda a=action: edit(a))
+        entry.bind(f"<Control-KeyPress-{key}>", lambda event, a=action: edit(a))
+
+    def popup(event):
+        entry.focus_set()
+        state = "normal" if entry.selection_present() else "disabled"
+        menu.entryconfigure("Cut", state=state)
+        menu.entryconfigure("Copy", state=state)
+        menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    entry.bind("<Button-3>", popup)
+    return entry
+
+
 class RelayWindow:
     def __init__(self, root, directory=DATA_DIR, *, minimized=False, tray=True, autostart=True):
         self.root, self.directory = root, Path(directory)
@@ -224,7 +250,7 @@ class RelayWindow:
         self.device=tk.StringVar(value=self.draft.get("device", ""))
         self.resolution=tk.StringVar(value=self.draft.get("resolution", "1920x1080"))
         ttk.Label(config,text="Relay name",style="Panel.TLabel").grid(row=1,column=0,sticky="w",padx=(0,10),pady=3)
-        ttk.Entry(config,textvariable=self.hostname).grid(row=1,column=1,columnspan=2,sticky="ew",pady=3)
+        settings_entry(config,self.hostname).grid(row=1,column=1,columnspan=2,sticky="ew",pady=3)
         ttk.Label(config,text="Camera source",style="Panel.TLabel").grid(row=2,column=0,sticky="w",padx=(0,10),pady=3)
         source_picker=ttk.Combobox(config,textvariable=self.source,state="readonly",values=("Network camera", "USB / Windows camera"))
         source_picker.grid(row=2,column=1,columnspan=2,sticky="ew",pady=3)
@@ -234,7 +260,7 @@ class RelayWindow:
         self.network_fields.columnconfigure(1,weight=1)
         for i,(label,var) in enumerate((("Camera address / URL",self.url),("Camera MAC (optional)",self.mac))):
             ttk.Label(self.network_fields,text=label,style="Panel.TLabel").grid(row=i,column=0,sticky="w",padx=(0,10),pady=3)
-            ttk.Entry(self.network_fields,textvariable=var).grid(row=i,column=1,sticky="ew",pady=3)
+            settings_entry(self.network_fields,var).grid(row=i,column=1,sticky="ew",pady=3)
         self.usb_fields=ttk.Frame(config,style="Panel.TFrame")
         self.usb_fields.grid(row=3,column=0,columnspan=3,sticky="ew")
         self.usb_fields.columnconfigure(1,weight=1)
@@ -680,6 +706,21 @@ def smoke_test(output):
         win=RelayWindow(root,folder,tray=False,autostart=False)
         root.update_idletasks()
         assert win.hostname.get()=="JR-Mini-PC" and win.code.get()==old["code"]
+        address = win.network_fields.grid_slaves(row=0, column=1)[0]
+        menu = next(child for child in address.winfo_children() if isinstance(child, tk.Menu))
+        menu.invoke("Select All")
+        menu.invoke("Cut")
+        assert not win.url.get() and root.clipboard_get() == old["url"]
+        menu.invoke("Paste")
+        assert win.url.get() == old["url"]
+        root.clipboard_clear()
+        root.clipboard_append("http://192.168.1.43:8080/?action=snapshot&n=21")
+        menu.invoke("Select All")
+        menu.invoke("Paste")
+        assert win.url.get() == root.clipboard_get()
+        menu.invoke("Select All")
+        menu.invoke("Copy")
+        assert root.clipboard_get() == win.url.get()
         win.reveal()
         assert not win.code_entry.cget("show")
         win.reveal()

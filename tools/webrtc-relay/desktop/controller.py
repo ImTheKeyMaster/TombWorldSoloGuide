@@ -14,7 +14,7 @@ from pathlib import Path
 import relay
 import usb_camera
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 PRODUCT = "Tomb World Camera Relay"
 DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TombWorldWebRTC"
 
