@@ -36,18 +36,24 @@
     const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(value.iv),additionalData:enc.encode(type+':'+src+':'+dst)},key,un64(value.data));
     return JSON.parse(dec.decode(bytes));
   }
-  // PeerJS validates SDP-shaped signaling before forwarding it. The outer
-  // description contains only a dummy address and the authenticated envelope;
-  // the actual SDP stays encrypted and is only used after decryption.
-  function signalingDescription(type,box){
-    return {type,sdp:'v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n'+
-      'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=sctp-port:5000\r\n'+
-      'a=x-tws-encrypted:'+box.iv+'.'+box.data+'\r\n'};
+  // Negotiate signaling separately. Never set this local description or
+  // gather its candidates. Only the authenticated inner session carries data.
+  async function signalingOffer(){
+    const signaling=new RTCPeerConnection({iceServers:[]});
+    try{
+      signaling.createDataChannel('tws-camera');
+      const {sdp}=await signaling.createOffer();
+      if(/^a=candidate:/m.test(sdp))throw Error('Unexpected signaling address.');
+      return sdp;
+    }finally{signaling.close();}
+  }
+  function signalingDescription(type,box,sdp){
+    return {type,sdp:sdp.trimEnd()+'\r\na=x-tws-encrypted:'+box.iv+'.'+box.data+'\r\n'};
   }
   function signalingBox(payload,type){
     const description=payload?.sdp;
     if(description?.type!==type||typeof description.sdp!=='string'||description.sdp.length>61000)
-      throw Error('Invalid relay signaling description. Update the Windows relay to 10.2.9.');
+      throw Error('Invalid relay signaling description. Update the Windows relay to 1.1.3.');
     const matches=description.sdp.split(/\r?\n/).filter(line=>line.startsWith('a=x-tws-encrypted:'));
     const match=matches.length===1&&/^a=x-tws-encrypted:([A-Za-z0-9+/]{16})\.([A-Za-z0-9+/]+={0,2})$/.exec(matches[0]);
     if(!match||match[2].length>60000)throw Error('Invalid encrypted relay signaling.');
@@ -115,7 +121,8 @@
           ws.onclose=event=>{
             clearInterval(c.heartbeat);
             if(c.closed||c.signalingDone||c.answered||c.answerPending)return;
-            discard('WebRTC signaling closed (code '+event.code+') while '+c.phase+'.',true);
+            const hint=event.code===1008?' Update the Windows Camera Relay to 1.1.3 and reconnect.':'';
+            discard('WebRTC signaling closed (code '+event.code+') while '+c.phase+'.'+hint,event.code!==1008);
           };
           ws.onmessage=async event=>{
             if(c.closed)return;
@@ -125,9 +132,10 @@
                 c.offered=true;c.phase='preparing encrypted offer';
                 c.heartbeat=setInterval(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:'HEARTBEAT'}));},5000);
                 await pc.setLocalDescription(await pc.createOffer());await gather(pc);
-                const box=await seal(auth.key,'OFFER',client,auth.id,{session,time:Date.now(),hostname:this.hostname,sdp:pc.localDescription.sdp});
+                const handshake=await signalingOffer();
+                const box=await seal(auth.key,'OFFER',client,auth.id,{session,handshake,time:Date.now(),hostname:this.hostname,sdp:pc.localDescription.sdp});
                 if(!c.closed){
-                  ws.send(JSON.stringify({type:'OFFER',dst:auth.id,payload:{connectionId:session,type:'data',label:'tws-camera',serialization:'raw',reliable:true,sdp:signalingDescription('offer',box)}}));
+                  ws.send(JSON.stringify({type:'OFFER',dst:auth.id,payload:{connectionId:session,type:'data',label:'tws-camera',serialization:'raw',reliable:true,sdp:signalingDescription('offer',box,handshake)}}));
                   c.phase='waiting for relay answer';
                 }
               }else if(m.type==='ANSWER'&&m.src===auth.id&&!c.answered&&!c.answerPending&&m.payload?.connectionId===session){
@@ -135,7 +143,7 @@
                 const answer=await unseal(auth.key,'ANSWER',auth.id,client,signalingBox(m.payload,'answer'));
                 if(answer.session!==session)throw Error('Unexpected relay answer.');
                 if(answer.error==='hostname')throw Error('PC relay name does not match '+this.hostname+'. Check the name in Windows setup.');
-                if(typeof answer.hostname!=='string')throw Error('Update the Windows relay to 10.2.9 or later.');
+                if(typeof answer.hostname!=='string')throw Error('Update the Windows relay to 1.1.3 or later.');
                 if(normalizeHostname(answer.hostname).toLowerCase()!==this.hostname.toLowerCase()||typeof answer.sdp!=='string')throw Error('Unexpected relay name or answer.');
                 // Both descriptions contain the gathered ICE candidates. Once
                 // the encrypted answer is authenticated, signaling may close
