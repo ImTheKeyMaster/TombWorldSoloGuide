@@ -136,10 +136,15 @@ def stream_jpeg(response):
 
 class Camera:
     def __init__(self, url, mac=''):
-        self.url = target(url)
+        self.url = target(url) if url else None
         self.mac = re.sub(r'[^a-fA-F0-9]', '', mac).lower()
         if self.mac and len(self.mac) != 12:
             raise ValueError('MAC address must have 12 hex digits.')
+        if self.url is None:
+            if not self.mac or self.mac == '0' * 12 or int(self.mac[:2], 16) & 1:
+                raise ValueError('Enter a camera address or a valid unicast camera MAC.')
+            if sys.platform != 'win32':
+                raise ValueError('MAC-only camera discovery requires Windows.')
         self.last_ip = None
         self.last_scan = float("-inf")
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -147,7 +152,7 @@ class Camera:
     def read(self, ip):
         if not private(ip):
             raise ValueError('Camera address must be private.')
-        u = self.url
+        u = self.url or target(ip)
         # Pin the resolved address, never follow redirects or accept client-supplied URLs.
         url = urllib.parse.urlunsplit(('http', f'{ip}:{u.port or 80}', u.path or '/', u.query, ''))
         with self.opener.open(urllib.request.Request(url, headers={'Cache-Control': 'no-cache'}), timeout=3) as response:
@@ -167,12 +172,12 @@ class Camera:
 
     def snapshot(self):
         try:
-            configured = resolve(self.url.hostname, self.url.port or 80)
+            configured = resolve(self.url.hostname, self.url.port or 80) if self.url else None
         except (OSError, ValueError):
             configured = None
         seen = set()
         for ip in [self.last_ip, configured] + [i for i, m in neighbors().items() if self.mac and m == self.mac]:
-            if not ip or ip in seen:
+            if not ip or ip in seen or not private(ip):
                 continue
             seen.add(ip)
             if self.mac and sys.platform == 'win32':
@@ -181,18 +186,27 @@ class Camera:
                     continue
             try:
                 return self.read(ip)
-            except (OSError, ValueError):
-                pass
-        # Only discover when needed, by exact MAC on the configured private /24.
+            except (OSError, ValueError) as exc:
+                if self.url is None:
+                    raise RuntimeError(f'Camera found at {ip}, but the iZiggi snapshot failed: {exc}') from exc
+        # With no URL, use the PC's private LAN only as a discovery hint.
+        # Never use the PC or the preset camera address as the image source.
+        if self.url is None:
+            try:
+                configured = resolve(socket.gethostname())
+            except (OSError, ValueError) as exc:
+                raise RuntimeError('Cannot identify one private LAN. Enter the camera IP alongside its MAC.') from exc
         if self.mac and configured and sys.platform == 'win32' and time.monotonic() - self.last_scan > 60:
             self.last_scan = time.monotonic()
-            log('Camera address changed; looking for configured MAC on its private /24.')
+            log('Looking for the configured camera MAC on the private LAN.')
             subnet = ipaddress.ip_network(configured + '/24', strict=False)
             with ThreadPoolExecutor(max_workers=32) as pool:
                 list(pool.map(ping, subnet.hosts()))
             for ip, mac in neighbors().items():
                 if mac == self.mac and private(ip):
                     return self.read(ip)
+        if self.url is None:
+            raise RuntimeError('Camera MAC not found on this LAN. Check the Wi-Fi MAC and network, or add the camera IP.')
         raise RuntimeError('Camera unreachable or identity mismatch. Check power, Wi-Fi, camera IP and MAC in setup.')
 
 class Relay:

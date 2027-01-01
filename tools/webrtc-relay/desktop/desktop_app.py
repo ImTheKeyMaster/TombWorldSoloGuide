@@ -27,6 +27,7 @@ import usb_camera
 from controller import (DATA_DIR, PRODUCT, VERSION, InstanceLock, RelayController,
                         load_config, new_config, save_config, validated_config, test_camera, apply_discovery)
 
+SOURCES = {"network": "Network camera", "ipevo": "IPEVO iZiggi", "usb": "USB / Windows camera"}
 ASSETS = Path(__file__).resolve().parent
 EXE = Path(sys.executable).resolve()
 FROZEN = getattr(sys, "frozen", False)
@@ -246,20 +247,21 @@ class RelayWindow:
         self.url=tk.StringVar(value=self.draft["url"])
         self.mac=tk.StringVar(value=self.draft["mac"])
         self.code=tk.StringVar(value=self.draft["code"])
-        self.source=tk.StringVar(value="USB / Windows camera" if self.draft.get("source")=="usb" else "Network camera")
+        self.source=tk.StringVar(value=SOURCES[self.draft.get("source", "network")])
+        self.address_label=tk.StringVar()
         self.device=tk.StringVar(value=self.draft.get("device", ""))
         self.resolution=tk.StringVar(value=self.draft.get("resolution", "1920x1080"))
         ttk.Label(config,text="Relay name",style="Panel.TLabel").grid(row=1,column=0,sticky="w",padx=(0,10),pady=3)
         settings_entry(config,self.hostname).grid(row=1,column=1,columnspan=2,sticky="ew",pady=3)
         ttk.Label(config,text="Camera source",style="Panel.TLabel").grid(row=2,column=0,sticky="w",padx=(0,10),pady=3)
-        source_picker=ttk.Combobox(config,textvariable=self.source,state="readonly",values=("Network camera", "USB / Windows camera"))
+        source_picker=ttk.Combobox(config,textvariable=self.source,state="readonly",values=tuple(SOURCES.values()))
         source_picker.grid(row=2,column=1,columnspan=2,sticky="ew",pady=3)
         source_picker.bind("<<ComboboxSelected>>", lambda event: self.update_source())
         self.network_fields=ttk.Frame(config,style="Panel.TFrame")
         self.network_fields.grid(row=3,column=0,columnspan=3,sticky="ew")
         self.network_fields.columnconfigure(1,weight=1)
-        for i,(label,var) in enumerate((("Camera address / URL",self.url),("Camera MAC (optional)",self.mac))):
-            ttk.Label(self.network_fields,text=label,style="Panel.TLabel").grid(row=i,column=0,sticky="w",padx=(0,10),pady=3)
+        for i,(label,var) in enumerate((("Camera IP / URL",self.url),("Camera MAC (optional)",self.mac))):
+            ttk.Label(self.network_fields,text=label,textvariable=self.address_label if i==0 else "",style="Panel.TLabel").grid(row=i,column=0,sticky="w",padx=(0,10),pady=3)
             settings_entry(self.network_fields,var).grid(row=i,column=1,sticky="ew",pady=3)
         self.usb_fields=ttk.Frame(config,style="Panel.TFrame")
         self.usb_fields.grid(row=3,column=0,columnspan=3,sticky="ew")
@@ -449,7 +451,9 @@ class RelayWindow:
             self.finish_quit()
 
     def update_source(self):
-        usb = self.source.get() == "USB / Windows camera"
+        ipevo = self.source.get() == SOURCES["ipevo"]
+        self.address_label.set("IP / URL (or MAC below)" if ipevo else "Camera address / URL")
+        usb = self.source.get() == SOURCES["usb"]
         if usb:
             self.network_fields.grid_remove()
             self.usb_fields.grid()
@@ -472,7 +476,7 @@ class RelayWindow:
 
     def fields(self):
         return {**self.draft,"hostname":self.hostname.get(),"url":self.url.get(),"mac":self.mac.get(),
-                "source":"usb" if self.source.get()=="USB / Windows camera" else "network",
+                "source":next(key for key, label in SOURCES.items() if label == self.source.get()),
                 "device":self.device.get(), "resolution":self.resolution.get()}
 
     def show_preview(self, jpeg):
@@ -725,6 +729,12 @@ def smoke_test(output):
         assert not win.code_entry.cget("show")
         win.reveal()
         assert win.code_entry.cget("show")
+        win.source.set("IPEVO iZiggi")
+        win.update_source()
+        win.url.set("")
+        win.save()
+        assert load_config(folder)["source"] == "ipevo"
+        assert load_config(folder)["url"] == "" and load_config(folder)["mac"] == old["mac"]
         win.url.set("192.168.10.21")
         win.save()
         saved=load_config(folder)

@@ -23,12 +23,14 @@ def validated_config(config):
     """Keep existing keys and credentials; never silently replace a damaged code."""
     result = dict(config)
     result["hostname"] = relay.normalize_hostname(result.get("hostname", relay.DEFAULT_HOSTNAME))
-    result["url"] = str(result["url"]).strip()
+    result["url"] = str(result.get("url", "")).strip()
     result["mac"] = str(result.get("mac", "")).strip()
     mode = result.get("source", "network")
     if mode == "usb":
         result["device"], result["resolution"] = usb_camera.validate(result.get("device", ""), result.get("resolution", "Auto"))
-    elif mode == "network":
+    elif mode in ("ipevo", "network"):
+        if mode == "network" and not result["url"]:
+            raise ValueError("Enter a camera address or choose IPEVO iZiggi for MAC-only setup.")
         relay.Camera(result["url"], result["mac"])
     else:
         raise ValueError("Unknown camera source.")
@@ -102,7 +104,7 @@ class DesktopCamera(relay.Camera):
 
     def read(self, ip):
         data = super().read(ip)
-        if (self.mac and sys.platform == "win32" and re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", self.url.hostname)
+        if (self.url and self.mac and sys.platform == "win32" and re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", self.url.hostname)
                 and ip != self.url.hostname):
             old = self.address
             # Keep the original port (including implicit HTTP port), path and query.
@@ -117,7 +119,7 @@ def apply_discovery(saved, fields, change, directory, *, testing=False):
     old, new, mac = change
 
     def matches(config, allow_empty=False):
-        if not config or config.get("source", "network") != "network" or config["url"].strip() != old:
+        if not config or config.get("source", "network") not in ("network", "ipevo") or config["url"].strip() != old:
             return False
         actual = re.sub(r"[^a-fA-F0-9]", "", config["mac"]).lower()
         return actual == mac or (allow_empty and not config["mac"].strip())
