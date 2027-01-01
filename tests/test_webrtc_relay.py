@@ -70,6 +70,8 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         typ = m['type'].lower()
                         assert m['payload']['type'] == 'data'
                         assert m['payload']['sdp']['sdp'].startswith('v=0\r\no=')
+                        description = m['payload']['sdp']['sdp']
+                        assert 'a=ice-ufrag:' in description and 'a=fingerprint:' in description
                         relay.signaling_box(m['payload'], typ)
                     except (AssertionError, KeyError, TypeError, ValueError):
                         await ws.close(code=1000)
@@ -123,8 +125,12 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
                         for m in messages:
                             desc = m['payload']['sdp']['sdp']
                             self.assertNotIn('a=candidate:', desc)
-                            self.assertNotIn('a=fingerprint:', desc)
-                            self.assertNotIn('a=ice-ufrag:', desc)
+                            box = relay.signaling_box(m['payload'], m['type'].lower())
+                            src = m['src']
+                            inner = relay.unseal(service.cipher, m['type'], src, m['dst'], box)
+                            for line in inner['sdp'].splitlines():
+                                if line.startswith(('a=fingerprint:', 'a=ice-ufrag:', 'a=ice-pwd:')):
+                                    self.assertNotIn(line, desc)
                             self.assertIn('0.0.0.0', desc)
                             self.assertIn('a=x-tws-encrypted:', desc)
                         # The old raw-box message reproduces the broker's code 1000.
@@ -302,9 +308,13 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         import time
         try:
             await client.setLocalDescription(await client.createOffer())
+            public = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+            public.createDataChannel('tws-camera')
+            handshake = (await public.createOffer()).sdp
+            await public.close()
             offer = relay.seal(service.cipher, 'OFFER', client_id, service.peer,
-                               {'session':session, 'time':time.time()*1000, 'sdp':client.localDescription.sdp})
-            await service.offer(Socket(), {'src':client_id,'payload':{'connectionId':session,'sdp':relay.signaling_description('offer', offer)}})
+                               {'session':session, 'handshake':handshake, 'time':time.time()*1000, 'sdp':client.localDescription.sdp})
+            await service.offer(Socket(), {'src':client_id,'payload':{'connectionId':session,'sdp':relay.signaling_description('offer', offer, handshake)}})
             await asyncio.wait_for(opened.wait(), 5)
             self.assertEqual(camera.requests, 0)
             for request in ['3'*32,'4'*32]:
@@ -351,7 +361,7 @@ class WebRTCTest(unittest.IsolatedAsyncioTestCase):
         peer, cipher = relay.identity(CODE)
         box = relay.seal(cipher, 'OFFER', 'sender', peer, {'sdp':'abc'})
         self.assertEqual(relay.unseal(cipher, 'OFFER', 'sender', peer, box), {'sdp':'abc'})
-        desc = relay.signaling_description('offer', box)
+        desc = relay.signaling_description('offer', box, 'v=0')
         self.assertEqual(relay.signaling_box({'sdp':desc}, 'offer'), box)
         for malformed in ({'box':box}, {'sdp':{'type':'answer','sdp':desc['sdp']}}, {'sdp':{'type':'offer','sdp':desc['sdp']+desc['sdp']}}, {'sdp':{'type':'offer','sdp':'v=0'}}):
             with self.assertRaises((KeyError, ValueError)):

@@ -1,10 +1,10 @@
-# Tomb World Camera Relay 1.1.2 (Windows x64)
+# Tomb World Camera Relay 1.1.3 (Windows x64)
 
-A native, lightweight Windows companion to the Tomb World Solo PWA. It uses the same on-demand WebRTC engine as the previous command-window relay. Version 1.1.2 is the desktop app version, independent of the PWA version.
+A native, lightweight Windows companion to the Tomb World Solo PWA. It uses the same on-demand WebRTC engine as the previous command-window relay. Version 1.1.3 is the desktop app version, independent of the PWA version.
 
 ## Install / upgrade
 
-1. Download the published **TombWorldCameraRelay-Setup-1.1.2.exe** from the repository's [Releases](https://github.com/ImTheKeyMaster/TombWorldSoloGuide/releases).
+1. Download the published **TombWorldCameraRelay-Setup-1.1.3.exe** from the repository's [Releases](https://github.com/ImTheKeyMaster/TombWorldSoloGuide/releases).
 2. Close the old relay command window (or choose Quit from the new app's tray menu before updating). Run the installer. Windows may display an unsigned-publisher warning; the app is not code-signed. Only install a build from the repository you trust.
 3. Choose whether to start minimized at sign-in. An existing legacy Startup shortcut is detected and the option is selected for you. The installer removes the three legacy desktop shortcuts and Startup shortcut, not the legacy Python installation or its settings.
 4. Open **Tomb World Camera Relay** from Start. Existing camera configuration, name and pairing code are read directly from your existing user-local settings. A new installation prompts for a camera source before starting the relay. Save the camera settings once, and let the app connect.

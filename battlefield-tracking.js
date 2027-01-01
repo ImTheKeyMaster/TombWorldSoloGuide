@@ -3047,7 +3047,8 @@ function trackingUI(){
           hideCapturePreview();
           cameraState.textContent=signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
           connection.reportCamera(cameraState.textContent,'error');
-          tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':movingKey()?'Refresh to retry, or continue without tracking.':'Refresh the camera to try again, or use the manual guide.');
+          if(e.message?.includes('code 1008'))tell('The signaling service closed the connection. Check the Windows relay version.');
+          else tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':movingKey()?'Refresh to retry, or continue without tracking.':'Refresh the camera to try again, or use the manual guide.');
         }
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }

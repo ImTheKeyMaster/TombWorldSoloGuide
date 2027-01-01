@@ -56,14 +56,24 @@ def unseal(cipher, typ, src, dst, box):
                           f'{typ}:{src}:{dst}'.encode())
     return json.loads(data)
 
-def signaling_description(typ, box):
-    # PeerJS validates SDP syntax. Only the encrypted envelope is carried
-    # here, never the genuine ICE addresses or DTLS fingerprint.
-    return {'type': typ, 'sdp': (
-        'v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n'
-        'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n'
-        'a=mid:0\r\na=sctp-port:5000\r\n'
-        f"a=x-tws-encrypted:{box['iv']}.{box['data']}\r\n")}
+async def signaling_answer(handshake):
+    # Only parse the authenticated, candidate-free offer. Never connect this
+    # disposable negotiation or expose the camera transport's credentials.
+    if (not isinstance(handshake, str) or len(handshake) > 8192 or
+            'a=candidate:' in handshake or
+            [line.split()[0] for line in handshake.splitlines() if line.startswith('m=')] != ['m=application']):
+        raise ValueError('Invalid signaling offer')
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    try:
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=handshake, type='offer'))
+        return (await pc.createAnswer()).sdp
+    finally:
+        await pc.close()
+
+
+def signaling_description(typ, box, handshake):
+    return {'type': typ, 'sdp': handshake.rstrip() + '\r\n' +
+            f"a=x-tws-encrypted:{box['iv']}.{box['data']}\r\n"}
 
 def signaling_box(payload, typ):
     description = payload['sdp']
@@ -245,6 +255,11 @@ class Relay:
                 return
         except Exception:
             return
+        try:
+            handshake = await signaling_answer(offer.get('handshake'))
+        except Exception:
+            log('Unsupported signaling offer. Update the Battle Guide to 11.4.5 or later.')
+            return
         self.replays[session] = now
         # The friendly hostname is inside the authenticated envelope, never the
         # public broker identifier. Old clients can still authenticate by code.
@@ -255,7 +270,7 @@ class Relay:
                 matches = False
             if not matches:
                 box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'error': 'hostname'})
-                await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box)}}))
+                await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box, handshake)}}))
                 return
         log('Authenticated connection request received.')
         pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -295,7 +310,7 @@ class Relay:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=offer['sdp'], type='offer'))
             await pc.setLocalDescription(await pc.createAnswer())
             box = seal(self.cipher, 'ANSWER', self.peer, src, {'session': session, 'hostname': self.hostname, 'sdp': pc.localDescription.sdp})
-            await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box)}}))
+            await ws.send(json.dumps({'type': 'ANSWER', 'dst': src, 'payload': {'connectionId': session, 'type': 'data', 'sdp': signaling_description('answer', box, handshake)}}))
             log('Relay answer sent; waiting for local WebRTC channel.')
         except Exception as exc:
             log(f'Connection setup failed: {type(exc).__name__}')

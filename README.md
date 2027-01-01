@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.4
+# Tomb World Battle Guide v11.4.5
+
+## v11.4.5
+
+Update Windows Camera Relay to 1.1.3 for the new PeerJS handshake. The camera connection uses its own encrypted session details. Existing settings are preserved.
 
 ## v11.4.4
 

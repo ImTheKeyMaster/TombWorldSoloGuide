@@ -60,8 +60,8 @@ The updated app needs the updated relay to verify the name.
 ## How the connection works
 
 The public PeerJS Cloud service (0.peerjs.com) is used only for signaling. It
-receives SDP-shaped offer/answer envelopes containing opaque AES-GCM ciphertext
-and a dummy address (not the actual ICE candidates or fingerprint), a random connection ID,
+receives a separate candidate-free WebRTC negotiation with disposable credentials
+and fingerprint, the encrypted camera session, a random connection ID,
 a hashed pairing identifier, and normal WebSocket connection metadata. The
 PC name is authenticated inside the encrypted offer and answer, not publicly
 registered by name. The
