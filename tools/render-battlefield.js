@@ -35,6 +35,7 @@ function floorPattern(ctx){
  */
 // List panel IDs along each wall, from a to b. A prefix "-" puts the
 // label on the other side of the wall. Art never defines the collision mesh.
+const betrayalAccessSides = ["left","top","left","top","right","left","left","left","left","left"];
 async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
   await source.decode();
   const board={x0:45,y0:45,x1:1035,y1:885,width:30,height:22};
@@ -78,7 +79,10 @@ async function renderBattlefield(maps,number,source,panels=maps.panels(number)){
       let end=0;
       const part=parts.find((_,i)=>(end+=units[i]*length/count)>offset);
       ctx.save();
-      if(part.startsWith('-')===(d.kind==='breach'))ctx.scale(1,-1);
+      // Betrayal card sides follow the access list, independent of label placement.
+      const side=number==='13'?betrayalAccessSides[layout.doors.indexOf(d)]:null;
+      const flip=side ? (side==='right'||side==='top') : part.startsWith('-');
+      if(flip===(d.kind==='breach'))ctx.scale(1,-1);
       if(d.kind==='breach')tile(355,330,54,23,offset-27,0);
       else tile(487,310,54,22,offset-27,-21);
       ctx.restore();
