@@ -3000,11 +3000,68 @@ function trackingUI(){
         if(live()){update();tell('Could not update the photo. Positions preserved. Retry Refresh Camera.');}
       }finally{clearTimeout(timeout);updatingPhoto=false;refresh.disabled=false;}
     }
+    let waitingForCamera=false;
     async function captureCamera(){
       if(stage==='identify'&&setupSide==='player')return refreshTeamPhoto();
       if(!live()){connection.reportCamera('Camera scan is no longer active. Reopen Battlefield Recon and retry.','error');return;}
       const ticket=++seq;positioning=null;controller?.abort();controller=new AbortController();
-      const request=controller,signal=request.signal,timeout=setTimeout(()=>request.abort(),window.TombWorldCamera.isWebRTC?.()?60000:18000);
+      const request=controller,signal=request.signal,normalLimit=window.TombWorldCamera.isWebRTC?.()?60000:18000;
+      let timeout=setTimeout(()=>request.abort(),normalLimit),countdown=null,lastFailure='';
+      waitingForCamera=false;
+      // The relay can be online before the camera serves its first JPEG.
+      // Keep pairing failures and all subsequent gameplay captures on the normal path.
+      async function firstFrame(){
+        if(s.cameraReady||s.frame)return cameraFrame(signal);
+        const deadline=Date.now()+120000;
+        const current=()=>live()&&ticket===seq&&tracking.isConnected;
+        const unavailable=/^(?:WebRTC snapshot timed out|PC relay: (?:Camera unreachable or identity mismatch|Camera MAC not found|Camera found at .*iZiggi snapshot failed|Another camera request is active))/;
+        function tick(){
+          if(!current()){request.abort();return;}
+          const seconds=Math.ceil((deadline-Date.now())/1000);
+          if(seconds<=0){request.abort();return;}
+          cameraState.textContent='Waiting for camera to become available… '+seconds+'s remaining';
+        }
+        try{
+          while(!signal.aborted&&current()&&Date.now()<deadline){
+            const started=Date.now();
+            try{
+              const photo=await cameraFrame(signal);
+              if(signal.aborted||!current()||Date.now()>=deadline)break;
+              s.cameraReady=true;
+              if(countdown!==null){
+                clearTimeout(timeout);
+                timeout=setTimeout(()=>request.abort(),normalLimit);
+              }
+              return photo;
+            }catch(error){
+              if(signal.aborted||!current()||!unavailable.test(error.message))throw error;
+              lastFailure=error.message;
+              if(countdown===null){
+                clearTimeout(timeout);
+                timeout=setTimeout(()=>request.abort(),Math.max(0,deadline-Date.now()));
+                countdown=setInterval(tick,1000);
+                waitingForCamera=true;setRefreshAction('Cancel');refresh.disabled=false;
+                hideCapturePreview();tell('Retrying automatically every 5 seconds.');
+                connection.reportCamera(lastFailure,'busy');
+              }
+              tick();
+              if(signal.aborted)break;
+              await new Promise(resolve=>{
+                const timer=setTimeout(done,Math.max(0,started+5000-Date.now()));
+                function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}
+                signal.addEventListener('abort',done,{once:true});
+              });
+            }
+          }
+          throw Error('Camera startup timed out. '+lastFailure);
+        }finally{
+          clearInterval(countdown);
+          if(countdown!==null&&ticket===seq){
+            waitingForCamera=false;setRefreshAction('Refresh Camera');refresh.disabled=true;
+            if(s.cameraReady)tell('Capturing the battlefield. Keep hands and dice clear of the board.');
+          }
+        }
+      }
       setRefreshAction('Refresh Camera');refresh.disabled=true;stage='photo';cameraState.textContent='Connecting to overhead camera…';connection.reportCamera('Connecting to overhead camera…','busy');tell(movingKey()?'Scanning the moved miniature.':'Capturing the battlefield. Keep hands and dice clear of the board.');
       // Do not allow confirmation against a stale frame while acquiring a fresh one.
       setPlanLayout(false);if(movingKey())get('.rt-manual').textContent='Continue Without Tracking';pendingPlacement=null;dragging=null;hideLoupe();identity.hidden=true;work.hidden=true;resolution.hidden=true;hideCapturePreview();loading.hidden=false;capturePreview.hidden=false;
@@ -3017,14 +3074,14 @@ function trackingUI(){
           // The calibrated overhead camera is stationary during play. A
           // completed move is reviewed by the player; other scans still check
           // board alignment and model identity. Stability polling is setup-only.
-          const next=await cameraFrame(signal);
+          const next=await firstFrame();
           if(!live()||ticket!==seq)return;
           if(signal.aborted)throw Error('Camera timed out');
           acceptCapture(next,true,true);return;
         }
         let previous=null,stable=null,consecutive=0,latest=null,small=null;
         for(let i=0;i<12&&live()&&ticket===seq;i++){
-          const next=await cameraFrame(signal);
+          const next=i===0?await firstFrame():await cameraFrame(signal);
           if(!live()||ticket!==seq)return;
           if(signal.aborted)throw Error('Camera timed out');
           latest=next;small=thumbnail(next);
@@ -3060,7 +3117,8 @@ function trackingUI(){
       }catch(e){
         if(ticket===seq&&live()){
           hideCapturePreview();
-          cameraState.textContent=signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
+          cameraState.textContent=signal.aborted&&lastFailure&&!s.cameraReady?'Camera startup timed out. '+lastFailure:
+            signal.aborted?'Camera timed out. Check connection and feed URL.':e.message;
           connection.reportCamera(cameraState.textContent,'error');
           if(e.message?.includes('code 1008'))tell('The signaling service closed the connection. Check the Windows relay version.');
           else tell(config.setup?'Refresh to retry, or open the Game Menu under Camera Connection to turn the camera off.':movingKey()?'Refresh to retry, or continue without tracking.':'Refresh the camera to try again, or use the manual guide.');
@@ -3068,6 +3126,11 @@ function trackingUI(){
       }finally{clearTimeout(timeout);if(ticket===seq&&live())refresh.disabled=false;}
     }
     refresh.onclick=()=>{
+      if(waitingForCamera){
+        waitingForCamera=false;cancelCapture();setRefreshAction('Refresh Camera');
+        cameraState.textContent='Camera startup cancelled.';connection.reportCamera(cameraState.textContent);
+        tell('Tap Refresh Camera to try again.');return;
+      }
       if(guide&&stage==='identify'){resumeGuide();return;}
       if(positioning){
         positioning.capture=true;refresh.disabled=true;

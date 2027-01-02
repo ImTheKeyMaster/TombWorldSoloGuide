@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.5.0
+# Tomb World Battle Guide v11.5.1
+
+## v11.5.1
+
+Battlefield Recon retries unavailable Windows relay cameras every five seconds for up to two minutes on first capture. Cancel stops the countdown. Scans continue automatically when the first image arrives. Later captures retain their existing timeouts.
 
 ## v11.5.0
 
