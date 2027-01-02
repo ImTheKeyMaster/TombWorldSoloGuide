@@ -46,6 +46,7 @@ def test_recon_checkpoint():
                 persistBoard:()=>localStorage.setItem('game',JSON.stringify(token)),
                 storageWarning:()=>window.failed=true,
                 measure:true,identifyAll:!['move','far'].includes(mode),movingKey:['move','far'].includes(mode)?'A':null,moveRadius:3,
+                validateMove:()=>window.offPath?'Follow the marked path.':'',
                 rescan:mode==='rescan',complete:positions=>window.result=positions,
                 manual:()=>{},actionOrder:()=>[]
               });
@@ -81,7 +82,24 @@ def test_recon_checkpoint():
             assert not page.get_by_text('Confirm New Position',exact=True).count()
             assert not page.evaluate('!!window.result')
             open_scan('move')
-            click('Confirm New Position')
+            confirm=page.get_by_text('Confirm New Position',exact=True)
+            confirm.wait_for()
+            canvas=page.locator('.recon-frame canvas')
+            box=canvas.bounding_box()
+            def place(x):
+                canvas.tap(position={'x':box['width']*(x-36)/528,'y':box['height']*73.6/387.2})
+            place(250)
+            confirm.tap()
+            assert not page.evaluate('!!window.result')
+            assert '3″' in page.locator('.rt-recommendation').inner_text()
+            place(140)
+            assert '3″' not in page.locator('.rt-recommendation').inner_text()
+            page.evaluate('window.offPath=true')
+            confirm.tap()
+            assert page.get_by_text('Follow the marked path.',exact=True).is_visible()
+            assert not page.evaluate('!!window.result')
+            page.evaluate('window.offPath=false')
+            confirm.tap()
             page.wait_for_function('!!window.result')
             assert page.evaluate('result.A.x>5 && reads===1')
             open_scan('rescan')

@@ -2476,6 +2476,33 @@ function trackingUI(){
         if(live()&&guide===run&&!run.review&&stage==='identify')guideTimer=setTimeout(scanGuide,1100);
       }
     }
+    function moveReviewError(){
+      if(!positions[selected])return 'Select the miniature’s new position on the photo.';
+      if(outsideMoveRadius(positions[selected])){
+        const origin=s.positions[config.movingKey];
+        const distance=core.dist(core.physical(origin,board),core.physical(positions[selected],board));
+        return 'Marker is '+distance.toFixed(1)+'″ from the start. Check the marker and miniature against the dashed '+config.moveRadius+'″ circle.';
+      }
+      if(config.validateMove&&mapLayout)return config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
+    }
+    function showMoveFeedback(error){
+      const note=recommendation.querySelector('.rt-move-feedback');
+      if(!note)return;
+      const text=error||'Drag the highlighted marker to adjust it if needed.';
+      if(note.textContent!==text)note.textContent=text;
+      note.classList.toggle('rt-move-warning',Boolean(error));
+    }
+    function paintMoveReview(){
+      showMoveFeedback(moveReviewError());
+      if(!positions[selected]||!outsideMoveRadius(positions[selected]))return;
+      const origin=s.positions[config.movingKey],ctx=canvas.getContext('2d');
+      const rx=config.moveRadius*(board.x1-board.x0)/board.width;
+      const ry=config.moveRadius*(board.y1-board.y0)/board.height;
+      ctx.save();ctx.setLineDash([7,5]);ctx.beginPath();
+      ctx.ellipse(origin.x,origin.y,rx,ry,0,0,Math.PI*2);
+      ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.stroke();
+      ctx.strokeStyle='#ffd077';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
+    }
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
@@ -2484,6 +2511,7 @@ function trackingUI(){
       // Guided bases already have a single numbered ring at the measured centre.
       const visible=guide&&stage==='identify'?Object.fromEntries(Object.entries(positions).filter(([k])=>!guide.targets[k])):positions;
       draw(canvas,frame,visible,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,reused,['identify','move-review'].includes(stage)?selected:null);
+      if(stage==='move-review')paintMoveReview();
       if(['control-review','correct-shot'].includes(stage)&&contactReview){
         const ctx=canvas.getContext('2d');
         for(const key of [contactReview.actor.key,...contactReview.contacts.map(c=>c.key)]){
@@ -2561,17 +2589,13 @@ function trackingUI(){
         const m=models.find(m=>m.key===selected);
         tell('Confirm the new miniature position.');
         const info=document.createElement('div');info.className='rt-plan';
-        info.innerHTML='<strong>'+esc(m.name)+' · New Position</strong><p>Drag the highlighted marker to adjust it if needed.</p>';
+        info.innerHTML='<strong>'+esc(m.name)+' · New Position</strong><p class="rt-move-feedback" role="status"></p>';
         recommendation.hidden=false;recommendation.append(info);
         const confirm=button('Confirm New Position',()=>{
-          if(!live()||dragging||!positions[selected])return;
-          if(outsideMoveRadius(positions[selected])){
-            tell('The marker is beyond the movement allowance. Adjust it or refresh the camera.');return;
-          }
-          if(config.validateMove&&mapLayout){
-            const error=config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
-            if(error){tell(error);return;}
-          }
+          if(!live())return showMoveFeedback('Camera tracking is no longer active. Reopen the movement guide.');
+          if(dragging)return showMoveFeedback('Lift your finger from the map before confirming.');
+          const error=moveReviewError();
+          if(error)return showMoveFeedback(error);
           const p=positions[selected],data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
           p.template=core.patch(data,frame.width,frame.height,p,p.r);
           moveReviewed=true;confirm.disabled=true;assess();
