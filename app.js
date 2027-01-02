@@ -6743,8 +6743,10 @@ document.addEventListener('touchend',function(e){
   }
 
   function experimentalDeathwatchRosterMarkup(candidates,{inline=false,units=null,teamName=selectedPlayerTeamName()}={}){
-    if(!units&&selectedPlayerTeamName().toLowerCase()==='deathwatch')warmDeathwatchPortraitImages(candidates);
-    if(!units&&selectedPlayerTeamName().toLowerCase()==='death korps')warmDeathKorpsPortraitImages(candidates);
+    if(!units){
+      if(selectedPlayerTeamName().toLowerCase()==='deathwatch')warmDeathwatchPortraitImages(candidates);
+      if(selectedPlayerTeamName().toLowerCase()==='death korps')warmDeathKorpsPortraitImages(candidates);
+    }
     const items=candidates.map((id,index)=>{
       return `<button type="button" class="experimental-roster-item" role="radio" aria-checked="false" tabindex="${index===0?'0':'-1'}" data-roster-operative="${escapeHtml(id)}">
         <span class="experimental-roster-image">${units?vaultPortrait(units[index],'experimental-roster-tinted-svg'):playerRosterPortraitMarkup(id,'experimental-roster-tinted-svg')}</span>
@@ -6815,7 +6817,8 @@ ${inline?'':'<button class="btn ghost" data-close>Close Guide</button>'}
       const operative=unit||livePlayerOperative(selectedId)||playerDefinition(selectedId)||{};
       const definition=unit||playerDefinition(selectedId)||operative;
       const apl=unit?(unit.apl??5-state.betrayal.bossAP)-(unit.stun?1:0):effectiveApl(selectedId,Number(definition.apl||3));
-      detailImage.innerHTML=unit?vaultPortrait(unit,'experimental-roster-tinted-svg'):playerRosterPortraitMarkup(selectedId,'experimental-roster-tinted-svg');
+      if(unit)detailImage.innerHTML=vaultPortrait(unit,'experimental-roster-tinted-svg');
+      else detailImage.innerHTML=playerRosterPortraitMarkup(selectedId,'experimental-roster-tinted-svg');
       detailImage.classList.remove('placeholder');
       detailName.textContent=unit?.name||playerName(selectedId);
       detailRole.textContent=operative.role||(unit?.id==='A'?'Allied Archivist':'Operative');
@@ -8961,7 +8964,7 @@ function showPlayerActivation(){
   function fightParticipantPortrait(participant,role){
     if(!participant?.id)return '';
     let artwork='',baseMm=0;
-    if(isBetrayal()){
+    if(state.missionId==='betrayal'&&state.betrayal){
       const unit=Betrayal.unit(state.betrayal,participant.id);
       if(unit){artwork=vaultPortrait(unit,'fight-portrait-artwork');baseMm=unit.base;}
     }else if(participant.side==='npo'){
