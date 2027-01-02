@@ -83,3 +83,49 @@ for(let rotation=0;rotation<4;rotation++){
     a(x>535&&(x<737||y<330||y>600));
   }
 }
+
+// Route distances are along the marked path, never a shortcut across a corner.
+const escort=B.create(team);
+B.start(escort,B.boss(escort));
+const first=B.route(escort,6);
+a.equal(first.gate.id,0);
+a(first.near&&first.distance>0&&first.distance<1);
+a.equal(first.measure({x:230,y:263}),null);
+escort.open=[0];
+escort.projected.A={x:330,y:263};
+const turn=B.route(escort,6);
+a.equal(turn.gate.id,1);
+a.deepEqual(turn.points(turn.distance)[1],{x:401,y:263});
+a(turn.distance>2.7&&turn.distance<3);
+a.equal(turn.measure({x:330,y:400}),null);
+a.equal(turn.measure({x:320,y:263}),null);
+a.equal(turn.measure({x:401,y:350}),null);
+a(Math.abs(turn.measure(turn.points(turn.distance).at(-1))-turn.distance)<.001);
+escort.open.push(1);
+a.equal(B.route(escort,6).gate.id,7);
+escort.open.push(7);
+a.equal(B.route(escort,6).gate.id,9);
+escort.open.push(9);
+escort.bossMoves=11;
+a.equal(B.route(escort,6).distance,1);
+escort.projected.A={x:858.5,y:465};
+a(B.route(escort,6).arrived);
+
+// A hostile Archivist sees both forces. The artifact can be in the vault,
+// on the ground or moving with its carrier, irrespective of the orange path.
+const input={
+  board:{x0:0,y0:0,x1:600,y1:440,width:30,height:22},mapped:true,ignoreOrders:true,
+  models:[{key:'A',side:'npo',base:50,ap:2,move:6,focus:'archivist',ready:true,wounds:35,range:8,canShoot:true},
+    {key:'p:s',side:'player',base:32,wounds:14},{key:'n:1',side:'player',base:32,wounds:9}],
+  positions:{A:{x:300,y:220},'p:s':{x:60,y:220},'n:1':{x:300,y:50}},
+  objectives:[{x:540,y:220}],actorKey:'A',actionOrder:()=>['Reposition']
+};
+a(tracking.plan(input).destination.x>300);
+input.models[0].dropPosition={x:15,y:19.5};
+a(tracking.plan(input).destination.y>220);
+input.models[1].artifact=true;
+a(tracking.plan(input).destination.x<300);
+input.actionOrder=()=>['Fight','Shoot','Shoot Warriors'];
+a.equal(tracking.plan(input).target,'n:1');
+input.positions['p:s'].x=180;
+a.equal(tracking.plan(input).target,'p:s');

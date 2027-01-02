@@ -139,6 +139,15 @@ def test_betrayal():
         page.click('#continueFightResult')
         assert '1 / 5 AP' in page.inner_text('.human-activation-shell')
         page.click('#endHumanActivation')
+        assert page.is_visible('#blockedPath')
+        page.click('#returnPath')
+        action('Reposition').click()
+        assert page.is_visible('#pathPreview svg')
+        page.click('#moveVault')
+        assert page.evaluate("pendingScan.movingKey==='A' && !!pendingScan.validateMove({x:280,y:420})")
+        assert not page.evaluate("pendingScan.validateMove({x:300,y:263})")
+        page.evaluate("pendingScan.complete({A:{x:8,y:6,r:1}},null,null,{A:{x:300,y:263}})")
+        assert page.evaluate('pendingScan.token.betrayal.bossMoves>4 && pendingScan.token.betrayal.bossMoves<6')
         # Force a Warrior draw and follow both camera-planned actions.
         page.evaluate('''()=>{
           const deck=pendingScan.token.betrayal.deck;
@@ -189,7 +198,7 @@ def test_betrayal():
         page.evaluate("""()=>{
           TombWorldReconTracking.open=(host,c)=>c.manual();
           for(let i=0;i<600;i++){
-            const b=document.querySelector('dialog[open] #endHumanActivation')||document.querySelector('#confirmExperimentalRosterSelection:enabled')||
+            const b=document.querySelector('dialog[open] #endHumanActivation,dialog[open] #blockedPath,dialog[open] #skipPriority')||document.querySelector('#confirmExperimentalRosterSelection:enabled')||
               document.querySelector('[data-roster-operative],#resumeVault,#drawCard,#nextTurn,#playerFirst,#scoreVault');
             if(!b)break;
             b.click();

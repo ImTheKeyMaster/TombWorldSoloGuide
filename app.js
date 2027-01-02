@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.5.2';
+  const APP_VERSION = '11.5.3';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -11970,7 +11970,7 @@ function showPlayerActivation(){
     save();render();
   }
   const archivistMarker='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="#151515" stroke="#ffae57" stroke-width="3"/><text x="32" y="43" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#ffae57">A</text></svg>');
-  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null){
+  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null,validateMove=null){
     if(!reconTrackingEnabled())return;
     const B=Betrayal,g=pendingGame||state.betrayal,token=state,setup=Boolean(pendingGame);
     const warrior=experimentalNecronPortraitImage({type:'Necron Warrior',weaponId:g.reaper?'gauss-reaper':'gauss-flayer'});
@@ -11987,7 +11987,7 @@ function showPlayerActivation(){
       return {...u,...profiles,key:u.id,side:enemy?'player':'npo',wounds:u.hp,ready:u===active||!u.spent,
         portrait:u.id==='A'?archivistMarker:u.side==='warrior'?warrior+'?v='+APP_VERSION:playerPortrait(u.id.slice(2)),
         ap:u===active?g.ap:(u.apl??5)-(u.stun?1:0),canShoot:!g.used.includes('Shoot'),range,
-        focus:bossActing?'archivist':g.used.includes('Shoot')?'fight':'shoot',artifact:g.carrier===u.id,
+        focus:bossActing?'archivist':g.used.includes('Shoot')?'fight':'shoot',artifact:g.carrier===u.id,dropPosition:bossActing&&g.dropped?g.dropPosition:null,
         movementLimit:u.id==='A'?Math.max(0,9-g.bossMoves):undefined,
         operatesHatches:true,canOperateHatch:!g.used.includes('Operate Hatch')};
     });
@@ -11995,7 +11995,7 @@ function showPlayerActivation(){
     const host=$('#reconTrackingHost');
     const valid=()=>state===token&&(setup?currentSetupStepId()==='nemesis':g===state.betrayal)&&modal.open&&host.isConnected;
     window.TombWorldReconTracking.open(host,{token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
-      missionNumber:'13',scenarioNumber:'13',setup,guidePlacement:setup||arrivals,guidedWave:wave,reinforcementKeys:wave||[],
+      missionNumber:'13',scenarioNumber:'13',setup,validateMove,guidePlacement:setup||arrivals,guidedWave:wave,reinforcementKeys:wave||[],
       measure:!setup&&!tactical,identifyAll:!setup&&!tactical&&!movingKey,movingKey,
       actorKey:tactical?g.active:null,completedActionIds:g.used.map(label=>label.toLowerCase()),
       actionOrder:model=>{
@@ -12008,9 +12008,6 @@ function showPlayerActivation(){
         if(!valid())return false;
         const unit=B.unit(g,pass.actor);
         if(!unit)return false;
-        if(unit.id==='A'&&!g.used.includes('Breach')&&vaultDoors(g,unit,'Breach').length){
-          closeModal();openVaultActivation(true);return true;
-        }
         if(!g.active)B.start(g,unit);
         B.log(g,unit.name+' has no legal action. Activation ended.');
         B.finish(g);closeModal();saveVault();return true;
@@ -12248,6 +12245,88 @@ function showPlayerActivation(){
     }
     $('#cancelVaultAccess').onclick=()=>openVaultActivation(true);
   }
+  function archivistGuide(g,limit){
+    const camera=reconTrackingEnabled()?window.TombWorldReconTracking.archivistOverlay(state):null;
+    const route=Betrayal.route(g,limit,camera?.scale,camera?.origin);
+    const gate=route.gate;
+    const barrier=gate?.id===9?'Vault access':'Hatch';
+    const message=g.bossMoves>=11.99?'Movement limit reached this turning point.':route.arrived?'Vault reached.':route.near?
+      barrier+' in reach. '+(gate.id===9?'Open or breach it':'Open it')+' to continue.':
+      route.distance?'Advance up to '+route.distance+'″ along the marked path.'+(gate?' '+barrier+' ahead.':''):'No movement remaining.';
+    function render(host,distance=route.distance){
+      const points=distance?route.points(distance):[route.points(0)[0]];
+      if(camera){
+        const canvas=document.createElement('canvas');
+        canvas.className='official-map-image';canvas.setAttribute('aria-label','Archivist path on the battlefield');
+        host.replaceChildren(canvas);camera.render(canvas,points,gate);
+      }else{
+        const line=points.map(p=>p.x+','+p.y).join(' '),end=points.at(-1);
+        host.innerHTML=`<div class="vault-access-map">${vaultMap()}
+          <svg viewBox="0 0 1070 930" style="position:absolute;inset:0;width:100%;height:100%" aria-label="Archivist path">
+            <polyline points="${line}" fill="none" stroke="#83ffbd" stroke-width="9"/>
+            <circle cx="${points[0].x}" cy="${points[0].y}" r="13" fill="#83ffbd"/>
+            <circle cx="${end.x}" cy="${end.y}" r="30" fill="none" stroke="#83ffbd" stroke-width="6"/>
+            ${gate?`<circle cx="${gate.x}" cy="${gate.y}" r="23" fill="none" stroke="#ffc451" stroke-width="7"/>`:''}
+          </svg></div>`;
+      }
+    }
+    return {...route,render,message,scale:camera?.scale,origin:camera?.origin};
+  }
+  function moveArchivist(g,actor,action){
+    const guide=archivistGuide(g,action.limit);
+    if(!guide.distance||guide.arrived)return openVaultActivation();
+    showModal(action.label+' · Archivist',`<p>Follow the green route toward the Vault. Stop before closed access points and finish clear of other bases.</p>
+      <div id="pathPreview"></div>
+      <label>Distance along the path (inches)<input type="number" id="vaultDistance" min="0.01" max="${guide.distance}" step="any" value="${guide.distance}"></label>
+      ${vaultButton('moveVault','Confirm Move')}${vaultButton('cancelPath','Back',true)}`);
+    const field=$('#vaultDistance');
+    const refresh=()=>{
+      $('#moveVault').disabled=!field.value||!field.validity.valid;
+      if(!$('#moveVault').disabled)guide.render($('#pathPreview'),Number(field.value));
+    };
+    field.oninput=refresh;refresh();
+    $('#cancelPath').onclick=()=>openVaultActivation();
+    $('#moveVault').onclick=()=>{
+      if(!field.value||!field.reportValidity())return;
+      const distance=Number(field.value);
+      function finish(){
+        const measured=g.projected.A?guide.measure(g.projected.A):null;
+        const moved=measured??distance;
+        g.pathPoint=guide.points(moved).at(-1);
+        commitVaultAction(g,actor,action.label,action.cost,moved,null,!!g.projected.A);
+      }
+      if(!reconTrackingEnabled()){delete g.projected.A;return finish();}
+      scanVault('A',null,false,false,finish,p=>guide.measure(p)===null?
+        'Move forward on the marked path, within '+guide.distance+'″. Adjust the marker or refresh the camera.':'');
+    };
+  }
+  // Without a measured board, walk the behaviour priorities in order. The
+  // player checks tabletop legality rather than choosing the NPO's strategy.
+  function manualArchivist(g,actor,choices,index=0){
+    const steps=[
+      ['Fight','Fight an enemy in control range.'],
+      ['Shoot','Shoot the closest eligible player operative.', 'player'],
+      ['Charge','Charge the closest enemy with fewer than 10 wounds remaining.'],
+      ['Reposition','Move toward the nearest player, prioritizing the artifact and cover.'],
+      ['Shoot','Shoot the closest eligible Warrior.', 'warrior'],
+      ['Dash','Advance toward the nearest player, prioritizing the artifact and cover.']
+    ];
+    for(;index<steps.length;index++){
+      const [label,instruction,side]=steps[index],action=choices.find(a=>a.label===label);
+      if(!action)continue;
+      const eligible=Betrayal.enemies(g,actor).filter(t=>(!side||t.side===side)&&(label!=='Charge'||t.hp<10));
+      if(!eligible.length)continue;
+      showModal('Archivist · NPO Activation',`<p>${g.ap} AP remaining</p><h3>${instruction}</h3>${vaultButton('applyPriority',label)}${vaultButton('skipPriority','Not possible',true)}`);
+      $('#applyPriority').onclick=()=>{
+        if(label==='Shoot'||label==='Fight')vaultCombat(actor,label,eligible,units=>vaultOptions(g,units),vaultButton);
+        else performVaultAction(g,actor,action);
+      };
+      $('#skipPriority').onclick=()=>manualArchivist(g,actor,choices,index+1);
+      return;
+    }
+    Betrayal.log(g,'Archivist · No legal action remaining.');
+    Betrayal.finish(g);closeModal();saveVault();
+  }
   function openVaultActivation(manual=false){
     const g=state.betrayal,B=Betrayal,actor=B.unit(g,g.active);
     if(!actor)return;
@@ -12256,17 +12335,42 @@ function showPlayerActivation(){
     const allied=B.side(g,actor)==='player';
     if(!manual&&!allied&&reconTrackingEnabled())return scanVault(null,null,true);
     const choices=vaultActions(g,actor);
+    if(actor.id==='A'&&!allied)return manualArchivist(g,actor,choices);
+    const guide=actor.id==='A'?archivistGuide(g,choices.find(a=>a.label==='Reposition')?.limit||choices.find(a=>a.limit)?.limit||0):null;
+    const required=guide&&!guide.arrived&&g.bossMoves<11.99&&!g.used.some(label=>['Reposition','Dash','Charge','Fall Back'].includes(label));
     const actions=choices.map(({label,cost,limit,status},i)=>{
       const doors=['Breach','Operate Hatch'].includes(label)?vaultDoors(g,actor,label):null;
+      if(guide&&limit){
+        limit=B.route(g,limit,guide.scale,guide.origin).distance;
+        if(guide.arrived||!limit)status={disabled:true,reason:guide.arrived?'Vault reached':'Path blocked'};
+      }
       return {id:String(i),cost,name:vaultAccessLabel(g,doors,label),
         group:limit?'movement':['Shoot','Fight'].includes(label)?'combat':'mission',
         state:status?.disabled?status:doors&&!doors.length?{disabled:true,reason:'Out of reach'}:{reason:limit?'Up to '+limit+'″':'Available'}};
     });
     renderHumanActivationShell({title:allied?'Player Activation':'NPO Activation',name:actor.name,wounds:actor.hp,maxWounds:actor.max,
       remainingAp:g.ap,startingAp:g.startingAp||g.ap,portraitMarkup:vaultPortrait(actor,'experimental-activation-portrait-svg'),
-      effects:actor.id==='A'?[g.bossMoves+' / '+(g.hostile?9:12)+'″ moved',B.advice(g,actor)]:allied?[]:[B.advice(g,actor)],
-      completedActions:g.used.map(name=>({name})),actions,onAction:i=>performVaultAction(g,actor,choices[i]),
-      onEnd:()=>{B.finish(g);closeModal();saveVault();}});
+      effects:guide?[Number(g.bossMoves.toFixed(2))+' / 12″ moved']:allied?[]:[B.advice(g,actor)],
+      completedActions:g.used.map(name=>({name})),actions,onAction:i=>{
+        const action=choices[i];
+        if(guide&&action.limit)return moveArchivist(g,actor,action);
+        if(required&&action.cost>=g.ap)return checkBlocked(()=>performVaultAction(g,actor,action));
+        performVaultAction(g,actor,action);
+      },onEnd:()=>required?checkBlocked(end):end()});
+    function end(){B.finish(g);closeModal();saveVault();}
+    function checkBlocked(proceed){
+      showModal('Archivist’s Path',`<p>The Archivist must advance toward the Vault this activation if possible. ${guide.message}</p>
+        ${vaultButton('returnPath','Return to Activation')}${vaultButton('blockedPath','No legal move possible',true)}`);
+      $('#returnPath').onclick=()=>openVaultActivation();
+      $('#blockedPath').onclick=()=>{B.log(g,'Archivist · No legal move possible.');proceed();};
+    }
+    if(guide){
+      const panel=document.createElement('section');panel.className='summary-box';
+      panel.innerHTML=`<strong>Archivist’s Path${required?' · Movement required':''}</strong><p>${guide.message}</p>
+        ${guide.arrived?'':'<div id="pathGuide"></div>'}`;
+      $('.human-activation-shell .activation-groups').before(panel);
+      if(!guide.arrived)guide.render($('#pathGuide'),guide.near?0:guide.distance);
+    }
   }
   function performVaultAction(g,actor,{label,cost,limit},targetId){
     const B=Betrayal,a=B.boss(g),name=u=>escapeHtml(u.name),button=vaultButton;
@@ -12305,7 +12409,7 @@ function showPlayerActivation(){
       vaultCombat(actor,label,B.enemies(g,actor),units=>vaultOptions(g,units),button,targetId);
     }else{
       if(label==='Pick Up Marker'){g.carrier=actor.id;g.dropped=false;}
-      if(label==='Drop Marker'){g.carrier=null;g.dropped=true;}
+      if(label==='Drop Marker'){g.dropPosition=g.positions[actor.id]||null;g.carrier=null;g.dropped=true;}
       complete();
     }
   }

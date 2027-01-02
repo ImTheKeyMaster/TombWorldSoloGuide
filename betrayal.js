@@ -21,6 +21,45 @@ const Betrayal=(()=>{
   const boss=g=>unit(g,'A');
   const access=['West A3','West A4','West A1','South B2','South B3','North A4','East B2','Central B3','South A3','Vault A1'];
   const breaches=[2,3,6,9];
+  // Mission image coordinates. Measure each leg separately, including turns.
+  const path=[{x:134,y:263},{x:401,y:263},{x:401,y:533},{x:858.5,y:533},{x:858.5,y:465}];
+  function route(g,limit,scale={x:30/990,y:22/840},tracked){
+    const length=(a,b)=>Math.hypot((a.x-b.x)*scale.x,(a.y-b.y)*scale.y);
+    const legs=[0];
+    for(let i=1;i<path.length;i++)legs.push(legs[i-1]+length(path[i-1],path[i]));
+    const total=legs.at(-1);
+    function at(d){
+      const i=legs.findIndex((end,i)=>i>0&&end>=d);
+      if(i<0)return path.at(-1);
+      const a=path[i-1],b=path[i],t=Math.max(0,(d-legs[i-1])/(legs[i]-legs[i-1]));
+      return {x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y)};
+    }
+    function locate(p){
+      let best={gap:Infinity};
+      for(let i=1;i<path.length;i++){
+        const a=path[i-1],b=path[i];
+        const d=legs[i-1]+(b.x===a.x?(p.y-a.y)*scale.y*Math.sign(b.y-a.y):(p.x-a.x)*scale.x);
+        const offset=Math.min(legs[i],Math.max(legs[i-1],d)),gap=length(p,at(offset));
+        if(gap<best.gap)best={offset,gap};
+      }
+      return best;
+    }
+    const origin=tracked||g.projected.A||g.pathPoint||path[0],start=locate(origin).offset;
+    const gate=[[0,197,263],[1,401,330],[7,602,533],[9,737,533]]
+      .map(([id,x,y])=>({id,x,y,offset:locate({x,y}).offset}))
+      .find(p=>p.offset>start&&!g.open.includes(p.id));
+    const stop=gate?gate.offset-50/50.8-.1:total;
+    const max=Math.max(0,Math.min(limit,12-g.bossMoves,stop-start));
+    const distance=Math.floor((max+.00001)*100)/100;
+    const points=d=>[at(start),...path.filter((p,i)=>legs[i]>start&&legs[i]<start+d),at(start+d)];
+    // Allow small camera and base-centering errors, but never spend beyond the limit.
+    const measure=p=>{
+      const {offset,gap}=locate(p),moved=offset-start;
+      if(gap>.65||moved<=.01||moved>distance+.25||offset>stop+.15)return null;
+      return Math.min(moved,distance);
+    };
+    return {points,measure,distance,gate,arrived:total-start<.15,near:gate&&gate.offset-start<=50/50.8+.93};
+  }
   function create(team,reaper=false){
     const units=team.map(o=>({id:'p:'+o.id,name:o.name,max:o.wounds,hp:o.wounds,base:Number(o.baseSize),apl:o.apl,move:o.move,save:o.save,side:'player'}));
     units.push({id:'A',name:'Archivist',base:50,hp:35,max:35,save:4,move:6,side:'archivist'});
@@ -79,7 +118,7 @@ const Betrayal=(()=>{
     if(!g.hostile&&boss(g).hp){
       const roll=die();
       g.hostile=g.turn===5||roll+bonus>=7;
-      if(g.hostile&&g.carrier==='A'){g.carrier=null;g.dropped=true;}
+      if(g.hostile&&g.carrier==='A'){g.dropPosition=g.positions[g.carrier]||null;g.carrier=null;g.dropped=true;}
       log(g,(g.turn===5?'Automatic betrayal':'Betrayal check '+roll+' + '+bonus)+' · '+(g.hostile?'Hostile to both sides':'Still allied'));
     }
     const points=die(3)+2;
@@ -95,7 +134,7 @@ const Betrayal=(()=>{
   function wound(g,u,damage){
     u.hp=Math.max(0,Math.min(u.max,u.hp-damage));
     if(!u.hp){
-      if(g.carrier===u.id){g.carrier=null;g.dropped=true;}
+      if(g.carrier===u.id){g.dropPosition=g.positions[g.carrier]||null;g.carrier=null;g.dropped=true;}
       delete g.positions[u.id];delete g.projected[u.id];
     }
   }
@@ -140,6 +179,6 @@ const Betrayal=(()=>{
     log(g,unit(g,g.active).name+' · '+action+(inches?' '+Number(inches.toFixed(1))+'″':''));
     if(!g.ap||!unit(g,g.active).hp)finish(g);
   }
-  return {mission,access,breaches,alive,unit,log,side,fighters,boss,create,available,warriors,start,finish,draw,next,modifier,round,wound,score,distance,enemies,advice,spend,die};
+  return {mission,route,access,breaches,alive,unit,log,side,fighters,boss,create,available,warriors,start,finish,draw,next,modifier,round,wound,score,distance,enemies,advice,spend,die};
 })();
 if(typeof module!=='undefined')module.exports=Betrayal;
