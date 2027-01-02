@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.5.2
+# Tomb World Battle Guide v11.5.3
+
+## v11.5.3
+
+Betrayal guides the allied Archivist along the marked path, accounts for corners and closed access points, and checks camera movement before spending AP. After betrayal, the hostile Archivist uses NPO priorities and favors the artifact.
 
 ## v11.5.2
 

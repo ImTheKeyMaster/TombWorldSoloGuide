@@ -858,7 +858,13 @@ function trackingCore(){
         const goals=shootingGoals(known);if(goals.length)groups.push({goals,type:'shoot',targets:known});
       }
       if(focus==='archivist'){
-        const preferred=players.filter(t=>t.key.startsWith('p:')).sort((b,c)=>Number(c.artifact)-Number(b.artifact)||edge(a,b)-edge(a,c))[0];
+        const carrier=players.find(t=>t.artifact);
+        const marker=carrier?.p||a.dropPosition||obj[0];
+        if(marker){
+          const goals=grid.nodes.flatMap((p,i)=>strategic(p,p)&&dist(p,marker)<=a.r+(carrier?.r||0)+1.85?[i]:[]);
+          if(goals.length)groups.push({goals,type:'artifact'});
+        }
+        const preferred=players.filter(t=>t.key.startsWith('p:')).sort((b,c)=>edge(a,b)-edge(a,c))[0];
         if(preferred){
           const goals=grid.nodes.flatMap((p,i)=>strategic(p,p)&&dist(p,preferred.p)-a.r-preferred.r<=1.85&&clear(p,preferred.p)?[i]:[]);
           if(goals.length)groups.push({goals,type:'fight',targets:[preferred]});
@@ -979,7 +985,7 @@ function trackingCore(){
         }
         const goal=grid.nodes[end],target=group.targets?.filter(b=>group.type!=='shoot'&&group.type!=='potential'||firing(goal,b)).sort((b,c)=>dist(goal,b.p)-dist(goal,c.p))[0];
         const objective=group.type==='mission'?[...obj].sort((b,c)=>dist(goal,b)-dist(goal,c))[0]:null;
-        const intent=group.type==='shoot'?'Advance along a reachable route toward a firing position against '+(target?.name||'the enemy')+'.':
+        const intent=group.type==='artifact'?'Move toward the artifact.':group.type==='shoot'?'Advance along a reachable route toward a firing position against '+(target?.name||'the enemy')+'.':
           group.type==='potential'?'Advance toward a potential firing position; verify the enemy order and cover before shooting.':
           group.type==='fight'?'Close the distance along a reachable route to '+(target?.name||'the enemy')+'.':
           group.type==='warden'?'Move toward the Royal Warden.':'Move to help contest or defend '+(objective?.label||'the mission objective')+'.';
@@ -2007,7 +2013,7 @@ function trackingUI(){
             ring(d,green,Math.max(12,origin.r||10),true);
             marks.push([d,(marker++)+' '+(p.teleport?'TELEPORT HERE':p.guardPad?'GUARD PAD':p.approachPad?'ENTER PAD':p.id==='dash'?'DASH HERE':'MOVE HERE'),green]);
           }
-          if(p.terrainTarget){ring(p.terrainTarget,green,12,true);marks.push([p.terrainTarget,(marker++)+' OPEN HATCH',green]);}
+          if(p.terrainTarget){ring(p.terrainTarget,green,12,true);marks.push([p.terrainTarget,(marker++)+' '+(p.terrainLabel||'OPEN HATCH'),green]);}
           if(t){
             const attack=p.id==='shoot'||p.id==='fight',charge=p.id==='charge';
             if(attack||charge){
@@ -2019,7 +2025,7 @@ function trackingUI(){
         ring(origin,green,Math.max(12,origin.r||10),projected);
         action(plan,origin);
         // Draw labels last so routes cannot obscure the numbered instructions.
-        tag(origin,'1 '+(projected?'CONFIRMED NPO':'ACTING NPO'),green,Math.max(12,origin.r||10));
+        tag(origin,'1 '+(plan.actorLabel||(projected?'CONFIRMED NPO':'ACTING NPO')),green,Math.max(12,origin.r||10));
         // Number 1 is reserved for the actor; destination and target follow.
         for(const [point,label,color] of marks)tag(point,label.replace(/^\d+/,n=>String(Number(n)+1)),color);
         // The number is anchored to each route endpoint even when its text
@@ -2482,6 +2488,10 @@ function trackingUI(){
         recommendation.hidden=false;recommendation.append(info);
         const confirm=button('Confirm New Position',()=>{
           if(!live()||dragging||!positions[selected])return;
+          if(config.validateMove&&mapLayout){
+            const error=config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
+            if(error){tell(error);return;}
+          }
           const p=positions[selected],data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
           p.template=core.patch(data,frame.width,frame.height,p,p.r);
           moveReviewed=true;confirm.disabled=true;assess();
@@ -3511,10 +3521,30 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
+  // Invert imagePoint using the confirmed board rotation and alignment.
+  function archivistOverlay(token){
+    const s=session;
+    if(!currentScene(token)||!s.positions.A)return null;
+    const {board:b,mapFit:f,mapRotation:r}=s;
+    const scale={x:(r%2?b.height*f.sy:b.width*f.sx)/990,y:(r%2?b.width*f.sx:b.height*f.sy)/840};
+    function point(p){
+      let u=(p.x-45)/990,v=(p.y-45)/840;
+      for(let i=0;i<r;i++)[u,v]=[1-v,u];
+      return {x:b.x0+(b.x1-b.x0)*(.5+(u-.5)*f.sx+f.dx),y:b.y0+(b.y1-b.y0)*(.5+(v-.5)*f.sy+f.dy)};
+    }
+    return {scale,origin:maps.imagePoint({rotation:r,fit:f},b,s.positions.A),render(canvas,points,gate){
+      const path=points.map(point);
+      path[0]=s.positions.A;
+      draw(canvas,s.frame,s.positions,s.models,b,s.walls,s.objectives,{
+        actor:'A',actorLabel:'ARCHIVIST',path,destination:points.length>1?path.at(-1):null,
+        terrainTarget:gate?point(gate):null,terrainLabel:gate?.id===9?'VAULT ACCESS':'OPEN HATCH'
+      },false);
+    }};
+  }
   function accessMapPoints(number){
     return maps.geometry(number,{x0:45,y0:45,x1:1035,y1:885,width:30,height:22}).doors;
   }
-  return {battlefields:maps.battlefields,accessMapPoints,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {battlefields:maps.battlefields,archivistOverlay,accessMapPoints,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};
