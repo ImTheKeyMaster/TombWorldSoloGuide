@@ -43,16 +43,18 @@ const Betrayal=(()=>{
     else g.phase=player&&available(g).length?'player':'draw';
   }
   function start(g,u,ap){
-    g.active=u.id;g.phase='active';g.used=[];
+    g.active=u.id;g.phase='active';g.used=[];g.records=[];
     if(u.id==='A')g.activations++;
     else u.spent=true;
     g.ap=ap??(u.id==='A'?5-g.bossAP:Math.max(1,u.apl-(u.stun?1:0)));
+    g.startingAp=g.ap;
     u.stun=false;
     log(g,u.name+' activates with '+g.ap+' AP available.');
   }
   function finish(g){
     const player=side(g,unit(g,g.active))==='player';
-    g.active=null;g.ap=0;g.used=[];
+    g.completedCount=(g.completedCount||0)+1;
+    g.active=null;g.ap=0;g.used=[];g.records=[];
     next(g,!player);
   }
   function draw(g){
@@ -72,7 +74,7 @@ const Betrayal=(()=>{
   const modifier=(g,behind)=>Number(behind)+Number([3,4].includes(g.turn+1))+(g.carrier?2:0);
   function round(g,behind){
     const bonus=modifier(g,behind);
-    g.turn++;g.deck=deck();g.discard=[];g.activations=0;g.bossAP=0;g.bossMoves=0;
+    g.completedCount=0;g.turn++;g.deck=deck();g.discard=[];g.activations=0;g.bossAP=0;g.bossMoves=0;
     for(const u of g.units)u.spent=false;
     if(!g.hostile&&boss(g).hp){
       const roll=die();
@@ -135,7 +137,7 @@ const Betrayal=(()=>{
       g.bossMoves+=inches;
     }
     g.used.push(action);g.ap-=cost;
-    log(g,unit(g,g.active).name+' · '+action+(inches?' '+inches+'″':''));
+    log(g,unit(g,g.active).name+' · '+action+(inches?' '+Number(inches.toFixed(1))+'″':''));
     if(!g.ap||!unit(g,g.active).hp)finish(g);
   }
   return {mission,access,breaches,alive,unit,log,side,fighters,boss,create,available,warriors,start,finish,draw,next,modifier,round,wound,score,distance,enemies,advice,spend,die};

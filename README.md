@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.6
+# Tomb World Battle Guide v11.5.0
+
+## v11.5.0
+
+Betrayal uses guided play, portrait selection, action groups, camera recommendations, nearby access points, shared combat and battle recaps. The Archivist and activation deck keep their mission rules.
 
 ## v11.4.6
 
