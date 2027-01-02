@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.5.4';
+  const APP_VERSION = '11.5.5';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -7937,6 +7937,33 @@ function showPlayerActivation(){
     return items.length?`<div class="summary-box"><strong>Weapon guidance</strong><ul>${items.map(item=>`<li>${escapeHtml(item.text)}</li>`).join('')}</ul></div>`:'';
   }
 
+  function applyTargetShield(profile,attackType,targetSide,target){
+    // The Aegis storm shield worsens Piercing (but not Piercing Crits) by 1.
+    // Apply it to the profile BEFORE defense dice are requested, including
+    // when an interrupted NPO attack is resumed.
+    if(attackType==='shoot'&&targetSide==='player'&&isDeathwatchPlayerTeam()&&target.id==='aegis'){
+      const reduced=Math.max(0,Number(profile.ap||0)-1);
+      const rules=(profile.rules||[]).flatMap(rule=>{
+        const match=String(rule).match(/^Piercing (\d+)$/i);
+        if(!match)return [rule];
+        const amount=Math.max(0,Number(match[1])-1);
+        return amount?[`Piercing ${amount}`]:[];
+      });
+      profile={...profile,ap:reduced,rules};
+    }
+    return profile;
+  }
+  function automaticAttackOutcome(details,attackDice,saveDice,effects={}){
+    const {profile}=details;
+    const resolution=effects.devastatingIncapacitated?{normal:0,critical:0,damage:0}:resolveRetainedCombat(attackDice,saveDice,profile);
+    const devastatingDamage=Number(effects.devastatingDamage??devastatingDamageForAttack(attackDice,profile));
+    const outcome=recordedCombat({...details,normalSuccesses:resolution.normal,criticalSuccesses:resolution.critical,damage:resolution.damage+devastatingDamage});
+    return {...outcome,attackDice,saveDice,recordedOutcome:false,
+      retainedSaves:retainedDiceTotals(saveDice).normal+retainedDiceTotals(saveDice).critical,
+      severeApplied:attackDice.some(die=>die.severeConverted),devastatingDamage,devastatingApplied:true,
+      devastatingIncapacitated:Boolean(effects.devastatingIncapacitated),targetId:details.targetId,targetName:details.defenderName};
+  }
+
   function recordedCombat({attackerName,defenderName,attackType,attackerSide,defenderSide,profile,before,normalSuccesses=0,criticalSuccesses=0,damage=0}){
     const appliedDamage=Math.max(0,Math.round(Number(damage)||0));
     return {attackerName,defenderName,attackType,attackerSide,defenderSide,profile,
@@ -11661,16 +11688,8 @@ function showPlayerActivation(){
       }
     };
     const finishAutomaticCombat=async(profile,rolledAttackDice,rolledDefenseDice,immediateEffects={})=>{
-      const resolution=immediateEffects.devastatingIncapacitated?{normal:0,critical:0,damage:0}:resolveRetainedCombat(rolledAttackDice,rolledDefenseDice,profile);
-      const devastatingDamage=Number(immediateEffects.devastatingDamage??devastatingDamageForAttack(rolledAttackDice,profile));
-      const combat={
-        ...recordedCombat({attackerName:npoName(n),defenderName:targetName,attackType,attackerSide:'npo',defenderSide:targetSide,profile,before:target.wounds||10,
-          normalSuccesses:resolution.normal,criticalSuccesses:resolution.critical,damage:resolution.damage+devastatingDamage}),
-        attackDice:rolledAttackDice,saveDice:rolledDefenseDice,
-        retainedSaves:retainedDiceTotals(rolledDefenseDice).normal+retainedDiceTotals(rolledDefenseDice).critical,
-        recordedOutcome:false,targetId:target.id,targetName:targetName,
-        severeApplied:rolledAttackDice.some(die=>die.severeConverted),devastatingDamage,devastatingApplied:true,devastatingIncapacitated:Boolean(immediateEffects.devastatingIncapacitated)
-      };
+      const combat=automaticAttackOutcome({attackerName:npoName(n),defenderName:targetName,targetId:target.id,
+        attackType,attackerSide:'npo',defenderSide:targetSide,profile,before:target.wounds||10},rolledAttackDice,rolledDefenseDice,immediateEffects);
       combat.eventMessages=[];
       let resolvedCombat;
       try{resolvedCombat=await requestDimensionalBanishment(combat,npoName(n));}
@@ -11751,19 +11770,7 @@ function showPlayerActivation(){
       if(transaction.definitionAnswers.sameRoomAsC1===undefined)transaction.definitionAnswers.sameRoomAsC1=mappedRoom??Boolean($('#sameRoomAsC1')?.checked);
       if(transaction.definitionAnswers.sameRoomAsRoyalWarden===undefined)transaction.definitionAnswers.sameRoomAsRoyalWarden=n.type==='Royal Warden'||Boolean($('#sameRoomAsRoyalWarden')?.checked);
       let profile=effectiveWeaponProfile(baseProfile,{attackerSide:'npo',attackType,sameRoomAsC1:transaction.definitionAnswers.sameRoomAsC1,sameRoomAsRoyalWarden:transaction.definitionAnswers.sameRoomAsRoyalWarden});
-      // The Aegis storm shield worsens Piercing (but not Piercing Crits) by 1.
-      // Apply it to the profile BEFORE defense dice are requested, including
-      // when an interrupted NPO attack is resumed.
-      if(attackType==='shoot'&&targetSide==='player'&&isDeathwatchPlayerTeam()&&target.id==='aegis'){
-        const reduced=Math.max(0,Number(profile.ap||0)-1);
-        const rules=(profile.rules||[]).flatMap(rule=>{
-          const match=String(rule).match(/^Piercing (\d+)$/i);
-          if(!match)return [rule];
-          const amount=Math.max(0,Number(match[1])-1);
-          return amount?[`Piercing ${amount}`]:[];
-        });
-        profile={...profile,ap:reduced,rules};
-      }
+      profile=applyTargetShield(profile,attackType,targetSide,target);
       const profileSelect=$('#npoCombatProfile');
       if(profileSelect)profileSelect.disabled=true;
       const weapon=$('.compact-combat-profile div:nth-child(4) strong');
@@ -12036,7 +12043,7 @@ function showPlayerActivation(){
         if(plan.movementConfirmed||plan.id==='operate-hatch'){
           if(plan.movementConfirmed)delete g.projected[unit.id];
           commitVaultAction(g,unit,label,action.cost,plan.distance||0,null,true);
-        }else performVaultAction(g,unit,action,plan.target);
+        }else performVaultAction(g,unit,action,plan);
       },
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       activated:[],ready:models.filter(m=>m.ready).map(m=>m.key),changedKeys:movingKey?[movingKey]:[],
@@ -12391,7 +12398,7 @@ function showPlayerActivation(){
       guide.render($('#pathGuide'),access?0:guide.distance,access?{...guide.gate,label:access.toUpperCase()}:null);
     }
   }
-  function performVaultAction(g,actor,{label,cost,limit},targetId){
+  function performVaultAction(g,actor,{label,cost,limit},plan){
     const B=Betrayal,a=B.boss(g),name=u=>escapeHtml(u.name),button=vaultButton;
     const complete=(distance=0)=>{
       if(distance&&reconTrackingEnabled()){
@@ -12425,7 +12432,7 @@ function showPlayerActivation(){
       };
       chooseVaultAccess(g,ids,label,operate);
     }else if(label==='Fight'||label==='Shoot'){
-      vaultCombat(actor,label,B.enemies(g,actor),units=>vaultOptions(g,units),button,targetId);
+      vaultCombat(actor,label,B.enemies(g,actor),units=>vaultOptions(g,units),button,plan);
     }else{
       if(label==='Pick Up Marker'){g.carrier=actor.id;g.dropped=false;}
       if(label==='Drop Marker'){g.dropPosition=g.positions[actor.id]||null;g.carrier=null;g.dropped=true;}
@@ -12471,7 +12478,7 @@ function showPlayerActivation(){
   function vaultAttackProfile(w){
     return {...canonicalAttackProfile(w),...parseWeaponDamage(w.damage),name:w.name};
   }
-  function vaultCombat(actor,label,targets,options,button,targetId){
+  function vaultCombat(actor,label,targets,options,button,plan){
     const g=state.betrayal,B=Betrayal,shoot=label==='Shoot';
     const weapons=(unit,ranged)=>vaultWeapons(g,unit,ranged);
     const list=weapons(actor,shoot);
@@ -12480,24 +12487,55 @@ function showPlayerActivation(){
     const side=u=>B.side(g,u)==='player'?'player':'npo';
     const profileFor=(u,w,index,ranged)=>u.side==='player'?playerWeaponProfile(w,{operativeId:u.id.slice(2),attackType:ranged?'shoot':'melee',weaponIndex:index}):
       vaultAttackProfile(w);
+    function resolveAttack(u,index,defenceIndex){
+      const w=list[index],profile=profileFor(actor,w,index,shoot);
+      const id=['betrayal',g.turn,g.completedCount||0,g.used.length,actor.id,u.id].join(':');
+      if(!shoot){
+        const participant=(unit,weapon)=>fightParticipantState({side:side(unit),id:unit.id,label:unit.name,profile:weapon,wounds:unit.hp,maxWounds:unit.max});
+        const begin=defence=>startSharedFight({id,attacker:participant(actor,profile),defender:participant(u,defence),onComplete:finishVaultFight});
+        if(u.side==='player')return choosePlayerRetaliationWeapon(u.id.slice(2),begin,()=>openVaultActivation());
+        const replies=weapons(u,false),reply=defenceIndex??0;
+        return begin(profileFor(u,replies[reply],reply,false));
+      }
+      const shot=applyTargetShield(profile,'shoot',side(u),{id:u.id.replace(/^p:/,'')});
+      if(actor.side==='warrior'&&plan?.closestValidTarget)shot.accurate=1;
+      if(u.id==='A'){
+        shot.xenotechShielding=true;
+        for(const key of ['normal','crit'])if(shot[key]>=4)shot[key]--;
+      }
+      const cover=reconTrackingEnabled()&&window.TombWorldReconTracking.confirmedCover(state,'13',g.positions,actor.id,u.id);
+      g.shot={id,cost:shotCost(w),profile:shot,targetId:u.id,cover,side:side(actor)};
+      save();rollVaultShot(g);
+    }
+    if(side(actor)==='npo'){
+      const attack=u=>{
+        const index=chooseNpoAttackProfile(list.map(vaultAttackProfile),{...u,wounds:u.hp});
+        if(index>=0)return resolveAttack(u,index);
+        showToast('No weapon available.');openVaultActivation(true);
+      };
+      if(plan){
+        const target=targets.find(t=>t.id===plan.target);
+        if(target)return attack(target);
+        showToast('Target unavailable. Scan the battlefield again.');return;
+      }
+      // A manual guide has no camera plan. Ask only for missing tabletop information.
+      if(targets.length===1)return attack(targets[0]);
+      showModal(label+' · '+actor.name,`<p>Choose the closest valid target on the tabletop.</p>${targets.map((t,i)=>button('manualTarget'+i,t.name,true)).join('')}`);
+      targets.forEach((t,i)=>$('#manualTarget'+i).onclick=()=>attack(t));
+      return;
+    }
     showModal(label+' · '+escapeHtml(actor.name),`<div class="vault-combat">
       <div class="recon-frame rt-targeting-map" id="reconTargetMap"></div>
       <label>Target<select id="vaultTarget">${options(targets)}</select></label>
       <label>Weapon<select id="vaultWeapon">${choice(list)}</select></label>
       <div id="vaultDefence"></div>${button('vaultRoll','Roll Dice')}</div>`);
-    if(targetId){
-      $('#vaultTarget').value=targetId;
-      $('#vaultTarget').disabled=true;
-    }
     const target=()=>B.unit(g,$('#vaultTarget').value);
     const selected=()=>list[Number($('#vaultWeapon').value)];
     function refresh(){
       const u=target(),w=selected();
       $('#vaultRoll').disabled=!u||!w;
       if(!u||!w)return;
-      $('#vaultDefence').innerHTML=weaponRulesHtml(profileFor(actor,w,Number($('#vaultWeapon').value),shoot))+(shoot?`<p>Save ${u.save}+ · ${u.id==='A'?'Xenotech Shielding · 4 defence dice, ignore Piercing, reduce hits of 4+ damage by 1.':'3 defence dice before Piercing.'}</p>
-        <label class="check-row"><input type="checkbox" id="vaultCover">Retain a cover save</label>
-        ${actor.side==='warrior'?'<label class="check-row"><input type="checkbox" id="accurateVault">Closest valid target · Accurate 1</label>':''}`:
+      $('#vaultDefence').innerHTML=weaponRulesHtml(profileFor(actor,w,Number($('#vaultWeapon').value),shoot))+(shoot?`<p>Save ${u.save}+ · ${u.id==='A'?'Xenotech Shielding · 4 defence dice, ignore Piercing, reduce hits of 4+ damage by 1.':'3 defence dice before Piercing.'}</p>`:
         `<label>Retaliation<select id="vaultMelee">${choice(weapons(u,false))}</select></label>`);
       if(shoot&&shotCost(w)>g.ap){
         $('#vaultRoll').disabled=true;
@@ -12509,7 +12547,7 @@ function showPlayerActivation(){
       const assessments=Object.fromEntries(targets.map(t=>[t.id,tracking.targetingAssessment(scene,actor.id,t.id,range)]));
       tracking.renderTargetMap($('#reconTargetMap'),scene,{actorKey:actor.id,range,selected:u.id,assessments,
         targets:targets.map(t=>({key:t.id,number:scene.models.findIndex(m=>m.key===t.id)+1})),
-        onSelect:key=>{if(key&&!targetId){$('#vaultTarget').value=key;refresh();}}});
+        onSelect:key=>{if(key){$('#vaultTarget').value=key;refresh();}}});
       if(assessments[u.id].status==='uncertain'){
         $('#vaultDefence').insertAdjacentHTML('beforeend','<p>Verify range and visibility on the tabletop.</p>');
       }
@@ -12519,29 +12557,12 @@ function showPlayerActivation(){
       }
     }
     $('#vaultTarget').onchange=refresh;$('#vaultWeapon').onchange=refresh;refresh();
-    $('#vaultRoll').onclick=()=>{
-      const u=target(),w=selected(),shot=profileFor(actor,w,Number($('#vaultWeapon').value),shoot);
-      const id=['betrayal',g.turn,g.completedCount||0,g.used.length,actor.id,u.id].join(':');
-      if(!shoot){
-        const index=Number($('#vaultMelee').value),weapon=weapons(u,false)[index];
-        if(!weapon)return;
-        const participant=(unit,profile)=>fightParticipantState({side:side(unit),id:unit.id,label:unit.name,profile,wounds:unit.hp,maxWounds:unit.max});
-        void startSharedFight({id,attacker:participant(actor,shot),defender:participant(u,profileFor(u,weapon,index,false)),onComplete:finishVaultFight});
-        return;
-      }
-      if($('#accurateVault')?.checked)shot.accurate=1;
-      if(u.id==='A'){
-        shot.xenotechShielding=true;
-        for(const key of ['normal','crit'])if(shot[key]>=4)shot[key]--;
-      }
-      g.shot={id,cost:shotCost(w),profile:shot,targetId:u.id,cover:$('#vaultCover').checked,side:side(actor)};
-      save();rollVaultShot(g);
-    };
+    $('#vaultRoll').onclick=()=>resolveAttack(target(),Number($('#vaultWeapon').value),Number($('#vaultMelee')?.value||0));
   }
   function rollVaultShot(g){
     const draft=g.shot,{profile,cover,id,side}=draft,actor=Betrayal.unit(g,g.active),target=Betrayal.unit(g,draft.targetId);
     const details={attackerName:actor.name,defenderName:target.name,attackType:'shoot',weaponName:profile.name};
-    const screen=showSharedCombatResolutionScreen({...details,title:'Shooting',attackLabel:combatAttackLabel(profile),defenseLabel:target.save+'+',
+    const screen=showSharedCombatResolutionScreen({...details,title:'Resolve Combat',attackLabel:combatAttackLabel(profile),defenseLabel:(profile.xenotechShielding?4:3)+' dice · '+target.save+'+',
       attackerPortrait:fightParticipantPortrait(actor,'attacker'),defenderPortrait:fightParticipantPortrait(target,'defender'),
       cancelId:'cancelVaultShot',continueId:'applyCombat',rulesHtml:weaponRulesHtml(profile)});
     screen.cancelButton.textContent='Close Guide';screen.cancelButton.onclick=closeModal;
@@ -12551,9 +12572,11 @@ function showPlayerActivation(){
       onComplete:(attackDice,saveDice)=>{
         if(g.shot!==draft||!screen.dice.isConnected)return;
         draft.defense=saveDice;save();
-        const hits=resolveRetainedCombat(attackDice,saveDice,profile),damage=hits.damage+devastatingDamageForAttack(attackDice,profile);
-        const combat={...details,profile,attackDice,saveDice,normalRemaining:hits.normal,critRemaining:hits.critical,damage,
-          targetId:target.id,targetName:target.name,before:target.hp,after:Math.max(0,target.hp-damage)};
+        const effects=attackDice.immediateEffects||{};
+        const combat=automaticAttackOutcome({...details,profile,attackerSide:side,targetId:target.id,
+          defenderSide:Betrayal.side(g,target)==='player'?'player':'npo',before:target.hp},attackDice,saveDice,effects);
+        combat.weaponName=profile.name;
+        const damage=combat.damage;
         displaySharedCombatResult(combat,{onContinue:()=>{
           if(g.shot!==draft)return;
           delete g.shot;

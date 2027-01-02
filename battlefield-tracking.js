@@ -1003,7 +1003,8 @@ function trackingCore(){
         if(inControl)continue;
         const candidates=targets(a,'shoot');
         const target=a.focus==='archivist'?candidates.filter(t=>t.key.startsWith(name==='Shoot Warriors'?'n:':'p:')).sort((b,c)=>edge(a,b)-edge(a,c))[0]:candidates[0];
-        if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped};
+        if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped,
+          closestValidTarget:candidates.every(other=>edge(a,other)>=edge(a,target)-.01)};
         // Do not forfeit AP when a range measurement could change eligibility.
         if(a.canShoot&&Number.isFinite(a.range)&&players.some(b=>visible(a,b)&&Math.abs(edge(a,b)-a.range)<.15))return report('range','A shooting target is too close to the weapon’s range limit to measure reliably.',a);
         // Conceal/cover and unknown orders cannot be treated as proof no target exists.

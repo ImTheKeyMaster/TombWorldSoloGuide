@@ -129,3 +129,11 @@ input.actionOrder=()=>['Fight','Shoot','Shoot Warriors'];
 a.equal(tracking.plan(input).target,'n:1');
 input.positions['p:s'].x=180;
 a.equal(tracking.plan(input).target,'p:s');
+
+// A more vulnerable target is not necessarily the closest legal shot.
+input.models[0].focus='shoot';
+input.positions['n:1']={x:300,y:140};
+input.models[2].wounds=20;
+a.equal(tracking.plan(input).closestValidTarget,false);
+input.walls=[[{x:270,y:180},{x:330,y:180}]];
+a.equal(tracking.plan(input).closestValidTarget,true);

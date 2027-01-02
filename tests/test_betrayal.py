@@ -9,6 +9,12 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 def test_betrayal():
+    run_betrayal('shoot')
+
+def test_betrayal_fight():
+    run_betrayal('fight')
+
+def run_betrayal(attack):
     with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT))) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever,daemon=True).start()
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -159,15 +165,17 @@ def test_betrayal():
         assert '2 / 5 AP' in page.inner_text('.human-activation-shell')
         page.locator('[data-human-action]').filter(has_text='Fight').click()
         page.click('#vaultRoll')
-        page.click('#continueFightResolution')
-        for _ in range(12):
-            if page.locator('#continueFightResult').count():
-                break
-            page.locator('[data-fight-strike]').first.click()
-            confirm=page.locator('#confirmExperimentalFightChoice')
-            if confirm.count():
-                confirm.click()
-        page.click('#continueFightResult')
+        def finish_fight():
+            page.click('#continueFightResolution')
+            for _ in range(12):
+                if page.locator('#continueFightResult').count():
+                    break
+                page.locator('[data-fight-strike]').first.click()
+                confirm=page.locator('#confirmExperimentalFightChoice')
+                if confirm.count():
+                    confirm.click()
+            page.click('#continueFightResult')
+        finish_fight()
         assert '1 / 5 AP' in page.inner_text('.human-activation-shell')
         page.click('#endHumanActivation')
         assert page.is_visible('#blockedPath')
@@ -195,11 +203,30 @@ def test_betrayal():
         }''')
         page.wait_for_function('pendingScan.actorKey===warriorKey')
         assert page.evaluate('pendingScan.models.find(m=>m.key===warriorKey).ap')==1
-        page.evaluate("pendingScan.accept({actor:warriorKey,id:'shoot',action:'Shoot',target:'A'}, {})")
-        assert page.input_value('#vaultTarget')=='A'
-        assert page.is_disabled('#vaultTarget')
-        page.click('#vaultRoll')
-        page.click('#applyCombat')
+        if attack=='fight':
+            page.evaluate("pendingScan.accept({actor:warriorKey,id:'fight',action:'Fight',target:'A'}, {})")
+            assert not page.locator('#vaultTarget,#vaultWeapon,#vaultRoll,#reconTargetMap').count()
+            assert page.evaluate("pendingScan.token.fightState.attacker.side==='npo'")
+            finish_fight()
+        else:
+            page.evaluate("""()=>{
+              const snapshot={[warriorKey]:{x:2,y:3,r:.63},A:{x:8,y:6,r:1}};
+              const original=TombWorldReconTracking.confirmedCover;
+              TombWorldReconTracking.confirmedCover=(token,number,positions,from,to)=>{
+                TombWorldReconTracking.confirmedCover=original;
+                return number==='13' && positions===snapshot && from===warriorKey && to==='A';
+              };
+              pendingScan.accept({actor:warriorKey,id:'shoot',action:'Shoot',target:'A',closestValidTarget:true},snapshot);
+            }""")
+            assert page.inner_text('#modalTitle')=='Resolve Combat'
+            assert page.inner_text('#combatAttackerName').startswith('Warrior ')
+            assert page.inner_text('#combatDefenderName')=='Archivist'
+            assert not page.locator('#vaultTarget,#vaultWeapon,#vaultRoll,#vaultCover,#accurateVault,#reconTargetMap').count()
+            assert page.evaluate('pendingScan.token.betrayal.shot.cover && pendingScan.token.betrayal.shot.profile.accurate===1')
+            page.wait_for_function('!!pendingScan.token.betrayal.shot.defense')
+            assert page.evaluate('pendingScan.token.betrayal.shot.defense.some(d=>d.cover)')
+            assert page.evaluate('pendingScan.token.betrayal.shot.attack.some(d=>d.automatic==="Accurate 1")')
+            page.click('#applyCombat')
         page.click('[data-roster-operative="p:sergeant"]')
         page.click('#confirmExperimentalRosterSelection')
         page.locator('[data-human-action][aria-label^="Reposition,"]').click()
