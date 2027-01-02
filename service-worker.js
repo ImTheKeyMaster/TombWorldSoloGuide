@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '11.4.6';
+const APP_VERSION = '11.5.0';
 const CACHE_PREFIX = 'tomb-world-battle-guide-';
 const LEGACY_CACHE_PREFIXES = ['tomb-world-solo-guide-'];
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;

@@ -62,3 +62,24 @@ try{
 a.equal(map.objectives.length,1);
 a.equal(map.objectives[0].label,'Vault');
 a.deepEqual(maps.imagePoint(map,{x0:0,y0:0,x1:440,y1:600},{x:220,y:300}),{x:540,y:465});
+
+// The same physical threshold remains reachable after board rotation and alignment.
+const tracking=require('../battlefield-tracking.js');
+for(let rotation=0;rotation<4;rotation++){
+  const board={x0:0,y0:0,x1:600,y1:440,width:30,height:22};
+  const layout=maps.geometry(13,board,rotation,[],{dx:.01,dy:-.01,sx:.98,sy:.97});
+  for(const door of layout.doors){
+    const [p,q]=door.access;
+    const length=Math.hypot(p.x-q.x,p.y-q.y);
+    const near={x:door.x+22*(p.y-q.y)/length,y:door.y-22*(p.x-q.x)/length};
+    a.equal(tracking.inferTerrainFeature(board,near,32,layout.doors,door.kind)?.id,door.id);
+    a.equal(tracking.featureInReach(board,{x:door.x+100,y:door.y+100},32,door),false);
+  }
+  const wave=[{key:'n:9',side:'npo',base:32},{key:'n:10',side:'npo',base:32}];
+  const targets=maps.placementTargets(13,board,layout,wave,{},wave.map(u=>u.key));
+  a.equal(Object.keys(targets).length,2);
+  for(const p of Object.values(targets)){
+    const {x,y}=maps.imagePoint(layout,board,p);
+    a(x>535&&(x<737||y<330||y>600));
+  }
+}

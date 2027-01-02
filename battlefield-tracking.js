@@ -830,15 +830,16 @@ function trackingCore(){
     }
     function movement(kind){
       if(inControl||!Number.isFinite(a.move))return null;
-      const max=(kind==='dash'?3:kind==='charge'?a.move+2:a.move)-.12;
+      const max=Math.min(a.movementLimit??Infinity,kind==='dash'?3:kind==='charge'?a.move+2:a.move)-.12;
       if(kind==='charge'){
         let best=null;
         for(const target of players){
+          if(a.focus==='archivist'&&target.wounds>=10)continue;
           const legal=(p,q)=>legalSegment(p,q,target),grid=routeGrid(board,a.p,legal,legal,max);
           grid.nodes.forEach((p,i)=>{
             const d=grid.reach.distance[i],gap=dist(p,target.p)-a.r-target.r;
             if(!Number.isFinite(d)||!clearOfStartingPad(p)||gap<.1||gap>.85||!clear(p,target.p))return;
-            const score=target.wounds*100+d;
+            const score=(a.focus==='archivist'?edge(a,target):target.wounds)*100+d;
             if(!best||score<best.score)best={score,move:result(grid,i,{target:target.key,intent:'Reach '+(target.name||'the enemy')+' in control range.',followUp:canFollow('fight')?'fight':null})};
           });
         }
@@ -855,6 +856,13 @@ function trackingCore(){
       const groups=[];
       if(shootFocus){
         const goals=shootingGoals(known);if(goals.length)groups.push({goals,type:'shoot',targets:known});
+      }
+      if(focus==='archivist'){
+        const preferred=players.filter(t=>t.key.startsWith('p:')).sort((b,c)=>Number(c.artifact)-Number(b.artifact)||edge(a,b)-edge(a,c))[0];
+        if(preferred){
+          const goals=grid.nodes.flatMap((p,i)=>strategic(p,p)&&dist(p,preferred.p)-a.r-preferred.r<=1.85&&clear(p,preferred.p)?[i]:[]);
+          if(goals.length)groups.push({goals,type:'fight',targets:[preferred]});
+        }
       }
       if(focus==='fight'){
         const nearest=[...players].sort((b,c)=>edge(a,b)-edge(a,c))[0];
@@ -987,7 +995,9 @@ function trackingCore(){
         const target=fightTargets[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:targets(a,'shoot').length>0,fightable:true,skipped};
       }else if(id==='shoot'){
         if(inControl)continue;
-        const target=targets(a,'shoot')[0];if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped};
+        const candidates=targets(a,'shoot');
+        const target=a.focus==='archivist'?candidates.filter(t=>t.key.startsWith(name==='Shoot Warriors'?'n:':'p:')).sort((b,c)=>edge(a,b)-edge(a,c))[0]:candidates[0];
+        if(target)return {actor:a.key,action:name,id,target:target.key,inControl,shootable:true,fightable:false,skipped};
         // Do not forfeit AP when a range measurement could change eligibility.
         if(a.canShoot&&Number.isFinite(a.range)&&players.some(b=>visible(a,b)&&Math.abs(edge(a,b)-a.range)<.15))return report('range','A shooting target is too close to the weapon’s range limit to measure reliably.',a);
         // Conceal/cover and unknown orders cannot be treated as proof no target exists.
@@ -1667,6 +1677,8 @@ function mapCore(){
     if(!layout||!mission||(!wave&&mission===5))return targets;
     const px=(board.x1-board.x0)/board.width;
     const incoming=models.filter(m=>wave?wave.includes(m.key):m.side==='npo');
+    // Betrayal reserves deploy in the same territory as the starting force.
+    if(mission===13)wave=null;
     for(const m of models){
       const p=positions[m.key];
       if(!p||incoming.includes(m))continue;
@@ -2841,6 +2853,7 @@ function trackingUI(){
       if(!reused)s.recapModels=models.map(m=>({key:m.key,base:m.base}));
       // A completed correction is part of the original action and costs no AP.
       correctionActor=null;contactReview=null;
+      s.models=models;
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
       if(newNpos.length)config.onNewNpos?.(newNpos);
       forceRecalibration=false;
@@ -3391,6 +3404,24 @@ function trackingUI(){
     }
     return remaining;
   }
+  function currentScene(token){
+    const s=session;
+    if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit)return null;
+    return {frame:s.frame,board:s.board,positions:s.positions,models:s.models,walls:s.walls,mapped:true};
+  }
+  function reachableDoors(token,number,key,base){
+    const s=session;
+    if(!currentScene(token)||!s.positions[key])return null;
+    const layout=maps.geometry(number,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
+    return layout?.doors.filter(d=>core.featureInReach(s.board,s.positions[key],base,d)).map(d=>d.id)??null;
+  }
+  function setAccessState(token,number,open,id){
+    const s=session;
+    if(!currentScene(token))return;
+    s.openDoors=[...open];
+    s.walls=maps.geometry(number,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits).walls;
+    s.expectedDoorChanges=[...new Set([...s.expectedDoorChanges,id])];
+  }
   function recordTerrainAction(token,missionNumber,key,base,kind,onFeature=null){
     const s=session;
     if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
@@ -3417,7 +3448,7 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {battlefields:maps.battlefields,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {battlefields:maps.battlefields,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};

@@ -771,14 +771,14 @@
       check(signal);
       onProgress({phase:'Preparing photographs and narration',fraction:0});
       const [frames,manifest,ambient,endImage,introImage]=await Promise.all([
-        load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),image('Assets/Images/'+options.outcome+'.png'),image('Assets/Images/recap-intro.jpg')
+        load(id),get(AUDIO+'narration-manifest.json',signal),get(AUDIO+'ambient-config.json',signal),options.outcome==='draw'?null:image('Assets/Images/'+options.outcome+'.png'),image('Assets/Images/recap-intro.jpg')
       ]);
       if(!frames.length)throw Error('No recorded battle actions are available.');
       const entries=Object.values(manifest.entries||{});
       const intro=entries.find(e=>e.category==='mission-intro'&&e.missionId===options.missionId&&e.available);
       const ending=entries.find(e=>e.category==='outcome'&&e.missionId===options.missionId&&e.outcome===options.outcome&&e.available);
-      if(!intro?.file||!ending?.available||!ending.file)throw Error('The mission intro or endgame narration is unavailable.');
-      const [introBuffer,endBuffer,background]=await Promise.all([decode(audio,intro.file,signal),decode(audio,ending.file,signal),decode(audio,ambient.file,signal)]);
+      if(options.missionId!=='betrayal'&&(!intro?.file||!ending?.available||!ending.file))throw Error('The mission intro or endgame narration is unavailable.');
+      const [introBuffer,endBuffer,background]=await Promise.all([intro?.file?decode(audio,intro.file,signal):audio.createBuffer(1,audio.sampleRate*2,audio.sampleRate),ending?.file?decode(audio,ending.file,signal):audio.createBuffer(1,audio.sampleRate*3,audio.sampleRate),decode(audio,ambient.file,signal)]);
       check(signal);
       // Decode only the images needed for older attacks, using a small cache
       // so long recaps do not retain full-size photos in memory.
@@ -907,6 +907,10 @@
         // Match the native 3:2 outcome art, full screen with no crop.
         context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';
         context.fillStyle='#000';context.fillRect(0,0,canvas.width,canvas.height);
+        if(!endImage){
+          context.textAlign='center';context.font='bold 72px sans-serif';context.fillStyle='#efd290';
+          context.fillText('MISSION DRAW',canvas.width/2,canvas.height/2);return;
+        }
         const area=fit(endImage,0,0,canvas.width,canvas.height);context.drawImage(endImage,area.x,area.y,area.w,area.h);
       };
       const now=audio.currentTime,endAt=now+.25,endDuration=plan.total-plan.endStart;

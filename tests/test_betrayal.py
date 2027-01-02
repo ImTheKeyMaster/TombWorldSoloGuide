@@ -65,6 +65,7 @@ def test_betrayal():
         page.check('#setupCameraEnabled')
         page.check('#deployCheck')
         page.evaluate("""()=>{
+          window.TombWorldCamera.frame=async()=>document.createElement('canvas');
           window.TombWorldReconTracking.open=(host,c)=>{
             window.scan=[c.missionNumber,c.models.length,c.models.find(m=>m.key==='A').base];
             window.pendingScan=c;
@@ -72,25 +73,82 @@ def test_betrayal():
         }""")
         page.click('#setupNext')
         assert page.evaluate('window.scan')==['13',13,50],errors
-        assert not page.locator('[data-vault-unit]').count()
+        assert not page.locator('[data-roster-operative]').count()
         assert page.evaluate('pendingScan.setup && pendingScan.guidePlacement && !pendingScan.measure && !pendingScan.identifyAll')
         assert page.evaluate("pendingScan.models.filter(m=>m.side==='npo'&&m.portrait.includes('gauss-reaper')).length") == 7
         page.evaluate('''Promise.all(pendingScan.models.map(m=>{
             const image=new Image(); image.src=m.portrait; return image.decode();
         }))''')
         page.evaluate("pendingScan.complete({A:{x:1,y:2,r:1}},null,null,{A:{x:130,y:280}})")
-        assert 'Artifact' in page.inner_text('.vault')
+        assert 'Strategy Phase' in page.inner_text('.next-card')
+        page.click('#playerFirst')
+        assert 'Firefight Phase' in page.inner_text('.next-card')
         page.click('#scanVault')
         assert page.evaluate('!pendingScan.setup && !pendingScan.guidePlacement && pendingScan.measure')
         page.evaluate('pendingScan.manual()')
-        page.click('[data-vault-unit=A]')
-        page.click('[data-vault-action]:has-text("Shoot")')
+        page.click('[data-roster-operative=A]')
+        page.click('#confirmExperimentalRosterSelection')
+        assert page.locator('.human-activation-shell').is_visible()
+        assert 'undefined' not in page.inner_text('.human-activation-shell')
+        page.get_by_role('button',name='Shoot,',exact=False).first.click()
         page.click('#vaultRoll')
-        page.fill('#dealt','3')
         page.click('#applyCombat')
-        assert '4 AP' in page.inner_text('.vault-controls')
-        page.click('#vaultEnd')
+        assert '4 / 5 AP' in page.inner_text('.human-activation-shell')
+        page.evaluate("TombWorldReconTracking.reachableDoors=()=>[2]")
+        page.click('[data-close]:visible')
+        page.click('#resumeVault')
+        page.locator('[data-human-action]').filter(has_text='Breach West A1').click()
+        assert '3 / 5 AP' in page.inner_text('.human-activation-shell')
+        assert page.locator('[data-human-action]').filter(has_text='Operate Hatch').is_disabled()
+        page.evaluate("TombWorldReconTracking.reachableDoors=()=>[0,1]")
+        page.click('[data-close]:visible')
+        page.click('#resumeVault')
+        page.locator('[data-human-action]').filter(has_text='Operate Hatch').click()
+        assert page.locator('button[id^=door]').count()==2
+        page.click('#door0')
+        assert '2 / 5 AP' in page.inner_text('.human-activation-shell')
+        page.locator('[data-human-action]').filter(has_text='Fight').click()
+        page.click('#vaultRoll')
+        page.click('#continueFightResolution')
+        for _ in range(12):
+            if page.locator('#continueFightResult').count():
+                break
+            page.locator('[data-fight-strike]').first.click()
+            confirm=page.locator('#confirmExperimentalFightChoice')
+            if confirm.count():
+                confirm.click()
+        page.click('#continueFightResult')
+        assert '1 / 5 AP' in page.inner_text('.human-activation-shell')
+        page.click('#endHumanActivation')
+        # Force a Warrior draw and follow both camera-planned actions.
+        page.evaluate('''()=>{
+          const deck=pendingScan.token.betrayal.deck;
+          const i=deck.indexOf(1);
+          [deck[i],deck[12]]=[deck[12],deck[i]];
+        }''')
         page.click('#drawCard')
+        assert page.evaluate('!pendingScan.measure && !pendingScan.actorKey')
+        page.evaluate('''()=>{
+          const unit=pendingScan.models.find(m=>m.side==='npo'&&m.ready&&!m.stun);
+          window.warriorKey=unit.key;
+          pendingScan.accept({actor:unit.key,id:'reposition',action:'Reposition',distance:4,movementConfirmed:true},{});
+        }''')
+        page.wait_for_function('pendingScan.actorKey===warriorKey')
+        assert page.evaluate('pendingScan.models.find(m=>m.key===warriorKey).ap')==1
+        page.evaluate("pendingScan.accept({actor:warriorKey,id:'shoot',action:'Shoot',target:'A'}, {})")
+        assert page.input_value('#vaultTarget')=='A'
+        assert page.is_disabled('#vaultTarget')
+        page.click('#vaultRoll')
+        page.click('#applyCombat')
+        page.click('[data-roster-operative="p:sergeant"]')
+        page.click('#confirmExperimentalRosterSelection')
+        page.locator('[data-human-action][aria-label^="Reposition,"]').click()
+        page.click('#moveVault')
+        assert page.evaluate('pendingScan.movingKey')=='p:sergeant'
+        page.evaluate("pendingScan.complete({'p:sergeant':{x:1,y:2,r:1}},null,null,{})")
+        page.wait_for_selector('.human-activation-shell')
+        assert '2 / 3 AP' in page.inner_text('.human-activation-shell')
+        assert page.locator('[data-human-action][aria-label^="Reposition,"]').is_disabled()
         assert page.evaluate('document.documentElement.scrollWidth<=390')
         page.reload()
         page.wait_for_selector('.vault')
@@ -101,14 +159,15 @@ def test_betrayal():
         page.click('#aboutBack')
         page.click('[data-game-view=play]')
         page.evaluate("""()=>{
-          for(let i=0;i<400;i++){
-            const b=document.querySelector('.vault-controls [data-vault-unit],#vaultEnd,#drawCard,#nextTurn,#playerFirst,#scoreVault');
+          TombWorldReconTracking.open=(host,c)=>c.manual();
+          for(let i=0;i<600;i++){
+            const b=document.querySelector('dialog[open] #endHumanActivation')||document.querySelector('#confirmExperimentalRosterSelection:enabled')||
+              document.querySelector('[data-roster-operative],#resumeVault,#drawCard,#nextTurn,#playerFirst,#scoreVault');
             if(!b)break;
             b.click();
           }
         }""")
-        assert 'DEFEAT' in page.inner_text('.vault'),errors
-        assert 'Hostile' in page.inner_text('.vault')
+        assert 'DEFEAT' in page.inner_text('.mission-outcome'),errors
         assert not errors,errors
         browser.close()
         server.shutdown()
