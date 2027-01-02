@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.4.5';
+  const APP_VERSION = '11.4.6';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -3603,7 +3603,20 @@ document.addEventListener('touchend',function(e){
 
   function bindSetup(stepId){
     if(stepId==='nemesis'){
-      $('#deployCheck').onchange=e=>$('#setupNext').disabled=!e.target.checked;
+      const camera=$('#setupCameraEnabled'),check=$('#deployCheck');
+      function updateDeployment(){
+        const guided=camera.checked&&Boolean(window.TombWorldReconTracking);
+        $('#vaultInstructions').textContent=guided
+          ?'Keep the board clear of miniatures. Set aside 7 concealed Warriors for the yellow rings and leave 3 in reserve. After accepting the Warriors, place your team in the blue strip on Conceal and the Archivist at A (50 mm). Refresh the camera to identify them.'
+          :'Deploy 7 concealed Warriors in the right territory outside the vault. Keep 3 in reserve. Place your team in the blue strip on Conceal and the Archivist at A (50 mm).';
+        $('#deployLabel').textContent=guided?'Terrain ready and miniatures set aside':'All operatives deployed';
+        check.checked=false;
+        $('#setupNext').disabled=true;
+        $('#setupNext').textContent=guided?'Start Battlefield Recon':'Begin Battle';
+      }
+      camera.addEventListener('change',updateDeployment);
+      check.onchange=()=>$('#setupNext').disabled=!check.checked;
+      updateDeployment();
     }
     if(stepId==='battlefield'){
       const buttons=$$('[data-battlefield]');
@@ -5773,6 +5786,10 @@ document.addEventListener('touchend',function(e){
     }catch(error){recordReconLaunchError(error);}
     invalidate();return false;
   }
+  function playerPortrait(id){
+    const team=selectedPlayerTeamName().toLowerCase();
+    return team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
+  }
   function showReconTracking(actor=null,setup=false,reusePrevious=false,measurement=null){
     if(!reconTrackingEnabled())return;
     if(!canBuildPlayerRoster())throw Error('Operative definitions are not loaded yet.');
@@ -5786,8 +5803,6 @@ document.addEventListener('touchend',function(e){
       const portrait=experimentalNecronPortraitImage(n);
       return {key:'n:'+n.id,id:n.id,side:'npo',name:npoName(n),portrait:portrait?portrait+'?v='+APP_VERSION:'',base:Number(d?.baseSize)||null,move:npoRepositionDistance(n),ap:setup?Number(d?.apl||0):actor?.id===n.id?activation?.remainingAp:effectiveApl(n.id,d?.apl),ready:!setup&&readyNpos().some(x=>x.id===n.id),wounds:n.wounds,ranged,melee,canShoot:profiles.length>0,range:ranges.length?Math.max(...ranges):null,type:n.type,operatesHatches:Boolean(d?.behavior?.operatesHatches),canOperateHatch:actor?.id!==n.id||!activation?.completedActionIds?.includes('operate-hatch'),focus:setup?null:npoMovementFocus(n,d?.behavior?.actions?.find(action=>action.startsWith('Reposition'))||'')};
     });
-    const team=selectedPlayerTeamName().toLowerCase();
-    const playerPortrait=id=>team==='deathwatch'?deathwatchPortraitImage(id):team==='death korps'?deathKorpsPortraitImage(id):'';
     const pp=inPlayLivingPlayerOperativeIds().map(id=>({key:'p:'+id,id,side:'player',name:playerName(id),portrait:playerPortrait(id),base:Number(playerDefinition(id)?.baseSize)||null,save:playerDefinition(id)?.save,wounds:playerCurrentWounds(id),ready:!(state.playerActivatedIds||[]).includes(id)}));
     const models=[...np,...pp];
     if(models.some(m=>!Number.isFinite(m.base)||m.base<=0))throw Error('Operative base dimensions are unavailable.');
@@ -11912,39 +11927,48 @@ function showPlayerActivation(){
   function vaultDeployment(){
     return `${vaultMap()}<ol>
       <li>Choose up to four equipment options and place terrain equipment. Start with 2 CP.</li>
-      <li>Deploy 7 concealed Necron Warriors in the right territory outside the vault. Keep 3 in reserve. One of 15 points carries over.</li>
-      <li>Place your team in the blue strip on Conceal and the allied Archivist at A on a 50 mm base.</li></ol>
+      <li id="vaultInstructions"></li><li>One of 15 reinforcement points carries over.</li></ol>
       <div class="vault-deployment" role="group" aria-label="Deployment settings">
         <label class="vault-weapon">Weapon for all Necron Warriors<select id="gauss"><option value="flayer">Gauss flayer</option><option value="reaper">Gauss reaper</option></select></label>
         <label class="check-row"><input type="checkbox" id="setupCameraEnabled" ${cameraEnabled?'checked':''}>Use Battlefield Camera</label>
-        <label class="check-row"><input type="checkbox" id="deployCheck">All operatives deployed</label>
+        <label class="check-row"><input type="checkbox" id="deployCheck"><span id="deployLabel"></span></label>
       </div>
       <div class="wizard-actions"><button class="btn ghost" id="setupBack">Back</button><button class="btn primary" id="setupNext" disabled>Begin Battle</button></div>`;
   }
   function startBetrayal(){
     const team=state.playerRoster.map(id=>({...playerDefinition(id),name:playerName(id)}));
-    state.betrayal=Betrayal.create(team,$('#gauss').value==='reaper');
-    Object.assign(state,{screen:'game',tab:'play',phase:'between',turningPoint:1,gameEnd:null,completed:false});
+    const game=Betrayal.create(team,$('#gauss').value==='reaper');
     window.TombWorldReconTracking?.resetSession();
-    save();render();
-    if(reconTrackingEnabled())scanVault();
+    if(reconTrackingEnabled())scanVault(null,game);
+    else beginVaultBattle(game);
   }
-  function scanVault(movingKey=null){
+  function beginVaultBattle(game){
+    Object.assign(state,{betrayal:game,screen:'game',tab:'play',phase:'between',turningPoint:1,gameEnd:null,completed:false});
+    save();render();
+  }
+  function scanVault(movingKey=null,pendingGame=null){
     if(!reconTrackingEnabled())return;
-    const B=Betrayal,g=state.betrayal,token=state;
-    const models=B.alive(g).map(u=>({...u,key:u.id,side:B.side(g,u)==='player'?'player':'npo',wounds:u.hp,ready:!u.spent}));
+    const B=Betrayal,g=pendingGame||state.betrayal,token=state,setup=Boolean(pendingGame);
+    const warrior=experimentalNecronPortraitImage({type:'Necron Warrior',weaponId:g.reaper?'gauss-reaper':'gauss-flayer'});
+    const marker='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="#151515" stroke="#ffae57" stroke-width="3"/><text x="32" y="43" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#ffae57">A</text></svg>');
+    const models=B.alive(g).map(u=>({...u,key:u.id,side:B.side(g,u)==='player'?'player':'npo',
+      portrait:u.id==='A'?marker:u.side==='warrior'?warrior+'?v='+APP_VERSION:playerPortrait(u.id.slice(2)),
+      wounds:u.hp,ready:!u.spent}));
     showModal('Battlefield Recon','<div id="reconTrackingHost"></div>');
     const host=$('#reconTrackingHost');
-    const valid=()=>state===token&&g===state.betrayal&&modal.open&&host.isConnected;
+    const valid=()=>state===token&&(setup?currentSetupStepId()==='nemesis':g===state.betrayal)&&modal.open&&host.isConnected;
     window.TombWorldReconTracking.open(host,{token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
-      missionNumber:'13',scenarioNumber:'13',setup:false,measure:true,identifyAll:!movingKey,movingKey,
+      missionNumber:'13',scenarioNumber:'13',setup,guidePlacement:setup,measure:!setup,identifyAll:!setup&&!movingKey,movingKey,
+      settings:setup?()=>{closeModal();showGameMenu();}:null,
       activated:[],ready:models.filter(m=>m.ready).map(m=>m.key),changedKeys:movingKey?[movingKey]:[],
-      openDoors:g.open,valid,manual:()=>closeModal(),terrainChanged:ids=>{if(valid()){g.open=[...ids];save();}},
+      openDoors:g.open,valid,manual:()=>closeModal(),terrainChanged:ids=>{if(valid()){g.open=[...ids];if(!setup)save();}},
       complete:(snapshot,control,targeting,projected,blocked=[])=>{
         if(!valid())return;
         g.positions=snapshot||{};g.projected=projected||{};g.blocked=blocked;
         B.log(g,'Recon confirmed '+Object.keys(g.positions).length+' positions.');
-        closeModal();save();render();
+        closeModal();
+        if(setup)beginVaultBattle(g);
+        else{save();render();}
       }});
   }
   function renderBetrayal(){
@@ -12901,7 +12925,10 @@ function showPlayerActivation(){
       cameraToggle.setAttribute('aria-checked',String(cameraEnabled));
       cameraToggle.querySelector('.ambient-toggle-state').textContent=cameraEnabled?'On':'Off';
       const setupCamera=$('#setupCameraEnabled');
-      if(setupCamera)setupCamera.checked=cameraEnabled;
+      if(setupCamera){
+        setupCamera.checked=cameraEnabled;
+        if(isBetrayal())setupCamera.dispatchEvent(new Event('change'));
+      }
     };
     const gameVolume=$('#gameVolume');
     if(gameVolume)gameVolume.oninput=event=>{

@@ -1689,6 +1689,8 @@ function mapCore(){
       const ry=840*r/(rotation%2?(board.x1-board.x0)*fit.sx:(board.y1-board.y0)*fit.sy);
       if(horizontal?x-rx<(number>6?197:178):y+ry>(number>6?735:725))return -1;
       const room=roomAt(Number(number),x,y);
+      // Betrayal's dashed centre line is at x=535. Objective 1 is inside the vault.
+      if(mission===13)return x-rx<535||searchRooms.includes(room)?-1:0;
       if(mission===3)return searchRooms.indexOf(room);
       if(mission===4)return room;
       return 0;
