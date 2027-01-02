@@ -3511,7 +3511,10 @@ function trackingUI(){
   function clearPreview(){preview=null;}
   function resetSession(){session=null;preview=null;}
   new MutationObserver(()=>{if(document.documentElement.dataset.camera==='on')document.querySelectorAll('[data-recon-plan]').forEach(renderPreview);}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['data-camera']});
-  return {battlefields:maps.battlefields,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  function accessMapPoints(number){
+    return maps.geometry(number,{x0:45,y0:45,x1:1035,y1:885,width:30,height:22}).doors;
+  }
+  return {battlefields:maps.battlefields,accessMapPoints,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};
