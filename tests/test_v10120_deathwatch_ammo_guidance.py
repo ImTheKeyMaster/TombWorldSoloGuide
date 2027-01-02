@@ -104,5 +104,5 @@ def test_no_legal_ammunition_options_show_readonly_value_in_standard_and_experim
     assert "$('#deathwatchAmmoUnavailable').hidden=!noAmmoChoices;" in wizard
     assert "stage.deathwatchAmmoRule=ammunition.value" in wizard
     assert "weaponSelect.addEventListener('change',renderChoices)" in wizard
-    assert "const ammunitionAvailable=attackType==='shoot'&&isDeathwatchPlayerTeam()&&!deathwatchAmmoTransaction().used;" in wizard
+    assert "const ammunitionAvailable=attackType==='shoot'&&deathwatch&&!deathwatchAmmoTransaction().used;" in wizard
     assert '#deathwatchAmmo[hidden],#deathwatchAmmoUnavailable[hidden]{display:none}' in CSS

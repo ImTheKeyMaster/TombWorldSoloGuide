@@ -6904,7 +6904,9 @@ function showPlayerActivation(){
     const targetSide=result.side||result.defenderSide||sequence?.orderedTargets?.find(item=>item.targetId===id)?.targetSide;
     let portrait='';
     let scarabClass='';
-    if(targetSide==='player'&&selectedPlayerTeamName().toLowerCase()==='deathwatch'&&playerDefinition(id)){
+    if(isBetrayal()&&Betrayal.unit(state.betrayal,id)){
+      portrait=vaultPortrait(Betrayal.unit(state.betrayal,id),'blast-result-portrait-artwork');
+    }else if(targetSide==='player'&&selectedPlayerTeamName().toLowerCase()==='deathwatch'&&playerDefinition(id)){
       portrait=deathwatchPortraitSvg(id,'blast-result-portrait-artwork');
     }else if(targetSide==='player'&&selectedPlayerTeamName().toLowerCase()==='death korps'&&playerDefinition(id)){
       portrait=deathKorpsCombatPortraitSvg(id,'blast-result-portrait-artwork');
@@ -7175,6 +7177,7 @@ function showPlayerActivation(){
   }
 
   function projectedNpoWounds(npoId,stage){
+    if(stage?.vaultActor)return Betrayal.unit(state.betrayal,npoId)?.hp||0;
     let wounds=state.roster.find(n=>n.id===npoId)?.wounds||0;
     for(const pending of [...pendingAttackResults(stage,'shoot'),...pendingAttackResults(stage,'melee')]){
       if(pending?.targetId===npoId)wounds=pending.after;
@@ -7746,6 +7749,7 @@ function showPlayerActivation(){
   }
 
   function npoName(n){
+    if(n?.hp!=null&&isBetrayal())return n.name;
     return operativeName(n,'npo');
   }
 
@@ -9544,7 +9548,7 @@ function showPlayerActivation(){
       const maximum=npo.maxWounds;
       const name=npoName(npo), numbered=name.match(/^(.*) (\d+)$/);
       return `<button type="button" class="experimental-roster-item player-combat-target-item${selected?' selected':''}" role="radio" aria-checked="${selected}" tabindex="${selected||(!selectedId&&index===0)?'0':'-1'}" data-player-combat-target="${escapeHtml(npo.id)}" aria-label="${escapeHtml(`${npoName(npo)}, ${current} of ${maximum} wounds, save ${npo.save}+`)}">
-        <span class="experimental-roster-image">${experimentalNecronPortraitMarkup(npo,`playerCombatTargetPortrait-${index}`,'experimental-roster-tinted-svg')}</span>
+        <span class="experimental-roster-image">${stage.vaultActor?vaultPortrait(npo,'experimental-roster-tinted-svg'):experimentalNecronPortraitMarkup(npo,`playerCombatTargetPortrait-${index}`,'experimental-roster-tinted-svg')}</span>
         <span class="experimental-roster-name" title="${escapeHtml(npoName(npo))}">${escapeHtml((numbered?numbered[1]:name).replace(/^Canoptek /,''))}</span>
         ${numbered?`<span class="player-combat-target-number">#${escapeHtml(numbered[2])}</span>`:''}
         <span class="player-combat-target-wounds">${escapeHtml(String(current))}/${escapeHtml(String(maximum))} wounds</span>
@@ -9560,8 +9564,11 @@ function showPlayerActivation(){
   }
 
   function showPendingPlayerAttackWizard(stage,attackType,onResolved,onCancel,preferredTargetId=''){
+    const vault=stage.vaultActor;
+    const deathwatch=vault?.id!=='A'&&isDeathwatchPlayerTeam();
+    const targetKey=n=>vault?n.id:'n:'+n.id;
     const targetSideLabel=isPvpMode()?'Necron':'NPO';
-    const targets=sortedNposForDisplay(activeNpos().filter(n=>projectedNpoWounds(n.id,stage)>0));
+    const targets=vault?Betrayal.enemies(state.betrayal,vault).map(u=>({...u,maxWounds:u.max})):sortedNposForDisplay(activeNpos().filter(n=>projectedNpoWounds(n.id,stage)>0));
     if(!targets.length){
       showToast(`No active ${targetSideLabel} is available as a target.`);
       if(stage.sequential)onCancel();
@@ -9570,7 +9577,7 @@ function showPlayerActivation(){
     }
 
     const attackLabel=attackType==='shoot'?'Shooting':'Melee';
-    const weapons=playerAttackWeapons(stage.playerOperativeId,attackType);
+    const weapons=vault?vaultWeapons(state.betrayal,vault,attackType==='shoot'):playerAttackWeapons(stage.playerOperativeId,attackType);
     if(!weapons.length){
       showToast(`${playerName(stage.playerOperativeId)} has no ${attackType==='shoot'?'ranged':'melee'} weapon in its roster profile.`);
       if(stage.sequential)onCancel();
@@ -9588,7 +9595,7 @@ function showPlayerActivation(){
 
     // A player may have moved since the last NPO scan. Refresh once for this
     // attack, after movement and before the target/weapon is chosen.
-    const requiresRangeScan=reconTrackingEnabled()&&state.phase==='firefight'&&attackType==='shoot';
+    const requiresRangeScan=!vault&&reconTrackingEnabled()&&state.phase==='firefight'&&attackType==='shoot';
     if(requiresRangeScan){
       const token=state,key=reconPlayerActionKey(stage,attackType),id=stage.playerOperativeId;
       if(reconPlayerScanAttempt?.token!==token||reconPlayerScanAttempt.key!==key||reconPlayerScanAttempt.id!==id){
@@ -9599,11 +9606,11 @@ function showPlayerActivation(){
       }
     }
 
-    const actorKey='p:'+stage.playerOperativeId;
+    const actorKey=vault?.id||'p:'+stage.playerOperativeId;
     const measurement=reconCombatMeasurement;
-    const targetScene=requiresRangeScan&&measurement?.token===state&&measurement.key===reconActivationKey()&&measurement.actionKey===reconPlayerActionKey(stage,attackType)&&measurement.id===stage.playerOperativeId?measurement.targeting:null;
-    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&targets.every(n=>targetScene.positions['n:'+n.id])&&window.TombWorldReconTracking?.renderTargetMap);
-    const mapTargets=useTargetMap?targets.map((n,index)=>({key:'n:'+n.id,id:n.id,name:npoName(n),number:index+1})):[];
+    const targetScene=vault?(reconTrackingEnabled()&&window.TombWorldReconTracking.currentScene(state)):requiresRangeScan&&measurement?.token===state&&measurement.key===reconActivationKey()&&measurement.actionKey===reconPlayerActionKey(stage,attackType)&&measurement.id===stage.playerOperativeId?measurement.targeting:null;
+    const useTargetMap=Boolean(targetScene?.frame&&targetScene.positions?.[actorKey]&&targetScene.models?.some(m=>m.key===actorKey&&Number.isFinite(m.base)&&m.base>0)&&targets.every(n=>targetScene.positions[targetKey(n)])&&window.TombWorldReconTracking?.renderTargetMap);
+    const mapTargets=useTargetMap?targets.map((n,index)=>({key:targetKey(n),id:n.id,name:npoName(n),number:index+1})):[];
     let targetAssessments={},rangeCheckKey=null,selectedAssessment=null;
     const fallbackRangeCheck=requiresRangeScan&&!useTargetMap;
     let fallbackRange=null;
@@ -9620,12 +9627,12 @@ function showPlayerActivation(){
       ? `<div class="${weaponFieldClass}"><label>Weapon</label><div class="readonly-select">${escapeHtml(weapons[0].name)}</div><input type="hidden" id="playerWeaponSelect" value="0"></div>`
       : `<div class="${weaponFieldClass}"><label>Weapon</label><select id="playerWeaponSelect"><option value="">Select a weapon...</option>${weapons.map((weapon,index)=>`<option value="${index}">${escapeHtml(weapon.name)}</option>`).join('')}</select></div>`;
     const selectionControls=useTargetMap?`${weaponControl}${targetControl}`:`${targetControl}${weaponControl}`;
-    const ammunitionAvailable=attackType==='shoot'&&isDeathwatchPlayerTeam()&&!deathwatchAmmoTransaction().used;
+    const ammunitionAvailable=attackType==='shoot'&&deathwatch&&!deathwatchAmmoTransaction().used;
     const ammunitionControl=ammunitionAvailable
       ? `<div class="field deathwatch-ammunition-field"><label for="deathwatchAmmo">Special Issue Ammunition (once per turning point)</label><select id="deathwatchAmmo"><option value="">No special ammunition</option>${DEATHWATCH_SPECIAL_AMMO.map(rule=>`<option value="${escapeHtml(rule)}"${stage.deathwatchAmmoRule===rule?' selected':''}>${escapeHtml(rule)}</option>`).join('')}</select><div class="readonly-select" id="deathwatchAmmoUnavailable" hidden>No special ammunition</div></div>`
       : '';
     const showAmmoGuidance=ammunitionAvailable&&document.documentElement.dataset.ui==='tomb';
-    const secondShoot=attackType==='shoot'&&isDeathwatchPlayerTeam()&&playerActionUses(activePlayerActivation(),'shoot')>0;
+    const secondShoot=attackType==='shoot'&&deathwatch&&playerActionUses(vault?stage:activePlayerActivation(),'shoot')>0;
     const secondShootHint=secondShoot?'<p class="muted">Veteran Astartes: a second Shoot may cost an additional AP depending on both selected weapons.</p>':'';
     const meleeWeaponSummarySizers=attackType==='melee'
       ? weapons.map(weapon=>`<div class="melee-weapon-summary-sizer" aria-hidden="true">${weapon.attacks} dice · ${weapon.hit}+ · ${escapeHtml(weapon.damage)}</div>`).join('')
@@ -9655,7 +9662,7 @@ function showPlayerActivation(){
     const targetSelect=$('#combatTarget');
     const weaponSelect=$('#playerWeaponSelect');
     const renderChoices=()=>{
-      let target=activeNpos().find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
+      let target=targets.find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
       const weaponIndex=selectedPlayerWeaponIndex(weaponSelect.value,weapons);
       const weapon=weaponIndex<0?null:weapons[weaponIndex];
       const weaponSummary=$('#playerWeaponSummary');
@@ -9676,24 +9683,24 @@ function showPlayerActivation(){
       }
       const profile=weapon?playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage}):null;
       if(useTargetMap){
-        const range=weapon?(weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
+        const range=weapon?(attackType==='melee'?1:weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
         targetAssessments=Object.fromEntries(mapTargets.map(t=>[t.key,range===null?{status:'out',reason:'Choose weapon first',distance:null}:window.TombWorldReconTracking.targetingAssessment(targetScene,actorKey,t.key,range)]));
         for(const t of mapTargets){
           const option=[...targetSelect.options].find(o=>o.value===t.id),assessment=targetAssessments[t.key];
           option.disabled=range===null||assessment.status==='out';
           option.textContent=t.number+'. '+t.name+(assessment.distance!=null?' · '+assessment.distance.toFixed(1)+'″':'')+(assessment.status==='eligible'?'':' · '+assessment.reason);
         }
-        if(target&&targetAssessments['n:'+target.id]?.status==='out'){targetSelect.value='';target=null;}
-        selectedAssessment=target?targetAssessments['n:'+target.id]:null;
+        if(target&&targetAssessments[targetKey(target)]?.status==='out'){targetSelect.value='';target=null;}
+        selectedAssessment=target?targetAssessments[targetKey(target)]:null;
         const nextCheckKey=weaponIndex+':'+(target?.id||'');
         if(nextCheckKey!==rangeCheckKey){$('#reconTargetVerified').checked=false;rangeCheckKey=nextCheckKey;}
         $('#reconTargetVerify').hidden=selectedAssessment?.status!=='uncertain';
         $('#reconTargetVerifyText').textContent=selectedAssessment?.reason==='Verify visibility around terrain'?'Confirm the target is visible on the tabletop.':'Confirm the target is in range and visible on the tabletop.';
         $('#reconTargetHint').textContent=range===null?'Choose a weapon to display its range.':(Number.isFinite(range)?range+'″ from the edge of your operative’s base. ':'No maximum range. ')+(mapTargets.some(t=>targetAssessments[t.key].status!=='out')?'Tap a green or amber target. Red targets are unavailable.':'No targets within range.');
-        window.TombWorldReconTracking.renderTargetMap($('#reconTargetMap'),targetScene,{actorKey,targets:mapTargets,range,selected:target?'n:'+target.id:null,assessments:targetAssessments,onSelect:key=>{targetSelect.value=key?key.slice(2):'';renderChoices();}});
+        window.TombWorldReconTracking.renderTargetMap($('#reconTargetMap'),targetScene,{actorKey,targets:mapTargets,range,selected:target?targetKey(target):null,assessments:targetAssessments,onSelect:key=>{targetSelect.value=mapTargets.find(t=>t.key===key)?.id||'';renderChoices();}});
       }
       if(fallbackRangeCheck){
-        const range=weapon?(weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
+        const range=weapon?(attackType==='melee'?1:weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity):null;
         const check=target&&Number.isFinite(range)?reconPlayerRange(stage,attackType,target.id,range):true;
         const nextCheckKey=weaponIndex+':'+(target?.id||'');
         if(nextCheckKey!==rangeCheckKey){$('#reconFallbackVerified').checked=false;rangeCheckKey=nextCheckKey;}
@@ -9714,7 +9721,7 @@ function showPlayerActivation(){
       const darkField=$('#darkDistanceField');
       if(darkDistance){const within=target?reconPlayerRange(stage,attackType,target.id,8):null;if(within!==null)darkField.replaceChildren();else if(!$('#darkOfTombDistance'))darkField.innerHTML=darkDistance;}
       if(npoDefinition(target?.type)?.id==='skorpekh-destroyer'&&target.order==='Conceal')$('#aggressiveDefenseFields').insertAdjacentHTML('beforeend','<p class="muted"><strong>Hulking:</strong> while Concealed, this Skorpekh cannot use Light terrain to prevent it from being selected as a target.</p>');
-      const activation=activePlayerActivation();
+      const activation=vault?stage:activePlayerActivation();
       const extraAp=attackType==='shoot'&&weapon?deathwatchSecondShootExtraCost(activation,weapon.name):0;
       const requiredAp=1+extraAp;
       const remainingAp=Number(activation?.remainingAp)||0;
@@ -9761,9 +9768,9 @@ function showPlayerActivation(){
     $('#reconTargetVerified')?.addEventListener('change',renderChoices);
     $('#reconFallbackVerified')?.addEventListener('change',renderChoices);
     $('#deathwatchAmmo')?.addEventListener('change',renderChoices);
-    $('#cancelPendingAttack').onclick=()=>cancelPendingPlayerCombat(stage,attackType,onCancel);
+    $('#cancelPendingAttack').onclick=()=>vault?onCancel():cancelPendingPlayerCombat(stage,attackType,onCancel);
     $('#openCombatResolution').onclick=()=>{
-      const target=activeNpos().find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
+      const target=targets.find(n=>n.id===targetSelect.value&&projectedNpoWounds(n.id,stage)>0);
       const weaponIndex=selectedPlayerWeaponIndex(weaponSelect.value,weapons);
       const weapon=weaponIndex<0?null:weapons[weaponIndex];
       if(!weapon){
@@ -9784,9 +9791,10 @@ function showPlayerActivation(){
         if(within===false||within===null&&!$('#reconFallbackVerified').checked){renderChoices();return;}
       }
       if(useTargetMap){
-        const assessment=window.TombWorldReconTracking.targetingAssessment(targetScene,actorKey,'n:'+target.id,weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity);
+        const assessment=window.TombWorldReconTracking.targetingAssessment(targetScene,actorKey,targetKey(target),attackType==='melee'?1:weaponRuleValue(profile,'range')||Number(weapon.range)||Infinity);
         if(assessment.status==='out'||assessment.status==='uncertain'&&!$('#reconTargetVerified').checked){renderChoices();return;}
       }
+      if(vault)return onResolved(target.id,weaponIndex,profile);
       const pending=activePlayerActivation()?.pendingAction;
       if(pending&&attackType==='shoot'){
         const required=1+deathwatchSecondShootExtraCost(activePlayerActivation(),weapon.name);
@@ -9830,9 +9838,24 @@ function showPlayerActivation(){
     const requiresStage3TargetCheck=attackType==='shoot'&&(npoDefinition(singleTarget?.type)?.id==='royal-warden'&&activeNpos().some(item=>npoDefinition(item.type)?.id==='lychguard'&&item.order==='Engage')||npoDefinition(singleTarget?.type)?.id==='skorpekh-destroyer'&&singleTarget.order==='Conceal');
     const requiresTabletopCheck=requiresStage3TargetCheck||singleProfile&&['seek-light','blast','torrent'].some(ruleId=>weaponHasRule(singleProfile,ruleId));
     const rulesRequireSelection=attackType==='shoot'&&tombWeaponRulesAtSelection()&&Boolean(weaponRulesHtml(singleProfile));
-    if(!useTargetMap&&!fallbackRangeCheck&&!isPvpMode()&&!(attackType==='shoot'&&isDeathwatchPlayerTeam())&&singleTarget&&weapons.length===1&&singleTarget.type!=='Canoptek Macrocyte Warrior'&&!darkDistance&&!requiresTabletopCheck&&!rulesRequireSelection)showPlayerCombatResolution(stage,attackType,singleTarget.id,0,onResolved,onCancel);
+    if(!useTargetMap&&!fallbackRangeCheck&&!isPvpMode()&&!(attackType==='shoot'&&deathwatch)&&singleTarget&&weapons.length===1&&singleTarget.type!=='Canoptek Macrocyte Warrior'&&!darkDistance&&!requiresTabletopCheck&&!rulesRequireSelection){
+      if(vault)return onResolved(singleTarget.id,0,singleProfile);
+      showPlayerCombatResolution(stage,attackType,singleTarget.id,0,onResolved,onCancel);
+    }
   }
 
+  function playerResolutionScreen({attackLabel,attackType,attackerName,targetName,attacker,defender,weaponName,profile,save,sequence,wounds}){
+    return showSharedCombatResolutionScreen({
+      title:`Resolve ${attackLabel} Attack`,attackerName,defenderName:targetName,
+      attackerPortrait:fightParticipantPortrait(attacker,'attacker'),defenderPortrait:fightParticipantPortrait(defender,'defender'),
+      attackType,weaponName,attackLabel:attackType==='shoot'?combatAttackLabel(profile):'',
+      defenseLabel:`${profile.xenotechShielding?4:Math.max(0,3-profile.ap)} dice · ${save}+`,
+      cancelId:'cancelPendingAttack',continueId:'continuePendingAttack',
+      rulesHtml:tombWeaponRulesAtSelection()?'':weaponRulesHtml(profile),
+      progressHtml:multiTargetAttackProgress(sequence),
+      detailsHtml:multiTargetAttackProgress(sequence)?'':weaponRuleSequenceProgress(sequence,targetName,wounds)
+    });
+  }
   function showPlayerCombatResolution(stage,attackType,targetId,weaponIndex,onResolved,onCancel,{result=null,animate=true,moreThanEight=null,attackerWithinTwo:confirmedWithinTwo=null,deferRoll=false,committedAttackDice=null,committedDefenseDice=null}={}){
     let sequence=state.weaponRuleResolution;
     const legacyIdentity=normalizeLegacyPlayerMultiTargetIdentity(sequence,stage.playerOperativeId);
@@ -9899,17 +9922,9 @@ function showPlayerActivation(){
       }
     }
     const attackerWithinTwo=result?.attackerWithinTwo??measuredTwo??confirmedWithinTwo??Boolean($('#attackerWithinTwo')?.checked);
-    const screen=showSharedCombatResolutionScreen({
-      title:`Resolve ${attackLabel} Attack`,attackerName:playerName(stage.playerOperativeId),defenderName:targetName,
-      attackerPortrait:fightParticipantPortrait({side:'player',id:stage.playerOperativeId},'attacker'),
-      defenderPortrait:fightParticipantPortrait({side:targetSide,id:targetId},'defender'),
-      attackType,weaponName:weapon.name,attackLabel:attackType==='shoot'?combatAttackLabel(profile):'',
-      defenseLabel:`${Math.max(0,3-profile.ap)} dice · ${target.save}+`,
-      cancelId:'cancelPendingAttack',continueId:'continuePendingAttack',
-      rulesHtml:tombWeaponRulesAtSelection()?'':weaponRulesHtml(profile),
-      progressHtml:multiTargetAttackProgress(sequence),
-      detailsHtml:multiTargetAttackProgress(sequence)?'':weaponRuleSequenceProgress(sequence,targetName,`${targetSide==='player'?playerCurrentWounds(targetId):projectedNpoWounds(targetId,stage)}/${target.maxWounds||playerDefinition(targetId)?.wounds||0} wounds`)
-    });
+    const screen=playerResolutionScreen({attackLabel,attackType,attackerName:playerName(stage.playerOperativeId),targetName,
+      attacker:{side:'player',id:stage.playerOperativeId},defender:{side:targetSide,id:targetId},weaponName:weapon.name,
+      profile,save:target.save,sequence,wounds:`${targetSide==='player'?playerCurrentWounds(targetId):projectedNpoWounds(targetId,stage)}/${target.maxWounds||playerDefinition(targetId)?.wounds||0} wounds`});
 
     $('#cancelPendingAttack').onclick=()=>{
       stage[`${attackType}CombatDraft`]=null;
@@ -12339,7 +12354,7 @@ function showPlayerActivation(){
       if(!eligible.length)continue;
       showModal('Archivist · NPO Activation',`<p>${g.ap} AP remaining</p><h3>${instruction}</h3>${vaultButton('applyPriority',label)}${vaultButton('skipPriority','Not possible',true)}`);
       $('#applyPriority').onclick=()=>{
-        if(label==='Shoot'||label==='Fight')vaultCombat(actor,label,eligible,units=>vaultOptions(g,units),vaultButton);
+        if(label==='Shoot'||label==='Fight')vaultCombat(actor,label,eligible);
         else performVaultAction(g,actor,action);
       };
       $('#skipPriority').onclick=()=>manualArchivist(g,actor,choices,index+1);
@@ -12432,7 +12447,7 @@ function showPlayerActivation(){
       };
       chooseVaultAccess(g,ids,label,operate);
     }else if(label==='Fight'||label==='Shoot'){
-      vaultCombat(actor,label,B.enemies(g,actor),units=>vaultOptions(g,units),button,plan);
+      vaultCombat(actor,label,B.enemies(g,actor),plan);
     }else{
       if(label==='Pick Up Marker'){g.carrier=actor.id;g.dropped=false;}
       if(label==='Drop Marker'){g.dropPosition=g.positions[actor.id]||null;g.carrier=null;g.dropped=true;}
@@ -12478,34 +12493,40 @@ function showPlayerActivation(){
   function vaultAttackProfile(w){
     return {...canonicalAttackProfile(w),...parseWeaponDamage(w.damage),name:w.name};
   }
-  function vaultCombat(actor,label,targets,options,button,plan){
+  function vaultCombat(actor,label,targets,plan){
     const g=state.betrayal,B=Betrayal,shoot=label==='Shoot';
     const weapons=(unit,ranged)=>vaultWeapons(g,unit,ranged);
     const list=weapons(actor,shoot);
     const shotCost=w=>actor.side==='player'?1+deathwatchSecondShootExtraCost(vaultPlayerStage(g,actor),w.name):1;
-    const choice=items=>items.map((w,i)=>`<option value="${i}">${escapeHtml(w.name)} · ${w.attacks} dice · ${w.hit}+ · ${escapeHtml(w.damage)}</option>`).join('');
     const side=u=>B.side(g,u)==='player'?'player':'npo';
     const profileFor=(u,w,index,ranged)=>u.side==='player'?playerWeaponProfile(w,{operativeId:u.id.slice(2),attackType:ranged?'shoot':'melee',weaponIndex:index}):
       vaultAttackProfile(w);
-    function resolveAttack(u,index,defenceIndex){
-      const w=list[index],profile=profileFor(actor,w,index,shoot);
+    function resolveAttack(u,index,selectedProfile,ammo){
+      const w=list[index],profile=selectedProfile||profileFor(actor,w,index,shoot);
       const id=['betrayal',g.turn,g.completedCount||0,g.used.length,actor.id,u.id].join(':');
       if(!shoot){
         const participant=(unit,weapon)=>fightParticipantState({side:side(unit),id:unit.id,label:unit.name,profile:weapon,wounds:unit.hp,maxWounds:unit.max});
         const begin=defence=>startSharedFight({id,attacker:participant(actor,profile),defender:participant(u,defence),onComplete:finishVaultFight});
         if(u.side==='player')return choosePlayerRetaliationWeapon(u.id.slice(2),begin,()=>openVaultActivation());
-        const replies=weapons(u,false),reply=defenceIndex??0;
+        const replies=weapons(u,false),reply=chooseNpoAttackProfile(replies.map(vaultAttackProfile),{...actor,wounds:actor.hp});
         return begin(profileFor(u,replies[reply],reply,false));
       }
-      const shot=applyTargetShield(profile,'shoot',side(u),{id:u.id.replace(/^p:/,'')});
-      if(actor.side==='warrior'&&plan?.closestValidTarget)shot.accurate=1;
-      if(u.id==='A'){
-        shot.xenotechShielding=true;
-        for(const key of ['normal','crit'])if(shot[key]>=4)shot[key]--;
+      if(actor.side==='warrior'&&plan?.closestValidTarget)profile.accurate=1;
+      const ruleId=weaponHasRule(profile,'blast')?'blast':weaponHasRule(profile,'torrent')?'torrent':null;
+      if(ruleId&&actor.side==='player'){
+        const candidates=ruleId==='blast'?B.alive(g):targets;
+        return showSecondaryTargetCheck({ruleId,distance:weaponRuleValue(profile,ruleId),attackerSide:'player',
+          attackerId:actor.id,activationId:id,actionId:'shoot',primaryTargetId:u.id,
+          targets:candidates.map(t=>({id:t.id,label:t.name,targetSide:side(t),wounds:t.hp})),
+          weaponId:profile.weaponId,weaponName:profile.weaponName,profileKey:profile.profileId,
+          profileName:profile.profileName,weaponRules:profile.rules,
+          onBack:()=>{state.weaponRuleResolution=null;save();vaultCombat(actor,label,targets);},
+          onContinue:sequence=>{
+            state.weaponRuleResolution=null;
+            startVaultShot(g,actor,u,{id,ammo,cost:shotCost(w),baseProfile:profile,side:side(actor),sequence});
+          }});
       }
-      const cover=reconTrackingEnabled()&&window.TombWorldReconTracking.confirmedCover(state,'13',g.positions,actor.id,u.id);
-      g.shot={id,cost:shotCost(w),profile:shot,targetId:u.id,cover,side:side(actor)};
-      save();rollVaultShot(g);
+      startVaultShot(g,actor,u,{id,ammo,cost:shotCost(w),baseProfile:profile,side:side(actor)});
     }
     if(side(actor)==='npo'){
       const attack=u=>{
@@ -12520,55 +12541,73 @@ function showPlayerActivation(){
       }
       // A manual guide has no camera plan. Ask only for missing tabletop information.
       if(targets.length===1)return attack(targets[0]);
-      showModal(label+' · '+actor.name,`<p>Choose the closest valid target on the tabletop.</p>${targets.map((t,i)=>button('manualTarget'+i,t.name,true)).join('')}`);
+      showModal(label+' · '+actor.name,`<p>Choose the closest valid target on the tabletop.</p>${targets.map((t,i)=>vaultButton('manualTarget'+i,t.name,true)).join('')}`);
       targets.forEach((t,i)=>$('#manualTarget'+i).onclick=()=>attack(t));
       return;
     }
-    showModal(label+' · '+escapeHtml(actor.name),`<div class="vault-combat">
-      <div class="recon-frame rt-targeting-map" id="reconTargetMap"></div>
-      <label>Target<select id="vaultTarget">${options(targets)}</select></label>
-      <label>Weapon<select id="vaultWeapon">${choice(list)}</select></label>
-      <div id="vaultDefence"></div>${button('vaultRoll','Roll Dice')}</div>`);
-    const target=()=>B.unit(g,$('#vaultTarget').value);
-    const selected=()=>list[Number($('#vaultWeapon').value)];
-    function refresh(){
-      const u=target(),w=selected();
-      $('#vaultRoll').disabled=!u||!w;
-      if(!u||!w)return;
-      $('#vaultDefence').innerHTML=weaponRulesHtml(profileFor(actor,w,Number($('#vaultWeapon').value),shoot))+(shoot?`<p>Save ${u.save}+ · ${u.id==='A'?'Xenotech Shielding · 4 defence dice, ignore Piercing, reduce hits of 4+ damage by 1.':'3 defence dice before Piercing.'}</p>`:
-        `<label>Retaliation<select id="vaultMelee">${choice(weapons(u,false))}</select></label>`);
-      if(shoot&&shotCost(w)>g.ap){
-        $('#vaultRoll').disabled=true;
-        $('#vaultDefence').insertAdjacentHTML('beforeend','<p>This second shot requires 2 AP.</p>');
-      }
-      const tracking=window.TombWorldReconTracking,scene=reconTrackingEnabled()&&tracking.currentScene(state);
-      if(!scene)return;
-      const range=shoot?Number(/Range\s*(\d+)/i.exec((w.rules||[]).join(' '))?.[1]||Infinity):1;
-      const assessments=Object.fromEntries(targets.map(t=>[t.id,tracking.targetingAssessment(scene,actor.id,t.id,range)]));
-      tracking.renderTargetMap($('#reconTargetMap'),scene,{actorKey:actor.id,range,selected:u.id,assessments,
-        targets:targets.map(t=>({key:t.id,number:scene.models.findIndex(m=>m.key===t.id)+1})),
-        onSelect:key=>{if(key){$('#vaultTarget').value=key;refresh();}}});
-      if(assessments[u.id].status==='uncertain'){
-        $('#vaultDefence').insertAdjacentHTML('beforeend','<p>Verify range and visibility on the tabletop.</p>');
-      }
-      if(assessments[u.id].status==='out'){
-        $('#vaultRoll').disabled=true;
-        $('#vaultDefence').insertAdjacentHTML('beforeend','<p>Out of range. Select a different target or weapon.</p>');
-      }
+    const stage=actor.id==='A'?{vaultActor:actor,remainingAp:g.ap,resolvedActions:[]}:vaultPlayerStage(g,actor);
+    stage.playerOperativeId=stage.operativeId||actor.id;
+    stage.sequential=true;
+    stage.pendingAction={};
+    showPendingPlayerAttackWizard(stage,shoot?'shoot':'melee',(id,index,profile)=>{
+      const target=B.enemies(g,actor).find(u=>u.id===id);
+      if(!target||g.active!==actor.id||g!==state.betrayal)return;
+      resolveAttack(target,index,actor.id==='A'?null:profile,stage.deathwatchAmmoRule);
+    },()=>openVaultActivation());
+  }
+  function startVaultShot(g,actor,target,{id,ammo,cost,baseProfile,side,sequence}){
+    const profile=applyTargetShield({...baseProfile},'shoot',Betrayal.side(g,target),{id:target.id.replace(/^p:/,'')});
+    if(target.id==='A'){
+      profile.xenotechShielding=true;
+      for(const key of ['normal','crit'])if(profile[key]>=4)profile[key]--;
     }
-    $('#vaultTarget').onchange=refresh;$('#vaultWeapon').onchange=refresh;refresh();
-    $('#vaultRoll').onclick=()=>resolveAttack(target(),Number($('#vaultWeapon').value),Number($('#vaultMelee')?.value||0));
+    const cover=reconTrackingEnabled()&&window.TombWorldReconTracking.confirmedCover(state,'13',g.positions,actor.id,target.id);
+    g.shot={id,ammo,cost,baseProfile,side,sequence,profile,targetId:target.id,cover};
+    save();rollVaultShot(g);
   }
   function rollVaultShot(g){
     const draft=g.shot,{profile,cover,id,side}=draft,actor=Betrayal.unit(g,g.active),target=Betrayal.unit(g,draft.targetId);
+    if(draft.sequence?.completed)return finish(draft.sequence.sequenceResults);
+    function finish(results){
+      const commit=()=>{
+        if(g.shot!==draft)return;
+        if(draft.ammo)Object.assign(deathwatchAmmoTransaction(),{used:true,rule:draft.ammo});
+        delete g.shot;
+        for(const result of results){
+          const unit=Betrayal.unit(g,result.targetId);
+          applyStunForAttack({profile:result.profile,attackDice:result.attackDice,sourceAttackId:id+':'+unit.id,targetId:unit.id,targetName:unit.name});
+          Betrayal.wound(g,unit,result.damage);
+          Betrayal.log(g,unit.name+' took '+result.damage+' damage · '+unit.hp+'W remaining.');
+        }
+        commitVaultAction(g,actor,'Shoot',draft.cost||1,0,results[0]);
+      };
+      if(results.length>1)showMultiTargetAttackSummary(draft.sequence,'player',commit);
+      else commit();
+    }
     const details={attackerName:actor.name,defenderName:target.name,attackType:'shoot',weaponName:profile.name};
-    const screen=showSharedCombatResolutionScreen({...details,title:'Resolve Combat',attackLabel:combatAttackLabel(profile),defenseLabel:(profile.xenotechShielding?4:3)+' dice · '+target.save+'+',
+    const screen=side==='player'?playerResolutionScreen({...details,attackLabel:'Shooting',targetName:target.name,
+      attacker:actor,defender:target,profile,sequence:draft.sequence,save:target.save,wounds:target.hp+'/'+target.max+' wounds'}):
+      showSharedCombatResolutionScreen({...details,title:'Resolve Combat',attackLabel:combatAttackLabel(profile),defenseLabel:(profile.xenotechShielding?4:3)+' dice · '+target.save+'+',
       attackerPortrait:fightParticipantPortrait(actor,'attacker'),defenderPortrait:fightParticipantPortrait(target,'defender'),
       cancelId:'cancelVaultShot',continueId:'applyCombat',rulesHtml:weaponRulesHtml(profile)});
-    screen.cancelButton.textContent='Close Guide';screen.cancelButton.onclick=closeModal;
+    if(side==='player'){
+      screen.cancelButton.disabled=Boolean(draft.attack||draft.sequence?.completedTargetIds.length);
+      screen.cancelButton.onclick=()=>{
+        if(g.shot!==draft||screen.cancelButton.disabled)return;
+        delete g.shot;save();
+        vaultCombat(actor,'Shoot',Betrayal.enemies(g,actor));
+      };
+    }else{
+      screen.cancelButton.textContent='Close Guide';screen.cancelButton.onclick=closeModal;
+    }
     runAutomaticCombatRolls({container:screen.dice,profile,cover,defenseSave:target.save,defenderWounds:target.hp,attackerSide:side,
       attackerLabel:actor.name,defenderLabel:target.name,requestKeyBase:id,rolledAttackDice:draft.attack,rolledDefenseDice:draft.defense,
-      onAttackComplete:dice=>{draft.attack=dice;save();},
+      rerollPolicy:side==='player'?effectiveAttackRerolls({attackerSide:'player',attackType:'shoot'}):undefined,
+      onAttackComplete:dice=>{
+        if(g.shot!==draft)return;
+        if(side==='player')screen.cancelButton.disabled=true;
+        draft.attack=dice;save();
+      },
       onComplete:(attackDice,saveDice)=>{
         if(g.shot!==draft||!screen.dice.isConnected)return;
         draft.defense=saveDice;save();
@@ -12576,14 +12615,13 @@ function showPlayerActivation(){
         const combat=automaticAttackOutcome({...details,profile,attackerSide:side,targetId:target.id,
           defenderSide:Betrayal.side(g,target)==='player'?'player':'npo',before:target.hp},attackDice,saveDice,effects);
         combat.weaponName=profile.name;
-        const damage=combat.damage;
-        displaySharedCombatResult(combat,{onContinue:()=>{
+        displaySharedCombatResult(combat,{pending:side==='player',onContinue:()=>{
           if(g.shot!==draft)return;
-          delete g.shot;
-          applyStunForAttack({profile,attackDice,sourceAttackId:id,targetId:target.id,targetName:target.name});
-          Betrayal.wound(g,target,damage);
-          Betrayal.log(g,target.name+' took '+damage+' damage · '+target.hp+'W remaining.');
-          commitVaultAction(g,actor,'Shoot',draft.cost||1,0,combat);
+          if(!draft.sequence)return finish([combat]);
+          draft.sequence=advanceMultiTargetAttackSequence(draft.sequence,target.id,combat);
+          if(draft.sequence.completed){save();return finish(draft.sequence.sequenceResults);}
+          const next=Betrayal.unit(g,draft.sequence.currentTargetId);
+          startVaultShot(g,actor,next,{...draft,id:draft.sequence.activationId+':'+next.id});
         }});
       }});
   }

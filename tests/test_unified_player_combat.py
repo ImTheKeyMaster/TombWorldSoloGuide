@@ -15,9 +15,11 @@ class UnifiedPlayerCombatTests(unittest.TestCase):
 
     def test_shooting_and_melee_share_dedicated_resolution_screen(self):
         wizard = self.source('function showPendingPlayerAttackWizard', 'function showPlayerCombatResolution')
-        resolution = self.source('function showPlayerCombatResolution', 'function previewPendingPlayerAttack')
+        resolution = self.source('function playerResolutionScreen', 'function previewPendingPlayerAttack')
         self.assertIn('showPlayerCombatResolution(stage,attackType', wizard)
         self.assertIn('showSharedCombatResolutionScreen', resolution)
+        self.assertIn('playerResolutionScreen(', self.source('function rollVaultShot', 'function canChooseBattlefield'))
+        self.assertIn('showPendingPlayerAttackWizard(', self.source('function vaultCombat', 'function startVaultShot'))
         shared_screen = self.source('function showSharedCombatResolutionScreen', 'function displaySharedCombatResult')
         self.assertIn('dedicated-combat-screen', shared_screen)
         self.assertIn("attackType==='shoot'?'Shooting':'Melee'", shared_screen)
@@ -26,7 +28,7 @@ class UnifiedPlayerCombatTests(unittest.TestCase):
         self.assertIn('showParticipants:false', shared_result)
 
     def test_resolution_opens_at_top_and_starts_attack_then_defense(self):
-        resolution = self.source('function showPlayerCombatResolution', 'function previewPendingPlayerAttack')
+        resolution = self.source('function playerResolutionScreen', 'function previewPendingPlayerAttack')
         shared = self.source('function runAutomaticCombatRolls', 'function retainedDiceTotals')
         shared_screen = self.source('function showSharedCombatResolutionScreen', 'function displaySharedCombatResult')
         self.assertIn("window.scrollTo({top:0,left:0,behavior:'auto'})", shared_screen)
@@ -50,7 +52,7 @@ class UnifiedPlayerCombatTests(unittest.TestCase):
         self.assertNotIn('showPlayerActivationConfirmation', self.app)
 
     def test_footer_and_transactional_damage(self):
-        resolution = self.source('function showPlayerCombatResolution', 'function previewPendingPlayerAttack')
+        resolution = self.source('function playerResolutionScreen', 'function previewPendingPlayerAttack')
         shared_screen = self.source('function showSharedCombatResolutionScreen', 'function displaySharedCombatResult')
         self.assertIn("cancelId:'cancelPendingAttack'", resolution)
         self.assertIn("continueId:'continuePendingAttack'", resolution)
