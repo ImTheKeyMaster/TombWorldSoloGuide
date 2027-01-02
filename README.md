@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.5.4
+# Tomb World Battle Guide v11.5.5
+
+## v11.5.5
+
+Betrayal sends Recon attacks straight to shared shooting or fight resolution. The guide uses the planned target, chooses the NPO weapon and checks cover and Warrior accuracy automatically. Players use the standard attack picker, targeting map, ammunition choices, shooting results and melee screens. Blast and Torrent resolve each target before spending AP once.
 
 ## v11.5.4
 

@@ -68,8 +68,10 @@ def test_final_brightness_is_unconditional_and_changes_no_geometry():
 
 
 def test_same_portrait_flows_to_shooting_fight_result_and_resolution():
-    assert "attackerPortrait:fightParticipantPortrait({side:'player',id:stage.playerOperativeId},'attacker')" in APP
-    assert "defenderPortrait:fightParticipantPortrait({side:targetSide,id:targetId},'defender')" in APP
+    assert "attacker:{side:'player',id:stage.playerOperativeId}" in APP
+    assert "attackerPortrait:fightParticipantPortrait(attacker,'attacker')" in APP
+    assert "defender:{side:targetSide,id:targetId}" in APP
+    assert "defenderPortrait:fightParticipantPortrait(defender,'defender')" in APP
     assert "const portrait=fightParticipantPortrait(participant,role);" in APP
     assert "const active=fight.turn===role,portrait=fightParticipantPortrait(participant,role);" in APP
     assert "shooting-roll-pool has-fight-portrait" in APP

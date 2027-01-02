@@ -95,11 +95,11 @@ assert.equal(necron({preview:true,camera:true,single:false,rule:true}),0);
 assert.equal(necron({preview:false,camera:true,single:true,rule:true}),1);
 assert.equal(necron({preview:true,camera:true,solo:false,single:false,rule:true}),1);
 
-const player=src.slice(src.indexOf('  function showPendingPlayerAttackWizard('),src.indexOf('  function showPlayerCombatResolution('));
+const player=src.slice(src.indexOf('  function showPendingPlayerAttackWizard('),src.indexOf('  function playerResolutionScreen('));
 const fast=player.slice(player.indexOf('    const singleProfile=weapons.length===1'),player.lastIndexOf('\n  }'));
 for(const preview of [false,true])for(const hasRules of [false,true])for(const camera of ['off','mapped','fallback']){
  const calls=[];
- const ctx={weapons:[{}],stage:{playerOperativeId:'p'},attackType:'shoot',useTargetMap:camera==='mapped',fallbackRangeCheck:camera==='fallback',
+ const ctx={vault:null,deathwatch:false,weapons:[{}],stage:{playerOperativeId:'p'},attackType:'shoot',useTargetMap:camera==='mapped',fallbackRangeCheck:camera==='fallback',
  singleTarget:{id:'t',type:'warrior'},npoDefinition:()=>({id:'warrior'}),activeNpos:()=>[],
  playerWeaponProfile:()=>({rules:hasRules?['Piercing 1']:[]}),weaponHasRule:()=>false,
  tombWeaponRulesAtSelection:()=>true,weaponRulesHtml:profile=>profile?.rules?.length?'rules':'',
@@ -134,7 +134,7 @@ function renderNecron(preview){
 }
 assert.equal(renderNecron(true).rulesHtml,'');
 assert.equal(renderNecron(false).rulesHtml,'');
-const player=src.slice(src.indexOf('  function showPlayerCombatResolution('),src.indexOf('  function displayPendingPlayerCombat('));
+const player=src.slice(src.indexOf('  function playerResolutionScreen('),src.indexOf('  function displayPendingPlayerCombat('));
 assert.match(player,/rulesHtml:tombWeaponRulesAtSelection\(\)\?'':weaponRulesHtml\(profile\)/);
 assert.match(src,/if\(rules\)rules.innerHTML=profile\?weaponRulesHtml\(profile\):''/);
 """

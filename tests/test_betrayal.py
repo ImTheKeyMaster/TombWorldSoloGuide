@@ -9,6 +9,12 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 def test_betrayal():
+    run_betrayal('shoot')
+
+def test_betrayal_fight():
+    run_betrayal('fight')
+
+def run_betrayal(attack):
     with ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(ROOT))) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever,daemon=True).start()
         browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
@@ -100,8 +106,21 @@ def test_betrayal():
         assert page.locator('.human-activation-shell').is_visible()
         assert 'undefined' not in page.inner_text('.human-activation-shell')
         page.get_by_role('button',name='Shoot,',exact=False).first.click()
-        page.click('#vaultRoll')
-        page.click('#applyCombat')
+        def select_attack(ammo=None):
+            assert not page.locator('#vaultTarget,#vaultWeapon,#vaultRoll,#vaultMelee').count()
+            if page.locator('#playerWeaponSelect option').count():
+                page.select_option('#playerWeaponSelect',index=1)
+            if ammo:
+                page.select_option('#deathwatchAmmo',label=ammo)
+            if page.locator('[data-player-combat-target]').count():
+                page.locator('[data-player-combat-target]').first.click()
+            elif page.locator('#combatTarget option').count():
+                page.select_option('#combatTarget',index=1)
+            page.click('#openCombatResolution')
+        assert page.inner_text('#modalTitle')=='Resolve Shooting Attack'
+        assert not page.locator('#deathwatchAmmo').count()
+        select_attack()
+        page.click('#continuePendingAttack')
         assert '4 / 5 AP' in page.inner_text('.human-activation-shell')
         def nearby(ids):
             page.evaluate("ids=>{TombWorldReconTracking.reachableDoors=()=>ids}",ids)
@@ -158,16 +177,18 @@ def test_betrayal():
         assert page.evaluate('pendingScan.token.betrayal.open.includes(0)')
         assert '2 / 5 AP' in page.inner_text('.human-activation-shell')
         page.locator('[data-human-action]').filter(has_text='Fight').click()
-        page.click('#vaultRoll')
-        page.click('#continueFightResolution')
-        for _ in range(12):
-            if page.locator('#continueFightResult').count():
-                break
-            page.locator('[data-fight-strike]').first.click()
-            confirm=page.locator('#confirmExperimentalFightChoice')
-            if confirm.count():
-                confirm.click()
-        page.click('#continueFightResult')
+        select_attack()
+        def finish_fight():
+            page.click('#continueFightResolution')
+            for _ in range(12):
+                if page.locator('#continueFightResult').count():
+                    break
+                page.locator('[data-fight-strike]').first.click()
+                confirm=page.locator('#confirmExperimentalFightChoice')
+                if confirm.count():
+                    confirm.click()
+            page.click('#continueFightResult')
+        finish_fight()
         assert '1 / 5 AP' in page.inner_text('.human-activation-shell')
         page.click('#endHumanActivation')
         assert page.is_visible('#blockedPath')
@@ -195,11 +216,30 @@ def test_betrayal():
         }''')
         page.wait_for_function('pendingScan.actorKey===warriorKey')
         assert page.evaluate('pendingScan.models.find(m=>m.key===warriorKey).ap')==1
-        page.evaluate("pendingScan.accept({actor:warriorKey,id:'shoot',action:'Shoot',target:'A'}, {})")
-        assert page.input_value('#vaultTarget')=='A'
-        assert page.is_disabled('#vaultTarget')
-        page.click('#vaultRoll')
-        page.click('#applyCombat')
+        if attack=='fight':
+            page.evaluate("pendingScan.accept({actor:warriorKey,id:'fight',action:'Fight',target:'A'}, {})")
+            assert not page.locator('#vaultTarget,#vaultWeapon,#vaultRoll,#reconTargetMap').count()
+            assert page.evaluate("pendingScan.token.fightState.attacker.side==='npo'")
+            finish_fight()
+        else:
+            page.evaluate("""()=>{
+              const snapshot={[warriorKey]:{x:2,y:3,r:.63},A:{x:8,y:6,r:1}};
+              const original=TombWorldReconTracking.confirmedCover;
+              TombWorldReconTracking.confirmedCover=(token,number,positions,from,to)=>{
+                TombWorldReconTracking.confirmedCover=original;
+                return number==='13' && positions===snapshot && from===warriorKey && to==='A';
+              };
+              pendingScan.accept({actor:warriorKey,id:'shoot',action:'Shoot',target:'A',closestValidTarget:true},snapshot);
+            }""")
+            assert page.inner_text('#modalTitle')=='Resolve Combat'
+            assert page.inner_text('#combatAttackerName').startswith('Warrior ')
+            assert page.inner_text('#combatDefenderName')=='Archivist'
+            assert not page.locator('#vaultTarget,#vaultWeapon,#vaultRoll,#vaultCover,#accurateVault,#reconTargetMap').count()
+            assert page.evaluate('pendingScan.token.betrayal.shot.cover && pendingScan.token.betrayal.shot.profile.accurate===1')
+            page.wait_for_function('!!pendingScan.token.betrayal.shot.defense')
+            assert page.evaluate('pendingScan.token.betrayal.shot.defense.some(d=>d.cover)')
+            assert page.evaluate('pendingScan.token.betrayal.shot.attack.some(d=>d.automatic==="Accurate 1")')
+            page.click('#applyCombat')
         page.click('[data-roster-operative="p:sergeant"]')
         page.click('#confirmExperimentalRosterSelection')
         page.locator('[data-human-action][aria-label^="Reposition,"]').click()
@@ -219,6 +259,35 @@ def test_betrayal():
         action('Close Hatch').click()
         assert '1 / 3 AP' in page.inner_text('.human-activation-shell')
         assert not page.evaluate('pendingScan.token.betrayal.open.includes(0)')
+        action('Shoot').click()
+        assert page.inner_text('#modalTitle')=='Resolve Shooting Attack'
+        assert page.locator('#deathwatchAmmo').count()
+        page.click('#cancelPendingAttack')
+        assert '1 / 3 AP' in page.inner_text('.human-activation-shell')
+        page.evaluate("""()=>{
+          const models=pendingScan.models;
+          const frame=document.createElement('canvas');
+          frame.width=600;frame.height=440;
+          const positions=Object.fromEntries(models.map((m,i)=>[m.key,{x:100+i*6,y:120}]));
+          TombWorldReconTracking.currentScene=()=>({models,frame,positions,mapped:true,walls:[],
+            board:{x0:0,y0:0,x1:600,y1:440,width:30,height:22}});
+        }""")
+        action('Shoot').click()
+        assert page.is_visible('#reconTargetMap canvas')
+        assert page.evaluate('document.documentElement.scrollWidth<=390')
+        ammo='Severe' if attack=='shoot' else 'Blast 1"'
+        select_attack(ammo)
+        if attack=='fight':
+            page.locator('[data-weapon-rule-target][value^="n:"]').first.check()
+            page.check('#tabletopCheckConfirmed')
+            page.click('#confirmSecondaryTargets')
+            page.click('#continuePendingAttack')
+            page.wait_for_selector('#continuePendingAttack:enabled')
+        assert page.inner_text('#combatAttackerName')=='Sergeant'
+        page.click('#continuePendingAttack')
+        if attack=='fight':
+            page.click('#continueMultiTargetSummary')
+        assert page.evaluate("rule=>Object.values(pendingScan.token.eventState.transactions).some(t=>t.used && t.rule===rule)",ammo)
         page.reload()
         page.wait_for_selector('.vault')
         assert '12 remaining' in page.text_content('.vault')

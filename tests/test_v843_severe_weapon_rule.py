@@ -132,9 +132,12 @@ class SevereWeaponRuleTests(unittest.TestCase):
         self.assertIn('resolveRetainedCombat(diceDraft.attackDice,diceDraft.defenseDice,profile)', player)
         self.assertIn('result.rolledAttackDice=diceDraft.attackDice.map', player)
         self.assertIn('stage[`${attackType}CombatDraft`]=resolvedResult', player)
-        self.assertIn('resolveRetainedCombat(rolledAttackDice,rolledDefenseDice,profile)', npo)
+        outcome = function_source('automaticAttackOutcome')
+        self.assertIn('resolveRetainedCombat(attackDice,saveDice,profile)', outcome)
+        for flow in (npo, function_source('rollVaultShot')):
+            self.assertIn('const combat=automaticAttackOutcome(', flow)
         self.assertIn('combatDraft:resolvedCombat', npo)
-        self.assertIn('damage:resolution.damage', npo)
+        self.assertIn('damage:resolution.damage', outcome)
 
     def test_player_and_npo_shooting_and_melee_share_the_severe_path(self):
         player = function_source('showPlayerCombatResolution')
@@ -144,7 +147,7 @@ class SevereWeaponRuleTests(unittest.TestCase):
         self.assertIn("action?.includes('Fight')?'melee':'shoot'", npo)
         self.assertIn('runAutomaticCombatRolls({container:screen.dice,profile', npo)
         self.assertIn('canonicalAttackProfile(availableProfiles[profileIndex])', npo)
-        self.assertIn('playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex})', player)
+        self.assertIn('playerWeaponProfile(weapon,{operativeId:stage.playerOperativeId,attackType,weaponIndex,stage})', player)
 
     def test_profiles_preserve_rules_ids_piercing_lethal_and_my_will_be_done(self):
         canonical = function_source('canonicalAttackProfile')
@@ -163,7 +166,8 @@ class SevereWeaponRuleTests(unittest.TestCase):
         self.assertIn('WEAPON_RULE_HANDLERS', APP)
         self.assertNotIn('<strong>Manual tabletop resolution</strong>', APP)
         self.assertIn("rules:['Severe','Shock','Stun']", APP)
-        self.assertIn("rules:['Piercing 1','Severe']", APP)
+        self.assertRegex(APP, r"DEATHWATCH_SPECIAL_AMMO=Object.freeze\(\[[^\]]*'Severe'")
+        self.assertIn('[...profile.rules,rule]', function_source('deathwatchAugmentProfile'))
 
     def test_message_and_accessible_label_only_follow_a_conversion(self):
         message = function_source('severeAppliedHtml')
@@ -185,7 +189,7 @@ class SevereWeaponRuleTests(unittest.TestCase):
         player = function_source('previewPendingPlayerAttack')
         player_display = function_source('displayPendingPlayerCombat')
         self.assertIn('severeApplied:diceDraft.attackDice.some(die=>die.severeConverted)', player)
-        self.assertIn('severeApplied:rolledAttackDice.some(die=>die.severeConverted)', npo)
+        self.assertIn('severeApplied:attackDice.some(die=>die.severeConverted)', function_source('automaticAttackOutcome'))
         self.assertIn('if(sameCombat)void displayCombat(saved,animateCombat)', npo)
         self.assertIn('if(resolutionCommitted', npo)
         self.assertIn('if(resolutionCommitted||stage[`${attackType}CombatDraft`]!==result)return', player_display)

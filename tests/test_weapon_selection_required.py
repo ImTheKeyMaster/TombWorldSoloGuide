@@ -53,7 +53,7 @@ const guard = new Function('ctx', 'with(ctx){' + guardCode + "return 'accepted';
 function run(value, targetId='scarab') {
     const record={toasts:[],profileCalls:0,choiceRenders:0,focusCount:0};
     const ctx={
-        activeNpos:()=>[{id:'scarab'}],
+        targets:[{id:'scarab'}],vault:null,
         targetSelect:{value:targetId},
         projectedNpoWounds:()=>10,
         selectedPlayerWeaponIndex:select,
