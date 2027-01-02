@@ -145,6 +145,15 @@ html.desktop-game-background #gameBackground{opacity:1}
 }
 .official-map-heading strong{display:block;margin-top:4px;font-size:1rem}
 .official-map-heading small{max-width:280px;color:var(--muted);font-size:.72rem;text-align:right;line-height:1.35}
+.vault-access-map{position:relative}
+.vault-access-map .vault-pin{
+  position:absolute;transform:translate(-50%,-50%);width:clamp(32px,9vw,44px);aspect-ratio:1;
+  border-radius:50%;border:2px solid white;background:#85ffc0;color:#082216;
+  font:inherit;font-weight:900;padding:0;cursor:pointer;box-shadow:0 0 0 3px #08180f,0 0 14px #50ffad;
+}
+.vault-access-map .vault-pin:focus-visible{outline:3px solid #ffbd59;outline-offset:3px}
+.vault-access-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.vault-access-options .btn{margin:0;min-height:44px;padding:8px}
 .official-map-image{
   display:block;
   width:100%;

@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.5.1
+# Tomb World Battle Guide v11.5.2
+
+## v11.5.2
+
+Betrayal shows Open Hatch, Close Hatch and Breach without terrain codes. A single eligible target acts immediately. When more than one target is possible, choose a numbered marker on the mission map or its matching button.
 
 ## v11.5.1
 

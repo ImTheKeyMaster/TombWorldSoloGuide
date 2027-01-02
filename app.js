@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.5.1';
+  const APP_VERSION = '11.5.2';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -12221,8 +12221,32 @@ function showPlayerActivation(){
     return Betrayal.access.map((_,i)=>i).filter(i=>(!nearby||nearby.includes(i))&&
       (label==='Breach'?Betrayal.breaches.includes(i)&&!g.open.includes(i):!Betrayal.breaches.includes(i)||i===9&&!g.breached));
   }
-  function doorAction(g,i,label){
-    return (label==='Breach'?'Breach ':g.open.includes(i)?'Close ':'Open ')+Betrayal.access[i];
+  function vaultAccessLabel(g,ids,label){
+    if(label!=='Operate Hatch')return label;
+    const open=ids.filter(i=>g.open.includes(i)).length;
+    if(!open)return 'Open Hatch';
+    return open===ids.length?'Close Hatch':'Operate Hatch';
+  }
+  function chooseVaultAccess(g,ids,label,operate){
+    if(!ids.length)return openVaultActivation(true);
+    if(ids.length===1)return operate(ids[0]);
+    const points=window.TombWorldReconTracking.accessMapPoints('13');
+    const actions=ids.map((id,index)=>({
+      id,number:index+1,point:points[id],text:vaultAccessLabel(g,[id],label)+' '+(index+1)
+    }));
+    const markers=actions.map(({id,number,point,text})=>
+      `<button type="button" class="vault-pin" data-access="${id}" aria-label="${text}" style="left:${100*point.x/1070}%;top:${100*point.y/930}%">${number}</button>`).join('');
+    const buttons=actions.map(({id,text})=>vaultButton('door'+id,text,true)).join('');
+    showModal(vaultAccessLabel(g,ids,label),`<p>Choose a numbered marker or its matching button.</p>
+      <div class="vault-access-map">${vaultMap()}${markers}</div>
+      <div class="vault-access-options">${buttons}</div>
+      <button class="btn ghost" id="cancelVaultAccess">Cancel</button>`);
+    for(const i of ids){
+      const select=()=>operate(i);
+      $('#door'+i).onclick=select;
+      $('.vault-pin[data-access="'+i+'"]').onclick=select;
+    }
+    $('#cancelVaultAccess').onclick=()=>openVaultActivation(true);
   }
   function openVaultActivation(manual=false){
     const g=state.betrayal,B=Betrayal,actor=B.unit(g,g.active);
@@ -12234,7 +12258,7 @@ function showPlayerActivation(){
     const choices=vaultActions(g,actor);
     const actions=choices.map(({label,cost,limit,status},i)=>{
       const doors=['Breach','Operate Hatch'].includes(label)?vaultDoors(g,actor,label):null;
-      return {id:String(i),cost,name:doors?.length===1?doorAction(g,doors[0],label):label,
+      return {id:String(i),cost,name:vaultAccessLabel(g,doors,label),
         group:limit?'movement':['Shoot','Fight'].includes(label)?'combat':'mission',
         state:status?.disabled?status:doors&&!doors.length?{disabled:true,reason:'Out of reach'}:{reason:limit?'Up to '+limit+'″':'Available'}};
     });
@@ -12276,9 +12300,7 @@ function showPlayerActivation(){
         const message=B.access[i]+(g.open.includes(i)?' opened':' closed');
         B.log(g,message);complete();
       };
-      if(ids.length===1)return operate(ids[0]);
-      showModal(label,ids.map(i=>button('door'+i,doorAction(g,i,label),true)).join(''));
-      for(const i of ids)$('#door'+i).onclick=()=>operate(i);
+      chooseVaultAccess(g,ids,label,operate);
     }else if(label==='Fight'||label==='Shoot'){
       vaultCombat(actor,label,B.enemies(g,actor),units=>vaultOptions(g,units),button,targetId);
     }else{
