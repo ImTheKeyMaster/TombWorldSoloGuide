@@ -8,7 +8,7 @@
   let cameraEnabled=false;
   try{cameraEnabled=localStorage.getItem(CAMERA_PREFERENCE_KEY)==='true';}catch{/* Opt in explicitly when storage is unavailable. */}
   document.documentElement.dataset.camera=cameraEnabled?'on':'off';
-  const APP_VERSION = '11.5.3';
+  const APP_VERSION = '11.5.4';
   const DICE_ROLL_ANIMATION_MS = 750;
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && typeof window.MediaMetadata === 'function') {
     try {
@@ -429,10 +429,11 @@ document.addEventListener('touchend',function(e){
         }
       });
     };
-    const applyUpdate=()=>{
+    const applyUpdate=async()=>{
       if(updateRequested)return;
       updateRequested=true;
       updateAppBtn.disabled=true;
+      await window.TombWorldReconTracking?.settleBoard?.();
       if(!waitingWorker||waitingWorker.state==='activated'){
         window.location.reload();
         return;
@@ -3658,6 +3659,7 @@ document.addEventListener('touchend',function(e){
         state.reconTerrain=null;
       }
       state.missionId=missionId;
+      delete state.reconId;
       state.betrayal=null;
       state.missionState=freshMissionState(mission());
       state.missionRuntime=null;
@@ -5476,6 +5478,7 @@ document.addEventListener('touchend',function(e){
         result='Closed '+targets.map(t=>t.label).join(', ')+'.';
       }else{
         state.reconTerrain=null;
+        delete state.reconId;
         globalThis.TombWorldReconTracking?.resetSession?.();
         result='Breach and hatchway changes completed on the tabletop.';
       }
@@ -5497,12 +5500,14 @@ document.addEventListener('touchend',function(e){
   }
   // Experimental photo tracking is transient; the physical board remains authoritative.
   let reconApprovedPlan=null,reconDisplayPlan=null,reconContinuation=null;
+  const reconStorage={persistBoard:()=>save(),storageWarning:()=>showToast('Board tracking could not be saved locally. Keep this tab open to retain tracking.')};
   function reconTrackingEnabled(){return !isPvpMode()&&cameraEnabled&&Boolean(window.TombWorldReconTracking);}
   function setCameraEnabled(enabled){
     cameraEnabled=Boolean(enabled);
     document.documentElement.dataset.camera=cameraEnabled?'on':'off';
     try{localStorage.setItem(CAMERA_PREFERENCE_KEY,String(cameraEnabled));}catch{/* Keep the current session preference. */}
     if(!cameraEnabled){
+      delete state.reconId;
       reconApprovedPlan=null;reconDisplayPlan=null;reconContinuation=null;
       reconCombatMeasurement=null;reconAutoAttempt=null;reconManualActivation=null;reconPlayerScanAttempt=null;reconReinforcementReview=null;
       reconSetupFinishedFor=null;reconCaptureCompletedFor=null;
@@ -5818,7 +5823,7 @@ document.addEventListener('touchend',function(e){
     showModal(setup?'Capture Battlefield':'Battlefield Recon','<div id="reconTrackingHost"></div>',()=>{if(!accepted&&measurement?.closed){measurement.closed();return;}if(!accepted&&!setup&&!measurement&&state===token&&state.turningPoint===turn&&state.activationNumber===activationNumber&&$('#reconTrackingHost',modal))reconUseManual();});
     const host=modalBody.querySelector('#reconTrackingHost');
     if(!host)throw Error('Capture dialog host missing');
-    window.TombWorldReconTracking.open(host,{token,turn,scanKey,setup,guidePlacement:setup||Boolean(measurement?.guidedWave),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:battlefieldNumber(),scenarioNumber:mission().number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
+    window.TombWorldReconTracking.open(host,{...reconStorage,token,turn,scanKey,setup,guidePlacement:setup||Boolean(measurement?.guidedWave),guidedWave:measurement?.guidedWave,hatchRolls:measurement?.hatchRolls,measure:Boolean(measurement),reinforcementKeys:measurement?.reinforcementKeys||[],onNewNpos:keys=>{if(valid())recordRecapArrivals(keys);},controlCheck:measurement?.controlCheck||null,targeting:Boolean(measurement?.targeting),identifyAll:Boolean(measurement?.identifyAll||measurement?.targeting),changedKeys:measurement?.changedKeys||(measurement?[measurement.movingKey||'p:'+measurement.id]:[]),movingKey:measurement?.movingKey||null,missionNumber:battlefieldNumber(),scenarioNumber:mission().number,openDoors:state.reconTerrain?.missionId===state.missionId?state.reconTerrain.openDoors:[],terrainChanged:ids=>{if(valid()){state.reconTerrain={missionId:state.missionId,openDoors:[...ids]};save();}},complete:(snapshot,control,targeting)=>measurement?measurement.complete(snapshot,control,targeting):finishSetup(true),models,actorKey:actor?'n:'+actor.id:null,preferShot:Boolean(actor&&activation.reconShotIntent===activation.actionSequence),reusePrevious,completedActionIds:actor?[...(activation.completedActionIds||[])]:[],startingAp:actor?activation.startingAp:null,completedActions:actor?(activation.resolvedActions||[]).map(x=>conciseNpoActionName(x)):[],activated:pp.filter(p=>!p.ready).map(p=>p.key),ready:np.filter(p=>p.ready).map(p=>p.key),valid,
       actionOrder:(m,inControl,planned=[] )=>{const n=readyNpos().find(x=>'n:'+x.id===m.key);if(!n)return [];const context={inEnemyControlRange:inControl,remainingAp:m.ap,completedActionIds:[...(actor?activation.completedActionIds||[]:[]),...planned]};return recommendedNpoActions(n,context).filter(name=>!actor||!(activation.declinedActionIds||[]).includes(npoActionId(name)));},
       settings:setup?()=>{closeModal();showGameMenu();}:null,
       endActivation:!setup&&!measurement?assessment=>{
@@ -6331,6 +6336,7 @@ document.addEventListener('touchend',function(e){
         else hatchOpen=!door.open;
       });
       // An unlocated operation invalidates the saved list until the next terrain review.
+      if(!ids)delete state.reconId;
       state.reconTerrain=ids?{missionId:state.missionId,openDoors:ids}:null;
     }
     recordBattleRecap('player',activation,activation.resolvedActions.at(-1),activation.operativeId,playerName(activation.operativeId),['move','dash','charge','fallBack'].includes(pending.actionId),breachDetails,hatchOpen);
@@ -11958,6 +11964,7 @@ function showPlayerActivation(){
   }
   function startBetrayal(){
     const team=state.playerRoster.map(id=>({...playerDefinition(id),name:playerName(id)}));
+    delete state.reconId;
     const game=Betrayal.create(team,$('#gauss').value==='reaper');
     window.TombWorldReconTracking?.resetSession();
     if(reconTrackingEnabled())scanVault(null,game);
@@ -11970,7 +11977,12 @@ function showPlayerActivation(){
     save();render();
   }
   const archivistMarker='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="#151515" stroke="#ffae57" stroke-width="3"/><text x="32" y="43" text-anchor="middle" font-family="sans-serif" font-size="32" fill="#ffae57">A</text></svg>');
-  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null,validateMove=null){
+  function confirmVaultRescan(){
+    showModal('Rescan Battlefield?',`<p>You’ll need to confirm the board area and terrain and identify all miniatures again. Your game progress will be kept.</p>
+      <div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="confirmVaultRescan">Rescan Battlefield</button></div>`);
+    $('#confirmVaultRescan').onclick=()=>scanVault(null,null,false,false,null,null,'rescan');
+  }
+  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null,validateMove=null,mode=null){
     if(!reconTrackingEnabled())return;
     const B=Betrayal,g=pendingGame||state.betrayal,token=state,setup=Boolean(pendingGame);
     const warrior=experimentalNecronPortraitImage({type:'Necron Warrior',weaponId:g.reaper?'gauss-reaper':'gauss-flayer'});
@@ -11994,7 +12006,7 @@ function showPlayerActivation(){
     showModal('Battlefield Recon','<div id="reconTrackingHost"></div>');
     const host=$('#reconTrackingHost');
     const valid=()=>state===token&&(setup?currentSetupStepId()==='nemesis':g===state.betrayal)&&modal.open&&host.isConnected;
-    window.TombWorldReconTracking.open(host,{token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
+    window.TombWorldReconTracking.open(host,{...reconStorage,rescan:mode==='rescan',refreshOnly:mode==='refresh',requestRescan:confirmVaultRescan,token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
       missionNumber:'13',scenarioNumber:'13',setup,validateMove,guidePlacement:setup||arrivals,guidedWave:wave,reinforcementKeys:wave||[],
       measure:!setup&&!tactical,identifyAll:!setup&&!tactical&&!movingKey,movingKey,
       actorKey:tactical?g.active:null,completedActionIds:g.used.map(label=>label.toLowerCase()),
@@ -12115,7 +12127,7 @@ function showPlayerActivation(){
     return `<section class="next-card experimental-inline-deathwatch-card"><span class="phase">${phase} · Turning Point ${g.turn}</span>${step()}</section>
       <section class="card vault"><strong>Archivist · ${a.hp} / 35 W · ${a.hp?g.hostile?'Hostile':'Allied':'Eliminated'}</strong>
       <span>Artifact · ${held}</span><div class="vault-event" role="status">${g.history.slice(0,2).map(escapeHtml).join('<br>')}</div>
-      <div class="wizard-actions">${reconTrackingEnabled()?button('scanVault','Scan Battlefield',true):''}${button('editVault','Adjust Wounds',true)}</div>
+      <div class="wizard-actions">${reconTrackingEnabled()?button('scanVault','Refresh Battlefield',true)+button('rescanVault','Rescan Battlefield',true):''}${button('editVault','Adjust Wounds',true)}</div>
       <details><summary>Activation deck · ${g.deck.length} remaining</summary>Discarded · ${g.discard.join(', ')||'None'}</details>
       <details><summary>Battle journal</summary>${g.history.map(t=>'<p>'+escapeHtml(t)+'</p>').join('')}</details></section>`;
   }
@@ -12144,7 +12156,8 @@ function showPlayerActivation(){
     bind('playerFirst',()=>{B.next(g,true);commit();});
     bind('enemyFirst',()=>{B.next(g,false);commit();});
     bind('scoreVault',()=>{B.score(g,$('#homeMarker').checked,$('#contested')?.checked);commit();});
-    bind('scanVault',()=>scanVault());
+    bind('scanVault',()=>scanVault(null,null,false,false,null,null,'refresh'));
+    bind('rescanVault',confirmVaultRescan);
     if($('#vaultCP'))$('#vaultCP').onchange=e=>{g.cp=Math.max(0,Math.min(99,Math.floor(Number(e.target.value))));commit();};
     if($('#behind')){
       const odds=()=>$('#betrayalOdds').textContent='Betrayal chance · '+Math.round(B.modifier(g,$('#behind').checked)*100/6)+'%';
@@ -12576,6 +12589,7 @@ function showPlayerActivation(){
   }
   function chooseBattlefield(number){
     if(number!==battlefieldNumber()){
+      delete state.reconId;
       state.battlefieldNumber=number;
       state.setupChecks={};state.reconTerrain=null;
       invalidateStartingNpoSetup();
@@ -13431,7 +13445,7 @@ function showPlayerActivation(){
     showModal('Current battle cannot be resumed',`<p>The current battle uses retired or invalid NPO data and cannot be resumed safely.</p>${causes.length?`<p><strong>Cause:</strong> ${causes.map(escapeHtml).join('; ')}</p>`:''}<p>The battle will return to setup and a new legal NPO roster must be generated. The selected mission, player team and roster choices, completed battle history, settings, and preferences will be preserved where possible.</p><div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button>${source==='storage'?'<button class="btn secondary" id="migrationRecoverRecap">Recover Last Battle Recap</button>':''}<button class="btn danger" id="confirmLegacyReset">Return to Setup</button></div>`);
     if($('#migrationRecoverRecap'))$('#migrationRecoverRecap').onclick=showRecoveredBattleRecap;
     $('#confirmLegacyReset').onclick=async()=>{
-      const reset=resetActiveBattle(migration.state);closeModal();
+      const reset=resetActiveBattle(migration.state);delete reset.reconId;closeModal();
       if(await commitImported(reset,{...migration.report,requiresRegeneration:true}))showToast(source==='import'?'Imported battle could not be resumed. Your setup choices were preserved.':'Previous battle could not be resumed. Your setup choices were preserved.');
     };
   }

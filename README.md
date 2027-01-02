@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.5.3
+# Tomb World Battle Guide v11.5.4
+
+## v11.5.4
+
+Battlefield Recon keeps the latest confirmed board locally in this browser. On the first camera action after a reload, it verifies a fresh photo against the saved crop, terrain and identities. In Betrayal, Refresh Battlefield reuses tracking and Rescan Battlefield asks before starting over. Games from older releases need one confirmed scan to create this checkpoint.
 
 ## v11.5.3
 
