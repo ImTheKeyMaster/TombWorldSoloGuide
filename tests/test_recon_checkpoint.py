@@ -31,7 +31,10 @@ def test_recon_checkpoint():
                 const c=document.createElement('canvas');c.width=600;c.height=440;
                 const ctx=c.getContext('2d');
                 ctx.fillStyle=mode==='changed'?'#eee':'#222';ctx.fillRect(0,0,600,440);
-                const cx=mode==='move'?140:mode==='far'?250:100;
+                if(mode==='hatch'){
+                  ctx.fillStyle='#eee';ctx.fillRect(310,228,46,46);
+                }
+                const cx=['move','hatch'].includes(mode)?140:mode==='far'?250:100;
                 for(let i=-10;i<=10;i++)for(let j=-10;j<=10;j++){
                   if(i*i+j*j>100)continue;
                   ctx.fillStyle='rgb('+(120+i*8)+','+(120+j*8)+',190)';
@@ -47,6 +50,7 @@ def test_recon_checkpoint():
                 storageWarning:()=>window.failed=true,
                 measure:true,identifyAll:!['move','far'].includes(mode),movingKey:['move','far'].includes(mode)?'A':null,moveRadius:3,
                 validateMove:()=>window.offPath?'Follow the marked path.':'',
+                terrainChanged:ids=>window.doors=ids,
                 rescan:mode==='rescan',complete:positions=>window.result=positions,
                 manual:()=>{},actionOrder:()=>[]
               });
@@ -102,6 +106,32 @@ def test_recon_checkpoint():
             confirm.tap()
             page.wait_for_function('!!window.result')
             assert page.evaluate('result.A.x>5 && reads===1')
+            page.evaluate('TombWorldReconTracking.settleBoard()')
+            open_scan('hatch')
+            confirm_positions=page.get_by_text('Confirm Positions',exact=True)
+            confirm_positions.wait_for()
+            canvas=page.locator('.recon-frame canvas')
+            box=canvas.bounding_box()
+            def point(x,y):
+                return {'x':box['x']+box['width']*(x-36)/528,'y':box['y']+box['height']*(y-26.4)/387.2}
+            # Toggle one hatch before dragging. A marker drag must preserve that state.
+            page.touchscreen.tap(**point(333,251))
+            box=canvas.bounding_box()
+            session=page.context.new_cdp_session(page)
+            def touch(kind,*points):
+                session.send('Input.dispatchTouchEvent',{'type':'touch'+kind,'touchPoints':list(points)})
+            touch('Start',point(140,100))
+            touch('Move',point(180,160))
+            page.locator('.rt-drag-loupe').wait_for(state="visible")
+            touch('Move',point(240,230))
+            touch('End')
+            assert page.locator('.rt-drag-loupe').is_hidden()
+            assert 'marker adjusted' in page.locator('.rt-status').inner_text()
+            assert not page.evaluate('!!window.result')
+            confirm_positions.tap()
+            page.wait_for_function('!!window.result')
+            assert page.evaluate('doors')==[7]
+            assert page.evaluate('Math.abs(result.A.x-11.6)<0.4 && Math.abs(result.A.y-11.6)<0.4 && reads===1')
             open_scan('rescan')
             click('Confirm Board Area')
             page.get_by_text('Lock Connected Walls',exact=True).first.wait_for()

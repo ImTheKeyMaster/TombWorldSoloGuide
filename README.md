@@ -2,7 +2,7 @@
 
 ## v11.5.6
 
-Movement review now shows the reason a position cannot be confirmed beside the button. An out-of-range marker shows its distance and the allowed movement circle. Adjusting the marker updates the guidance immediately.
+Movement review now shows the reason a position cannot be confirmed beside the button. An out-of-range marker shows its distance and the allowed movement circle. Adjusting the marker updates the guidance immediately. On the hatchway review screen, drag a numbered circle onto the correct miniature before confirming positions. This corrects the camera record without spending another AP.
 
 ## v11.5.5
 
