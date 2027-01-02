@@ -1942,6 +1942,74 @@ function trackingUI(){
     if(detail===frame)return null;
     return {width:detail.width,height:detail.height,data:detail.getContext('2d').getImageData(0,0,detail.width,detail.height).data};
   }
+  // One local checkpoint, separate from exported game saves and recap photos.
+  // IndexedDB preserves typed identity patches without filling localStorage.
+  let pendingWrite=Promise.resolve();
+  function checkpointStore(value){
+    // Storage can stall in a suspended tab. Never block a camera action or update indefinitely.
+    let timer,expired=false;
+    return new Promise((resolve,reject)=>{
+      timer=setTimeout(()=>{expired=true;reject(Error('Board storage timed out'));},4000);
+      const request=indexedDB.open('tombWorldRecon',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('board');
+      request.onerror=()=>reject(request.error);
+      request.onblocked=()=>reject(Error('Board storage unavailable'));
+      request.onsuccess=()=>{
+        const db=request.result;
+        if(expired){db.close();return;}
+        try{
+          const tx=db.transaction('board',value?'readwrite':'readonly');
+          const store=tx.objectStore('board');
+          const op=value?store.put(value,'latest'):store.get('latest');
+          tx.oncomplete=()=>resolve(op.result);
+          tx.onabort=()=>reject(tx.error);
+        }catch(error){reject(error);}
+        finally{db.close();}
+      };
+    }).finally(()=>clearTimeout(timer));
+  }
+  function rememberBoard(s,config){
+    if(!config.persistBoard||!s.mapped||!s.mapFit||!s.capture||!s.frame)return;
+    try{
+      if(!s.token.reconId){
+        s.token.reconId=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+        config.persistBoard();
+      }
+      const {board,positions,capture,mapFit,mapEdits,mapRotation,turn,ready,activated,openDoors}=s;
+      const record={version:1,id:s.token.reconId,mission:config.missionNumber,scenario:config.scenarioNumber,
+        board,positions,capture,mapFit,mapEdits,mapRotation,turn,ready,activated,openDoors,
+        bases:config.models.map(m=>[m.key,m.base]),
+        image:s.frame.getContext('2d').getImageData(0,0,s.frame.width,s.frame.height),detail:trackingDetail(s.frame)};
+      pendingWrite=checkpointStore(record).catch(()=>config.storageWarning?.());
+    }catch{config.storageWarning?.();}
+  }
+  async function restoreBoard(s,config){
+    const id=s.token.reconId;
+    if(!config.persistBoard||!id||config.setup||config.rescan||s.frame)return;
+    try{
+      const row=await pendingWrite.then(()=>checkpointStore());
+      if(!row||row.version!==1||row.id!==id||row.mission!==config.missionNumber||row.scenario!==config.scenarioNumber||
+         session!==s||s.token.reconId!==id||s.frame||!config.valid())return;
+      const {image,detail,board,positions,capture,mapFit,mapEdits,mapRotation,turn,ready,activated}=row;
+      const bases=new Map(row.bases);
+      if(!capture.rect||!mapFit||!positions||!(ready instanceof Set)||!(activated instanceof Set)||
+         ![600,440].includes(image.width)||image.width+image.height!==1040||
+         board.x1!==image.width||board.y1!==image.height||
+         config.models.some(m=>bases.has(m.key)&&bases.get(m.key)!==m.base))return;
+      function canvasFor(pixels){
+        const c=document.createElement('canvas');c.width=pixels.width;c.height=pixels.height;
+        c.getContext('2d').putImageData(pixels,0,0);return c;
+      }
+      const frame=canvasFor(image);
+      if(detail)detailFrames.set(frame,canvasFor(new ImageData(detail.data,detail.width,detail.height)));
+      const openDoors=[...(config.openDoors??row.openDoors)];
+      const expectedDoorChanges=[...new Set([...row.openDoors,...openDoors])].filter(i=>row.openDoors.includes(i)!==openDoors.includes(i));
+      const layout=maps.geometry(config.missionNumber,board,mapRotation,openDoors,mapFit,mapEdits,config.scenarioNumber);
+      // A restored photo is only a comparison reference until a fresh scan passes.
+      Object.assign(s,{frame,board,positions,capture,mapFit,mapEdits,mapRotation,turn,ready,activated,
+        openDoors,expectedDoorChanges,walls:layout.walls,objectives:layout.objectives,mapped:true,unverified:true});
+    }catch{ /* A missing or unreadable checkpoint never prevents normal setup. */ }
+  }
   function resized(source,w,h){
     const out=document.createElement('canvas');out.width=w;out.height=h;
     out.getContext('2d').drawImage(source,0,0,w,h);return out;
@@ -2047,6 +2115,12 @@ function trackingUI(){
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
     let pendingMove=null,postMoveComparison=null,moveReviewed=false,contactReview=null,correctionActor=null;
     const movingKey=()=>pendingMove?.actor||config.movingKey||correctionActor||null;
+    function outsideMoveRadius(p){
+      const prior=s.positions[config.movingKey];
+      if(!prior||!board||!config.moveRadius)return false;
+      // Include the same quarter-inch centering tolerance as the path measurement.
+      return core.dist(core.physical(prior,board),core.physical(p,board))>config.moveRadius+.25;
+    }
     const activationScope=()=>config.turn+':'+String(config.scanKey||'').split(':')[1];
     const scene=()=>({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped});
     const actionsFor=(actor,inside,planned=[])=>config.actionOrder(actor,inside,planned)||[];
@@ -2086,7 +2160,7 @@ function trackingUI(){
       try{localStorage.setItem(perspectiveKey,JSON.stringify({...savedPerspectives(),[orientationMode]:photoRotation}));}catch{}
     }
     let orientationMode=s.capture?(s.capture.rectified?'tagged':'raw'):null;
-    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??preferredPerspective('raw'),rawQuad=null,forceRecalibration=false;
+    let mapEdits=s.mapEdits||{},layoutEdited=false,terrainLocked=false,photoRotation=s.capture?.perspective??preferredPerspective('raw'),rawQuad=null,forceRecalibration=Boolean(config.rescan);
     host.innerHTML='<section class="recon-tracking"><p class="rt-status" role="status" aria-live="polite"></p><p class="rt-metadata rt-ap-progress" hidden></p><div class="rt-camera"><p class="rt-camera-state rt-metadata" role="status">Connecting to overhead camera…</p><button type="button" class="btn secondary rt-refresh">Refresh Camera</button><div class="rt-capture-preview" hidden><div class="rt-capture-loading" role="status" hidden>Preparing battlefield image…</div><img alt="Latest camera image" hidden><button type="button" class="btn secondary rt-use-photo" hidden>Use This Photo</button></div><div class="rt-work" hidden><div class="rt-recommendation" hidden></div><div class="recon-frame"><canvas aria-label="Battlefield photograph and tactical overlays"></canvas></div><div class="rt-controls"></div></div></div>'+(config.setup?'':'<div class="wizard-actions"><button type="button" class="btn ghost rt-manual">Use Manual Guide</button></div>')+'</section>';
     const get=q=>host.querySelector(q),status=get('.rt-status'),canvas=get('canvas'),controls=get('.rt-controls'),work=get('.rt-work'),recommendation=get('.rt-recommendation');
     const loupe=document.createElement('canvas');
@@ -2471,8 +2545,10 @@ function trackingUI(){
       stepTitle.textContent=setupSide==='player'?'Identify Your Operatives':'Review NPO Positions';
       if(stage==='recovery'){
         tell(config.measure&&!movingKey()&&!fullIdentification?'The current photograph could not be reliably aligned with the saved battlefield. Use manual range checks or refresh the camera.':'The current photograph could not be reliably aligned with the saved battlefield. Refresh the camera, or recalibrate only if the physical board or camera moved.');
+        if(config.refreshOnly&&!s.frame)tell('No saved board is available in this browser. Rescan Battlefield to confirm the board and miniature positions once.');
         setRefreshAction('Refresh Camera',true);
-        if(!config.measure||movingKey()||fullIdentification)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
+        if(config.refreshOnly)controls.append(button('Rescan Battlefield',config.requestRescan,'ghost'));
+        else if(!config.measure||movingKey()||fullIdentification)controls.append(button('Recalibrate Camera',()=>{forceRecalibration=true;resetCalibration(false);},'ghost'));
       }else if(stage==='crop'){
         tell(autoRectified?'Adjust the frame to fit the playable area. Flip the perspective if needed.':'Perspective not corrected. Retry Live Preview with all four AprilTags visible, or confirm a manual crop if the board is square.');
         controls.append(button('Confirm Board Area',confirmCrop,'primary'));
@@ -2488,6 +2564,9 @@ function trackingUI(){
         recommendation.hidden=false;recommendation.append(info);
         const confirm=button('Confirm New Position',()=>{
           if(!live()||dragging||!positions[selected])return;
+          if(outsideMoveRadius(positions[selected])){
+            tell('The marker is beyond the movement allowance. Adjust it or refresh the camera.');return;
+          }
           if(config.validateMove&&mapLayout){
             const error=config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
             if(error){tell(error);return;}
@@ -2711,6 +2790,7 @@ function trackingUI(){
       hideLoupe();
       postMoveComparison=null;moveReviewed=false;positions={};board=null;walls=[];objectives=[];mapped=false;mapLayout=null;mapFit=null;terrainLocked=false;plan=null;dragging=null;pendingPlacement=null;
       const reuse=attemptAutomatic===true&&!config.setup&&Boolean(s.frame&&s.board&&s.capture)&&!forceRecalibration;
+      if(config.refreshOnly&&!reuse&&!forceRecalibration){showScanRecovery();return;}
       if(config.measure&&!reuse&&!movingKey()&&!fullIdentification){showScanRecovery();return;}
       if(!prepareCalibration(reuse)){showScanRecovery();return;}
       photoFrame.hidden=false;stage='crop';
@@ -2770,7 +2850,7 @@ function trackingUI(){
           for(const key of config.changedKeys||[])changed.add(key);
           const expected=pendingMove?.actor===single?pendingMove.destination:null;
           const detail={previous:trackingDetail(s.frame),current:trackingDetail(out)};
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected,detail,
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>outsideMoveRadius(p)||(s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[])),single,expected,detail,
             (priorLayout?.doors||[]).filter(d=>s.expectedDoorChanges?.includes(d.id)));
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
@@ -2865,6 +2945,10 @@ function trackingUI(){
       correctionActor=null;contactReview=null;
       s.models=models;
       if(!reused){s.frame=frame;s.board={...board};s.positions={...positions};s.walls=walls.map(w=>w.map(p=>({...p})));s.objectives=objectives.map(p=>({...p}));s.mapped=mapped;s.turn=config.turn;s.activated=new Set(config.activated);s.ready=new Set(config.ready);s.scanKey=config.scanKey;s.mapRotation=rotation;s.mapFit=mapFit;s.mapEdits=mapEdits;s.openDoors=[...openDoors];s.expectedDoorChanges=[];config.terrainChanged?.(s.openDoors);s.capture=capture;layoutEdited=false;}
+      if(!reused){
+        s.unverified=false;
+        rememberBoard(s,config);
+      }
       if(newNpos.length)config.onNewNpos?.(newNpos);
       forceRecalibration=false;
       if(pendingMove){finishMove(core.rangeSnapshot(board,positions,models));return;}
@@ -3021,7 +3105,7 @@ function trackingUI(){
       // The relay can be online before the camera serves its first JPEG.
       // Keep pairing failures and all subsequent gameplay captures on the normal path.
       async function firstFrame(){
-        if(s.cameraReady||s.frame)return cameraFrame(signal);
+        if(s.cameraReady||s.frame&&!s.unverified)return cameraFrame(signal);
         const deadline=Date.now()+120000;
         const current=()=>live()&&ticket===seq&&tracking.isConnected;
         const unavailable=/^(?:WebRTC snapshot timed out|PC relay: (?:Camera unreachable or identity mismatch|Camera MAC not found|Camera found at .*iZiggi snapshot failed|Another camera request is active))/;
@@ -3079,6 +3163,10 @@ function trackingUI(){
         // A recap may be taking the just-completed action's photograph.
         // Do not issue a concurrent relay request or overwrite that moment.
         await window.TombWorldRecap?.settle();
+        if(!s.frame&&config.persistBoard&&s.token.reconId){
+          await restoreBoard(s,config);
+          if(s.unverified){mapEdits=s.mapEdits;tell('Checking the saved board against a fresh photo…');}
+        }
         if(!live()||ticket!==seq||signal.aborted)return;
         if(movingKey()||(!config.setup&&s.frame&&s.capture&&!forceRecalibration)){
           // The calibrated overhead camera is stationary during play. A
@@ -3343,7 +3431,7 @@ function trackingUI(){
   }
   function confirmedCover(token,missionNumber,snapshot,from,to){
     const s=session,a=snapshot?.[from],b=snapshot?.[to];
-    if(!s||s.token!==token||!s.mapped||!s.board||!a||!b)return false;
+    if(!s||s.token!==token||s.unverified||!s.mapped||!s.board||!a||!b)return false;
     const board=s.board,point=p=>core.physical(p,board);
     const layout=maps.geometry(missionNumber,board,s.mapRotation,s.openDoors,s.mapFit||undefined,s.mapEdits);
     const terrain=(layout?.terrain||[]).map(t=>({...point(t),kind:t.kind,r:t.r*board.width/(board.x1-board.x0)*.65}));
@@ -3360,7 +3448,7 @@ function trackingUI(){
   // Return a capture closure bound to the current session at AP commit. The
   // archive never mutates the tracking frame or its identity/terrain state.
   function prepareRecapCapture({token,actorKey,targetKeys=[],casualtyKeys=[],movement=false,actionId=null,setup=false,activationStart=false,shotDetails=null,breachDetails=null,missionNumber=null,arrivalKeys=[]}){
-    const s=session?.token===token?session:null;
+    const s=session?.token===token&&!session.unverified?session:null;
     const frame=s?.frame||null,board=s?.board,positions={...s?.positions},cal=s?.capture;
     const move=movement&&s?.recapMove?.key===actorKey&&s.recapMove.frame===frame?s.recapMove:null;
     if(s&&s.recapMove?.key===actorKey)s.recapMove=null;
@@ -3448,7 +3536,7 @@ function trackingUI(){
     };
   }
   function drawMazeClosures(canvas,token,number,targets){
-    const s=session?.token===token&&session.mapped&&session.frame&&session.board?session:null;
+    const s=session?.token===token&&!session.unverified&&session.mapped&&session.frame&&session.board?session:null;
     const board=s?.board||{x0:45,y0:45,x1:1035,y1:885,width:30,height:22};
     const layout=maps.geometry(number,board,s?.mapRotation||0,[],s?.mapFit||undefined,s?.mapEdits);
     if(!layout)return;
@@ -3479,7 +3567,7 @@ function trackingUI(){
   }
   function currentScene(token){
     const s=session;
-    if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit)return null;
+    if(!s||s.token!==token||s.unverified||!s.mapped||!s.board||!s.mapFit)return null;
     return {frame:s.frame,board:s.board,positions:s.positions,models:s.models,walls:s.walls,mapped:true};
   }
   function reachableDoors(token,number,key,base){
@@ -3497,7 +3585,7 @@ function trackingUI(){
   }
   function recordTerrainAction(token,missionNumber,key,base,kind,onFeature=null){
     const s=session;
-    if(!s||s.token!==token||!s.mapped||!s.board||!s.mapFit||!s.positions[key])return null;
+    if(!currentScene(token)||!s.positions[key])return null;
     const layout=maps.geometry(missionNumber,s.board,s.mapRotation,s.openDoors,s.mapFit,s.mapEdits);
     if(!layout)return null;
     const door=core.inferTerrainFeature(s.board,s.positions[key],base,layout.doors,kind);
@@ -3537,14 +3625,14 @@ function trackingUI(){
       path[0]=s.positions.A;
       draw(canvas,s.frame,s.positions,s.models,b,s.walls,s.objectives,{
         actor:'A',actorLabel:'ARCHIVIST',path,destination:points.length>1?path.at(-1):null,
-        terrainTarget:gate?point(gate):null,terrainLabel:gate?.id===9?'VAULT ACCESS':'OPEN HATCH'
+        terrainTarget:gate?point(gate):null,terrainLabel:gate?.label
       },false);
     }};
   }
   function accessMapPoints(number){
     return maps.geometry(number,{x0:45,y0:45,x1:1035,y1:885,width:30,height:22}).doors;
   }
-  return {battlefields:maps.battlefields,archivistOverlay,accessMapPoints,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
+  return {settleBoard:()=>pendingWrite,battlefields:maps.battlefields,archivistOverlay,accessMapPoints,accessFeatures:maps.accessFeatures,searchSites:maps.searchSites,open,currentScene,reachableDoors,setAccessState,clearPreview,resetSession,withinRange:core.withinRange,mazeClosures:maps.mazeClosures,drawMazeClosures,closeMazeDoors,recordTerrainAction,sarcophagusRoom,confirmedCover,confirmedEnemyControlRange,invalidatePosition,targetingAssessment:core.targetingAssessment,renderTargetMap,prepareRecapCapture,recoverRecapSarcophagus};
 }
 if(typeof document!=='undefined')window.TombWorldReconTracking=trackingUI();
 if(typeof module!=='undefined')module.exports={...trackingCore(),calibration:calibrationCore(),maps:mapCore(),snapping:snapCore()};
