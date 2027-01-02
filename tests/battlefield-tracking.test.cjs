@@ -1052,3 +1052,19 @@ for(let map=1;map<=12;map++){
   }
 }
 console.log('All 72 mission and battlefield pairings passed.');
+
+// Betrayal starts with seven Warriors wholly in the right territory, outside the vault.
+{
+  const b={x0:0,y0:0,x1:900,y1:660,width:30,height:22};
+  const roster=Array.from({length:7},(_,i)=>({key:'n:'+(i+1),side:'npo',base:32}));
+  for(let rotation=0;rotation<4;rotation++){
+    const layout=c.maps.geometry('13',b,rotation);
+    const targets=c.maps.placementTargets('13',b,layout,roster,{});
+    a.equal(Object.keys(targets).length,7);
+    for(const p of Object.values(targets)){
+      const {x,y}=c.maps.imagePoint(layout,b,p);
+      a(x-p.r*990/(rotation%2?660:900)>=535);
+      a(x<737||y<330||y>600);
+    }
+  }
+}

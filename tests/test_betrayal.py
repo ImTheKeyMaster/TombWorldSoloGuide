@@ -57,16 +57,32 @@ def test_betrayal():
         assert all(b['y']-a['y']-a['height']>=12 for a,b in zip(bounds,bounds[1:]))
         page.select_option('#gauss','reaper')
         page.check('#setupCameraEnabled')
+        assert page.inner_text('.version')[1:] == page.locator('script[src^="app.js"]').get_attribute('src').split('?v=')[-1]
+        assert 'yellow rings' in page.inner_text('#vaultInstructions')
+        page.check('#deployCheck')
+        page.uncheck('#setupCameraEnabled')
+        assert page.is_disabled('#setupNext') and 'All operatives deployed' in page.inner_text('#deployLabel')
+        page.check('#setupCameraEnabled')
         page.check('#deployCheck')
         page.evaluate("""()=>{
           window.TombWorldReconTracking.open=(host,c)=>{
             window.scan=[c.missionNumber,c.models.length,c.models.find(m=>m.key==='A').base];
-            c.complete({A:{x:1,y:2,r:1}},null,null,{A:{x:130,y:280}});
+            window.pendingScan=c;
           };
         }""")
         page.click('#setupNext')
         assert page.evaluate('window.scan')==['13',13,50],errors
+        assert not page.locator('[data-vault-unit]').count()
+        assert page.evaluate('pendingScan.setup && pendingScan.guidePlacement && !pendingScan.measure && !pendingScan.identifyAll')
+        assert page.evaluate("pendingScan.models.filter(m=>m.side==='npo'&&m.portrait.includes('gauss-reaper')).length") == 7
+        page.evaluate('''Promise.all(pendingScan.models.map(m=>{
+            const image=new Image(); image.src=m.portrait; return image.decode();
+        }))''')
+        page.evaluate("pendingScan.complete({A:{x:1,y:2,r:1}},null,null,{A:{x:130,y:280}})")
         assert 'Artifact' in page.inner_text('.vault')
+        page.click('#scanVault')
+        assert page.evaluate('!pendingScan.setup && !pendingScan.guidePlacement && pendingScan.measure')
+        page.evaluate('pendingScan.manual()')
         page.click('[data-vault-unit=A]')
         page.click('[data-vault-action]:has-text("Shoot")')
         page.click('#vaultRoll')

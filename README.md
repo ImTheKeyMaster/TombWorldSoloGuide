@@ -1,4 +1,8 @@
-# Tomb World Battle Guide v11.4.5
+# Tomb World Battle Guide v11.4.6
+
+## v11.4.6
+
+Betrayal now guides placement of seven Warriors before team identification. Recon shows team and weapon portraits and the Archivist’s A marker.
 
 ## v11.4.5
 
