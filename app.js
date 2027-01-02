@@ -11982,7 +11982,7 @@ function showPlayerActivation(){
       <div class="wizard-actions"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="confirmVaultRescan">Rescan Battlefield</button></div>`);
     $('#confirmVaultRescan').onclick=()=>scanVault(null,null,false,false,null,null,'rescan');
   }
-  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null,validateMove=null,mode=null){
+  function scanVault(movingKey=null,pendingGame=null,tactical=false,arrivals=false,afterMove=null,validateMove=null,mode=null,moveRadius=null){
     if(!reconTrackingEnabled())return;
     const B=Betrayal,g=pendingGame||state.betrayal,token=state,setup=Boolean(pendingGame);
     const warrior=experimentalNecronPortraitImage({type:'Necron Warrior',weaponId:g.reaper?'gauss-reaper':'gauss-flayer'});
@@ -12007,7 +12007,7 @@ function showPlayerActivation(){
     const host=$('#reconTrackingHost');
     const valid=()=>state===token&&(setup?currentSetupStepId()==='nemesis':g===state.betrayal)&&modal.open&&host.isConnected;
     window.TombWorldReconTracking.open(host,{...reconStorage,rescan:mode==='rescan',refreshOnly:mode==='refresh',requestRescan:confirmVaultRescan,token,turn:g.turn,scanKey:g.turn+':'+g.history.length,models,
-      missionNumber:'13',scenarioNumber:'13',setup,validateMove,guidePlacement:setup||arrivals,guidedWave:wave,reinforcementKeys:wave||[],
+      missionNumber:'13',scenarioNumber:'13',setup,validateMove,moveRadius,guidePlacement:setup||arrivals,guidedWave:wave,reinforcementKeys:wave||[],
       measure:!setup&&!tactical,identifyAll:!setup&&!tactical&&!movingKey,movingKey,
       actorKey:tactical?g.active:null,completedActionIds:g.used.map(label=>label.toLowerCase()),
       actionOrder:model=>{
@@ -12261,14 +12261,9 @@ function showPlayerActivation(){
   function archivistGuide(g,limit){
     const camera=reconTrackingEnabled()?window.TombWorldReconTracking.archivistOverlay(state):null;
     const route=Betrayal.route(g,limit,camera?.scale,camera?.origin);
-    const gate=route.gate;
-    const barrier=gate?.id===9?'Vault access':'Hatch';
-    const message=g.bossMoves>=11.99?'Movement limit reached this turning point.':route.arrived?'Vault reached.':route.near?
-      barrier+' in reach. '+(gate.id===9?'Open or breach it':'Open it')+' to continue.':
-      route.distance?'Advance up to '+route.distance+'″ along the marked path.'+(gate?' '+barrier+' ahead.':''):'No movement remaining.';
-    function render(host,distance=route.distance){
+    function render(host,distance=route.distance,gate=null,manual=false){
       const points=distance?route.points(distance):[route.points(0)[0]];
-      if(camera){
+      if(camera&&!manual){
         const canvas=document.createElement('canvas');
         canvas.className='official-map-image';canvas.setAttribute('aria-label','Archivist path on the battlefield');
         host.replaceChildren(canvas);camera.render(canvas,points,gate);
@@ -12283,35 +12278,41 @@ function showPlayerActivation(){
           </svg></div>`;
       }
     }
-    return {...route,render,message,scale:camera?.scale,origin:camera?.origin};
+    return {...route,render,scale:camera?.scale,origin:camera?.origin};
   }
   function moveArchivist(g,actor,action){
     const guide=archivistGuide(g,action.limit);
     if(!guide.distance||guide.arrived)return openVaultActivation();
-    showModal(action.label+' · Archivist',`<p>Follow the green route toward the Vault. Stop before closed access points and finish clear of other bases.</p>
-      <div id="pathPreview"></div>
-      <label>Distance along the path (inches)<input type="number" id="vaultDistance" min="0.01" max="${guide.distance}" step="any" value="${guide.distance}"></label>
-      ${vaultButton('moveVault','Confirm Move')}${vaultButton('cancelPath','Back',true)}`);
-    const field=$('#vaultDistance');
-    const refresh=()=>{
-      $('#moveVault').disabled=!field.value||!field.validity.valid;
-      if(!$('#moveVault').disabled)guide.render($('#pathPreview'),Number(field.value));
-    };
-    field.oninput=refresh;refresh();
-    $('#cancelPath').onclick=()=>openVaultActivation();
-    $('#moveVault').onclick=()=>{
-      if(!field.value||!field.reportValidity())return;
-      const distance=Number(field.value);
-      function finish(){
-        const measured=g.projected.A?guide.measure(g.projected.A):null;
-        const moved=measured??distance;
-        g.pathPoint=guide.points(moved).at(-1);
-        commitVaultAction(g,actor,action.label,action.cost,moved,null,!!g.projected.A);
-      }
-      if(!reconTrackingEnabled()){delete g.projected.A;return finish();}
-      scanVault('A',null,false,false,finish,p=>guide.measure(p)===null?
-        'Move forward on the marked path, within '+guide.distance+'″. Adjust the marker or refresh the camera.':'');
-    };
+    function commit(moved,tracked){
+      g.pathPoint=guide.points(moved).at(-1);
+      commitVaultAction(g,actor,action.label,action.cost,moved,null,tracked);
+    }
+    function preview(manual){
+      let distance=guide.distance;
+      showModal(action.label+' · Archivist',`<p>Follow the green route up to ${guide.distance}″. ${manual?'Tap the path to mark a shorter move.':'Clear the board for the camera after moving.'}</p>
+        <div id="pathPreview"></div><p id="pathFeedback" role="status"></p>
+        ${vaultButton('moveVault','Confirm Move')}${vaultButton('cancelPath','Back',true)}`);
+      const host=$('#pathPreview');
+      guide.render(host,distance,null,manual);
+      if(manual)host.onclick=e=>{
+        const box=host.querySelector('svg').getBoundingClientRect();
+        const moved=guide.measure({x:(e.clientX-box.left)*1070/box.width,y:(e.clientY-box.top)*930/box.height});
+        $('#moveVault').disabled=moved===null;
+        $('#pathFeedback').textContent=moved===null?'Select a point within the movement allowance on the marked path.':'Move '+Number(moved.toFixed(2))+'″';
+        if(moved!==null){distance=moved;guide.render(host,distance,null,true);}
+      };
+      $('#cancelPath').onclick=()=>openVaultActivation();
+      $('#moveVault').onclick=()=>{
+        if(manual)return commit(distance,false);
+        scanVault('A',null,false,false,()=>{
+          const moved=g.projected.A&&guide.measure(g.projected.A);
+          if(!moved)return preview(true);
+          commit(moved,true);
+        },p=>guide.measure(p)===null?
+          'Move forward on the marked path, within '+guide.distance+'″. Adjust the marker or refresh the camera.':'',null,guide.distance);
+      };
+    }
+    preview(!reconTrackingEnabled());
   }
   // Without a measured board, walk the behaviour priorities in order. The
   // player checks tabletop legality rather than choosing the NPO's strategy.
@@ -12351,8 +12352,12 @@ function showPlayerActivation(){
     if(actor.id==='A'&&!allied)return manualArchivist(g,actor,choices);
     const guide=actor.id==='A'?archivistGuide(g,choices.find(a=>a.label==='Reposition')?.limit||choices.find(a=>a.limit)?.limit||0):null;
     const required=guide&&!guide.arrived&&g.bossMoves<11.99&&!g.used.some(label=>['Reposition','Dash','Charge','Fall Back'].includes(label));
+    let access=null;
     const actions=choices.map(({label,cost,limit,status},i)=>{
       const doors=['Breach','Operate Hatch'].includes(label)?vaultDoors(g,actor,label):null;
+      if(guide?.near&&doors?.includes(guide.gate.id)&&!status?.disabled&&cost<=g.ap){
+        if(!access||label==='Operate Hatch')access=label==='Breach'?'Breach':'Open Hatch';
+      }
       if(guide&&limit){
         limit=B.route(g,limit,guide.scale,guide.origin).distance;
         if(guide.arrived||!limit)status={disabled:true,reason:guide.arrived?'Vault reached':'Path blocked'};
@@ -12361,6 +12366,8 @@ function showPlayerActivation(){
         group:limit?'movement':['Shoot','Fight'].includes(label)?'combat':'mission',
         state:status?.disabled?status:doors&&!doors.length?{disabled:true,reason:'Out of reach'}:{reason:limit?'Up to '+limit+'″':'Available'}};
     });
+    const guidance=access?access+' to continue toward the Vault.':guide?.distance&&!guide.arrived?
+      'Advance up to '+guide.distance+'″ along the marked path.':'';
     renderHumanActivationShell({title:allied?'Player Activation':'NPO Activation',name:actor.name,wounds:actor.hp,maxWounds:actor.max,
       remainingAp:g.ap,startingAp:g.startingAp||g.ap,portraitMarkup:vaultPortrait(actor,'experimental-activation-portrait-svg'),
       effects:guide?[Number(g.bossMoves.toFixed(2))+' / 12″ moved']:allied?[]:[B.advice(g,actor)],
@@ -12372,17 +12379,16 @@ function showPlayerActivation(){
       },onEnd:()=>required?checkBlocked(end):end()});
     function end(){B.finish(g);closeModal();saveVault();}
     function checkBlocked(proceed){
-      showModal('Archivist’s Path',`<p>The Archivist must advance toward the Vault this activation if possible. ${guide.message}</p>
+      showModal('Archivist’s Path',`<p>The Archivist must advance toward the Vault this activation if possible. ${guidance}</p>
         ${vaultButton('returnPath','Return to Activation')}${vaultButton('blockedPath','No legal move possible',true)}`);
       $('#returnPath').onclick=()=>openVaultActivation();
       $('#blockedPath').onclick=()=>{B.log(g,'Archivist · No legal move possible.');proceed();};
     }
-    if(guide){
+    if(guidance){
       const panel=document.createElement('section');panel.className='summary-box';
-      panel.innerHTML=`<strong>Archivist’s Path${required?' · Movement required':''}</strong><p>${guide.message}</p>
-        ${guide.arrived?'':'<div id="pathGuide"></div>'}`;
+      panel.innerHTML=`<strong>Archivist’s Path${required?' · Movement required':''}</strong><p>${guidance}</p><div id="pathGuide"></div>`;
       $('.human-activation-shell .activation-groups').before(panel);
-      if(!guide.arrived)guide.render($('#pathGuide'),guide.near?0:guide.distance);
+      guide.render($('#pathGuide'),access?0:guide.distance,access?{...guide.gate,label:access.toUpperCase()}:null);
     }
   }
   function performVaultAction(g,actor,{label,cost,limit},targetId){
@@ -12392,14 +12398,14 @@ function showPlayerActivation(){
         const before=g.positions[actor.id];
         return scanVault(actor.id,null,false,false,()=>{
           const after=g.positions[actor.id];
-          const moved=actor.side==='player'&&before&&after?Math.hypot(before.x-after.x,before.y-after.y):distance;
+          const moved=before&&after?Math.min(limit,Math.hypot(before.x-after.x,before.y-after.y)):distance;
           commitVaultAction(g,actor,label,cost,moved,null,true);
-        });
+        },null,null,limit);
       }
       commitVaultAction(g,actor,label,cost,distance);
     };
     if(limit){
-      if(actor.side==='player'&&reconTrackingEnabled()){
+      if(reconTrackingEnabled()){
         showModal(label,`<p>Move ${name(actor)} up to ${limit}″${actor===B.unit(g,g.carrier)?' without teleporting':''}. Then clear the board for the camera.</p>${button('moveVault','Confirm Move')}`);
         $('#moveVault').onclick=()=>complete(limit);
         return;

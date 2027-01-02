@@ -2115,6 +2115,12 @@ function trackingUI(){
     let frame=null,positions={},board=null,walls=[],objectives=[],mapped=false,stage='photo',wallStart=null,selected='',plan=null,seq=0,raw=null,crop=null,dragging=null,autoRectified=false,markerOrder=null,mapLayout=null,rotation=0,mapFit=null,openDoors=[],diagnostics=[],capture=null,reused=false,suppressCanvasClick=false,pendingPlacement=null;
     let pendingMove=null,postMoveComparison=null,moveReviewed=false,contactReview=null,correctionActor=null;
     const movingKey=()=>pendingMove?.actor||config.movingKey||correctionActor||null;
+    function outsideMoveRadius(p){
+      const prior=s.positions[config.movingKey];
+      if(!prior||!board||!config.moveRadius)return false;
+      // Include the same quarter-inch centering tolerance as the path measurement.
+      return core.dist(core.physical(prior,board),core.physical(p,board))>config.moveRadius+.25;
+    }
     const activationScope=()=>config.turn+':'+String(config.scanKey||'').split(':')[1];
     const scene=()=>({board,positions,models,walls,terrain:mapLayout?.terrain||[],mapped});
     const actionsFor=(actor,inside,planned=[])=>config.actionOrder(actor,inside,planned)||[];
@@ -2558,6 +2564,9 @@ function trackingUI(){
         recommendation.hidden=false;recommendation.append(info);
         const confirm=button('Confirm New Position',()=>{
           if(!live()||dragging||!positions[selected])return;
+          if(outsideMoveRadius(positions[selected])){
+            tell('The marker is beyond the movement allowance. Adjust it or refresh the camera.');return;
+          }
           if(config.validateMove&&mapLayout){
             const error=config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
             if(error){tell(error);return;}
@@ -2841,7 +2850,7 @@ function trackingUI(){
           for(const key of config.changedKeys||[])changed.add(key);
           const expected=pendingMove?.actor===single?pendingMove.destination:null;
           const detail={previous:trackingDetail(s.frame),current:trackingDetail(out)};
-          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[]),single,expected,detail,
+          const matches=core.track(s.positions,data,out.width,out.height,board,models,changed,before,(p,r)=>outsideMoveRadius(p)||(s.mapped&&snapping.terrainBlocked(p,r,walls,mapLayout?.terrain||[])),single,expected,detail,
             (priorLayout?.doors||[]).filter(d=>s.expectedDoorChanges?.includes(d.id)));
           if(single){
             // Judge hatchway changes only outside the known moving base(s).
@@ -3616,7 +3625,7 @@ function trackingUI(){
       path[0]=s.positions.A;
       draw(canvas,s.frame,s.positions,s.models,b,s.walls,s.objectives,{
         actor:'A',actorLabel:'ARCHIVIST',path,destination:points.length>1?path.at(-1):null,
-        terrainTarget:gate?point(gate):null,terrainLabel:gate?.id===9?'VAULT ACCESS':'OPEN HATCH'
+        terrainTarget:gate?point(gate):null,terrainLabel:gate?.label
       },false);
     }};
   }

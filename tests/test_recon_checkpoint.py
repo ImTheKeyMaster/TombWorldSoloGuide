@@ -31,7 +31,7 @@ def test_recon_checkpoint():
                 const c=document.createElement('canvas');c.width=600;c.height=440;
                 const ctx=c.getContext('2d');
                 ctx.fillStyle=mode==='changed'?'#eee':'#222';ctx.fillRect(0,0,600,440);
-                const cx=mode==='move'?140:100;
+                const cx=mode==='move'?140:mode==='far'?250:100;
                 for(let i=-10;i<=10;i++)for(let j=-10;j<=10;j++){
                   if(i*i+j*j>100)continue;
                   ctx.fillStyle='rgb('+(120+i*8)+','+(120+j*8)+',190)';
@@ -45,7 +45,7 @@ def test_recon_checkpoint():
                 models:[{name:'Archivist',key:'A',base:50,side:'player',wounds:35}],
                 persistBoard:()=>localStorage.setItem('game',JSON.stringify(token)),
                 storageWarning:()=>window.failed=true,
-                measure:true,identifyAll:mode!=='move',movingKey:mode==='move'?'A':null,
+                measure:true,identifyAll:!['move','far'].includes(mode),movingKey:['move','far'].includes(mode)?'A':null,moveRadius:3,
                 rescan:mode==='rescan',complete:positions=>window.result=positions,
                 manual:()=>{},actionOrder:()=>[]
               });
@@ -75,6 +75,10 @@ def test_recon_checkpoint():
             assert page.evaluate('reads===1 && !!result.A')
             open_scan('changed')
             page.get_by_text('Recalibrate Camera',exact=True).first.wait_for()
+            assert not page.evaluate('!!window.result')
+            open_scan('far')
+            page.wait_for_function("reads && !document.querySelector('.rt-refresh').disabled")
+            assert not page.get_by_text('Confirm New Position',exact=True).count()
             assert not page.evaluate('!!window.result')
             open_scan('move')
             click('Confirm New Position')

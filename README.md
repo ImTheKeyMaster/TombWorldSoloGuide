@@ -2,6 +2,8 @@
 
 ## v11.5.4
 
+The Archivist guide shows only actionable route steps. Camera movement uses the previous position and movement radius, with distance measured along the path. In manual play, tap the path to select a shorter move.
+
 Battlefield Recon keeps the latest confirmed board locally in this browser. On the first camera action after a reload, it verifies a fresh photo against the saved crop, terrain and identities. In Betrayal, Refresh Battlefield reuses tracking and Rescan Battlefield asks before starting over. Games from older releases need one confirmed scan to create this checkpoint.
 
 ## v11.5.3
