@@ -2310,6 +2310,15 @@ function trackingUI(){
       stopGuide();
       pendingPlacement=null;plan=null;terrainLocked=true;stage='terrain';update();
     }
+    // A board correction fixes the camera record, without starting another action.
+    const canCorrectMarkers=()=>stage==='terrain'&&terrainLocked&&mapLayout&&!reused&&
+      !config.setup&&!guide&&models.every(m=>positions[m.key]);
+    function markerAt(p){
+      if(!canCorrectMarkers())return null;
+      const reach=14*frame.width/canvas.getBoundingClientRect().width;
+      return models.filter(m=>core.dist(p,positions[m.key])<=Math.max(positions[m.key].r,reach))
+        .sort((a,b)=>core.dist(p,positions[a.key])-core.dist(p,positions[b.key]))[0];
+    }
     function movableAt(p){
       // Use a touch-sized hit region in displayed pixels, regardless of capture resolution.
       const reach=Math.max(10,22*frame.width/canvas.getBoundingClientRect().width),candidates=[];
@@ -2336,7 +2345,7 @@ function trackingUI(){
         // Aim at the finger's current position; selection happens only on release.
         const p=canvasPoint(e);
         if(board&&core.inside(p,board))center=p;
-      }else if(dragging?.kind==='move-review'&&stage==='move-review'){
+      }else if((dragging?.kind==='move-review'&&stage==='move-review')||(dragging?.kind==='marker'&&stage==='terrain')){
         center=positions[dragging.key];
       }else if(dragging?.kind==='piece'&&terrainLocked&&stage==='terrain'&&mapLayout){
         const piece=dragging.piece;
@@ -2476,6 +2485,33 @@ function trackingUI(){
         if(live()&&guide===run&&!run.review&&stage==='identify')guideTimer=setTimeout(scanGuide,1100);
       }
     }
+    function moveReviewError(){
+      if(!positions[selected])return 'Select the miniature’s new position on the photo.';
+      if(outsideMoveRadius(positions[selected])){
+        const origin=s.positions[config.movingKey];
+        const distance=core.dist(core.physical(origin,board),core.physical(positions[selected],board));
+        return 'Marker is '+distance.toFixed(1)+'″ from the start. Check the marker and miniature against the dashed '+config.moveRadius+'″ circle.';
+      }
+      if(config.validateMove&&mapLayout)return config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
+    }
+    function showMoveFeedback(error){
+      const note=recommendation.querySelector('.rt-move-feedback');
+      if(!note)return;
+      const text=error||'Drag the highlighted marker to adjust it if needed.';
+      if(note.textContent!==text)note.textContent=text;
+      note.classList.toggle('rt-move-warning',Boolean(error));
+    }
+    function paintMoveReview(){
+      showMoveFeedback(moveReviewError());
+      if(!positions[selected]||!outsideMoveRadius(positions[selected]))return;
+      const origin=s.positions[config.movingKey],ctx=canvas.getContext('2d');
+      const rx=config.moveRadius*(board.x1-board.x0)/board.width;
+      const ry=config.moveRadius*(board.y1-board.y0)/board.height;
+      ctx.save();ctx.setLineDash([7,5]);ctx.beginPath();
+      ctx.ellipse(origin.x,origin.y,rx,ry,0,0,Math.PI*2);
+      ctx.strokeStyle='#06100c';ctx.lineWidth=5;ctx.stroke();
+      ctx.strokeStyle='#ffd077';ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
+    }
     const repaint=()=>{
       canvas.classList.toggle('rt-crop-mode',stage==='crop');
       canvas.classList.toggle('rt-map-mode',stage==='terrain'&&Boolean(mapLayout));
@@ -2484,6 +2520,7 @@ function trackingUI(){
       // Guided bases already have a single numbered ring at the measured centre.
       const visible=guide&&stage==='identify'?Object.fromEntries(Object.entries(positions).filter(([k])=>!guide.targets[k])):positions;
       draw(canvas,frame,visible,models,board,['identify','move-review'].includes(stage)&&mapLayout?[]:walls,['identify','move-review'].includes(stage)&&mapLayout?[]:objectives,plan,stage!=='plan'||!plan,reused,['identify','move-review'].includes(stage)?selected:null);
+      if(stage==='move-review')paintMoveReview();
       if(['control-review','correct-shot'].includes(stage)&&contactReview){
         const ctx=canvas.getContext('2d');
         for(const key of [contactReview.actor.key,...contactReview.contacts.map(c=>c.key)]){
@@ -2561,17 +2598,13 @@ function trackingUI(){
         const m=models.find(m=>m.key===selected);
         tell('Confirm the new miniature position.');
         const info=document.createElement('div');info.className='rt-plan';
-        info.innerHTML='<strong>'+esc(m.name)+' · New Position</strong><p>Drag the highlighted marker to adjust it if needed.</p>';
+        info.innerHTML='<strong>'+esc(m.name)+' · New Position</strong><p class="rt-move-feedback" role="status"></p>';
         recommendation.hidden=false;recommendation.append(info);
         const confirm=button('Confirm New Position',()=>{
-          if(!live()||dragging||!positions[selected])return;
-          if(outsideMoveRadius(positions[selected])){
-            tell('The marker is beyond the movement allowance. Adjust it or refresh the camera.');return;
-          }
-          if(config.validateMove&&mapLayout){
-            const error=config.validateMove(maps.imagePoint(mapLayout,board,positions[selected]));
-            if(error){tell(error);return;}
-          }
+          if(!live())return showMoveFeedback('Camera tracking is no longer active. Reopen the movement guide.');
+          if(dragging)return showMoveFeedback('Lift your finger from the map before confirming.');
+          const error=moveReviewError();
+          if(error)return showMoveFeedback(error);
           const p=positions[selected],data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
           p.template=core.patch(data,frame.width,frame.height,p,p.r);
           moveReviewed=true;confirm.disabled=true;assess();
@@ -2663,7 +2696,8 @@ function trackingUI(){
             controls.append(adjustments);
             repaint();reportResolution();return;
           }
-          tell('Connected walls locked. Drag amber wall dots or scatter circles. Tap a hatchway or breach point to mark it open or closed.');
+          if(canCorrectMarkers())tell('Drag numbered circles onto the miniatures. Tap a hatchway or breach point to change its state.');
+          else tell('Connected walls locked. Drag amber wall dots or scatter circles. Tap a hatchway or breach point to mark it open or closed.');
         }else{
           tell(config.setup?'No verified mission layout is available. Mark blocking terrain.':'No verified mission layout is available. Use the manual guide or mark blocking terrain.');
           const group=document.createElement('div');group.className='rt-actions';
@@ -2676,7 +2710,7 @@ function trackingUI(){
           const check=document.createElement('label');check.className='rt-check';const input=document.createElement('input');input.type='checkbox';input.checked=mapped;input.onchange=()=>{mapped=input.checked;};check.append(input,document.createTextNode(' All blocking terrain is marked; verify physical board and open hatchways.'));controls.append(check);
         }
         const missing=models.some(m=>!positions[m.key]);
-        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':config.measure?'Confirm Positions':'Assess Battlefield',()=>{if(!live())return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';beginGuide();update();return;}assess();},'primary'));
+        controls.append(button(missing?'Confirm Mission Layout':config.setup?'Finish Recon Setup':config.measure?'Confirm Positions':'Assess Battlefield',()=>{if(!live()||dragging)return;if(mapLayout)mapped=true;if(!mapped){tell('Confirm the marked terrain first.');return;}if(missing){stage='identify';beginGuide();update();return;}assess();},'primary'));
         if(mapLayout)controls.append(button('Unlock Connected Walls',()=>{terrainLocked=false;dragging=null;update();},'ghost'));
       }else if(stage==='wall'){tell(wallStart?'Tap the other end of this wall.':'Tap the first end of the wall.');controls.append(button('Cancel Wall',()=>{wallStart=null;stage='terrain';update();},'ghost'));}
       else if(stage==='objective'){tell('Tap the centre of an objective.');controls.append(button('Cancel Objective',()=>{stage='terrain';update();},'ghost'));}
@@ -2886,7 +2920,7 @@ function trackingUI(){
           if(!missing.length&&(mapped||postMoveComparison)&&!config.setup){assess();return true;}
           selected=missing[0]?.key||'';
           stage=(mapped||key||fullIdentification)&&missing.length?'identify':!mapped?'terrain':missing.length?'identify':'terrain';update();
-          if(stage==='terrain'&&!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');
+          if(stage==='terrain'&&!mapped&&priorLayout&&!comparison.terrainStable)tell('The photo changed near a hatchway. Check the hatchways and drag any misplaced numbered circles onto the miniatures.');
           return true;
         }
       }
@@ -2917,7 +2951,7 @@ function trackingUI(){
         const {before,data,priorLayout,old,key}=postMoveComparison;
         const comparison=core.compareBoard(before,data,frame.width,frame.height,s.positions,(priorLayout?.doors||[]).filter(d=>!s.expectedDoorChanges?.includes(d.id)),[old,positions[key]].filter(Boolean));
         postMoveComparison=null;
-        if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Confirm the current hatchway states before continuing.');return;}
+        if(!comparison.terrainStable){mapped=false;stage='terrain';update();tell('The photo changed near a hatchway. Check the hatchways and drag any misplaced numbered circles onto the miniatures.');return;}
         mapped=Boolean(s.mapped);
       }
       if(!mapped&&(!config.measure||movingKey()||fullIdentification)){stage='terrain';update();return;}
@@ -3265,10 +3299,11 @@ function trackingUI(){
         dragging={kind:'identify',key:selected,p,id:e.pointerId};
       }else if(stage==='terrain'&&mapLayout){
         if(terrainLocked){
-          const piece=movableAt(p);
+          const model=markerAt(p),piece=model?null:movableAt(p);
           // A miss must never fall back to global alignment. Track empty
           // gestures only to distinguish a hatchway tap from a drag.
-          dragging=piece?{kind:'piece',piece,p,anchor:loupeAnchor(piece,p),layout:mapLayout,edits:mapEdits,id:e.pointerId,moved:false}:{kind:'terrain-tap',p,id:e.pointerId,moved:false};
+          dragging=model?{kind:'marker',key:model.key,name:model.name,start:positions[model.key],p,id:e.pointerId,moved:false}:
+            piece?{kind:'piece',piece,p,anchor:loupeAnchor(piece,p),layout:mapLayout,edits:mapEdits,id:e.pointerId,moved:false}:{kind:'terrain-tap',p,id:e.pointerId,moved:false};
         }else{
           const h=alignmentHandles();if(!h)return;
           const corner=h.corners.find(([,x,y])=>Math.hypot(p.x-x,p.y-y)<=radius)?.[0];
@@ -3290,11 +3325,15 @@ function trackingUI(){
         showLoupe(e);
       }else if(dragging.kind==='crop'&&stage==='crop'){
         crop=calibration.drag(dragging.rect,dragging.handle,dx,dy,frame.width,frame.height);repaint();
-      }else if(stage==='terrain'&&['map','piece','terrain-tap'].includes(dragging.kind)){
+      }else if(stage==='terrain'&&['map','piece','terrain-tap','marker'].includes(dragging.kind)){
         // Keep a tap distinct from dragging, including taps directly on doors.
         if(!dragging.moved&&Math.hypot(dx,dy)<5*frame.width/canvas.getBoundingClientRect().width){if(dragging.kind==='piece')showLoupe(e);return;}
         dragging.moved=true;suppressCanvasClick=true;
         if(dragging.kind==='terrain-tap')return;
+        if(dragging.kind==='marker'){
+          adjustMovedMarker({x:dragging.start.x+dx,y:dragging.start.y+dy},dragging.key);
+          showLoupe(e);return;
+        }
         if(dragging.kind==='piece')mapEdits=maps.dragPiece(board,dragging.layout,dragging.edits,dragging.piece.kind,dragging.piece.id,dx,dy);
         else mapFit=maps.dragFit(board,dragging.bounds,dragging.fit,dragging.handle,dx,dy);
         invalidateAlignment();repaint();
@@ -3304,7 +3343,23 @@ function trackingUI(){
     const endDrag=e=>{
       if(dragging?.id!==e.pointerId)return;
       const gesture=dragging;dragging=null;hideLoupe();
-      if(gesture.kind==='move-review'){
+      if(gesture.kind==='marker'&&gesture.moved){
+        const {key,start,name}=gesture;
+        if(e.type!=='pointerup'||!live()||!canCorrectMarkers()){
+          positions[key]=start;repaint();return;
+        }
+        const p=canvasPoint(e);
+        adjustMovedMarker({x:start.x+p.x-gesture.p.x,y:start.y+p.y-gesture.p.y},key);
+        const hit=positions[key];
+        const error=alreadyAssigned(hit,key)?'That position is already occupied.':
+          key===config.movingKey&&config.validateMove?config.validateMove(maps.imagePoint(mapLayout,board,hit)):null;
+        if(error){
+          positions[key]=start;repaint();tell(error);return;
+        }
+        const data=frame.getContext('2d').getImageData(0,0,frame.width,frame.height).data;
+        hit.template=core.patch(data,frame.width,frame.height,hit,hit.r);
+        tell(name+' marker adjusted. Check the hatchways and confirm the positions.');
+      }else if(gesture.kind==='move-review'){
         suppressCanvasClick=true;
         if(stage==='move-review'&&selected===gesture.key){
           if(e.type==='pointerup'&&live()){
@@ -3324,12 +3379,12 @@ function trackingUI(){
       }else if(gesture.kind!=='crop'&&gesture.moved)suppressCanvasClick=true;
     };
     canvas.addEventListener('pointerup',endDrag);canvas.addEventListener('pointercancel',endDrag);canvas.addEventListener('lostpointercapture',endDrag);
-    function adjustMovedMarker(p){
-      const old=positions[selected],r=old.r;
-      positions[selected]={...old,x:Math.max(board.x0+r,Math.min(board.x1-r,p.x)),y:Math.max(board.y0+r,Math.min(board.y1-r,p.y))};
+    function adjustMovedMarker(p,key=selected){
+      const old=positions[key],r=old.r;
+      positions[key]={...old,x:Math.max(board.x0+r,Math.min(board.x1-r,p.x)),y:Math.max(board.y0+r,Math.min(board.y1-r,p.y))};
       repaint();
     }
-    const alreadyAssigned=hit=>Object.entries(positions).some(([k,v])=>k!==selected&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
+    const alreadyAssigned=(hit,key=selected)=>Object.entries(positions).some(([k,v])=>k!==key&&core.dist(hit,v)<Math.max(5,(hit.r+(v.r||hit.r))*.75));
     function commitPlacement(hit){
       pendingPlacement=null;
       const m=models.find(m=>m.key===selected);if(!m)return;
